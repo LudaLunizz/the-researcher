@@ -207,7 +207,7 @@ export default {
     const { pathname } = new URL(request.url);
     if (pathname === "/v1/usage") {
       if (request.method !== "POST") return json({ ok: false, error: "POST only" }, 405, { allow: "POST" });
-      // Optional rate limit (see wrangler.toml). The IP is only the key of the limiter; it is never stored here.
+      // Rate limit (see wrangler.toml). The IP is only the key of the limiter; it is never stored here.
       if (env.RATE) {
         const { success } = await env.RATE.limit({ key: request.headers.get("cf-connecting-ip") || "unknown" });
         if (!success) return json({ ok: false, error: "slow down" }, 429, { "retry-after": "60" });

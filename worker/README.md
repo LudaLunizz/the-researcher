@@ -54,7 +54,7 @@ those, because GitHub's image proxy timed out waiting on shields.io.
 Kept: the random install id, the day, document counts per format, character sums.
 
 Not kept: IP address, headers, user agent, titles, paths, GitHub login. The code never
-reads them (the optional rate limiter uses the IP only as its key), and
+reads them (the rate limiter uses the IP only as its key), and
 `observability` is off in `wrangler.toml`, so Cloudflare keeps no request logs for this
 Worker. Cloudflare itself still sees connections as any host does.
 
@@ -94,8 +94,10 @@ npx wrangler d1 execute researcher-usage --remote --command \
 
 Delete one install's data on request: `DELETE FROM loads WHERE id = '<their id>'`.
 
-Optional: switch on the rate limit block in `wrangler.toml` (not tested here; check
-Cloudflare's current "Rate Limiting" docs for the syntax first).
+Rate limit: `wrangler.toml` binds Cloudflare's rate limiter as `RATE`, 30 posts a minute per
+IP and Cloudflare location (the count is approximate). A refused post gets 429, and the app
+keeps its queue for the next send. Copy the `[[ratelimits]]` block into your own deploy config
+too; without the binding the Worker simply runs without a limit.
 
 ## Test
 
