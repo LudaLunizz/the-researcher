@@ -373,3 +373,11 @@ test("badge numbers that round up move to the next unit", () => {
   assert.equal(short(999_500_000), "1B");
   assert.equal(short(2_712_345), "2.7M");
 });
+
+test("wrangler.toml binds the rate limiter the Worker asks for", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const toml = await readFile(new URL("../wrangler.toml", import.meta.url), "utf8");
+  const block = toml.split("\n").filter((l) => !l.trimStart().startsWith("#")).join("\n");
+  assert.match(block, /\[\[ratelimits\]\]\s*\nname = "RATE"/);
+  assert.match(block, /period = (10|60)\n/);
+});
