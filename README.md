@@ -1,10 +1,10 @@
 # The Researcher
 
-**A research loader for Claude.**
-
-<p align="center"><img src="docs/img/header.jpg" alt="A white robot sits on a mossy rock by a misty mountain lake at sunrise, reading an old book, chin resting on its hand" width="720"></p>
+**A research and context loader for AI agents.**
 
 [![tokens squeezed](https://the-researcher-usage.ludalunizz.workers.dev/v1/badge/squeezed.svg)](#sharing-opt-in) [![tokens not loaded](https://the-researcher-usage.ludalunizz.workers.dev/v1/badge/not-loaded.svg)](#sharing-opt-in)   *so far, by all users*
+
+<p align="center"><img src="docs/img/header.jpg" alt="A white robot sits on a mossy rock by a misty mountain lake at sunrise, reading an old book, chin resting on its hand" width="720"></p>
 
 New here? The [user manual](docs/MANUAL.md) walks through everything step by step.
 
