@@ -6,17 +6,38 @@
 
 <p align="center"><img src="docs/img/header.jpg" alt="A white robot sits on a mossy rock by a misty mountain lake at sunrise, reading an old book, chin resting on its hand" width="720"></p>
 
-New here? The [user manual](docs/MANUAL.md) walks through everything step by step.
+You keep research on disk. HTML reports, Markdown notes, saved PDFs. Every session, you tell Claude *"read my notes on Rust first"* and watch it chew through files it already read yesterday. Some of those files are fat with markup, page numbers, and invisible padding that costs tokens but adds nothing.
 
-Load your saved research into a [Claude Code](https://claude.com/claude-code) or [opencode](https://opencode.ai) session in one step, and only the part you need.
+**The Researcher** fixes that in one move. You type `/researcher rust`. A small window pops up. It shows your documents, their size in tokens, and what you picked last time. You tick what this session needs. Claude reads exactly those — converted to clean text, squeezed for tokens, nothing else. What you leave unticked costs zero.
 
-If you keep research notes, reports, or saved articles on disk and keep telling Claude "read my notes on X first", this does that for you. You name a **set** (`/researcher rust`), a small window lists the documents with their size in tokens, you tick what this session needs, and Claude reads exactly those. No tokens are spent while the window is open or on anything you leave unticked.
+Works in [Claude Code](https://claude.com/claude-code) and [opencode](https://opencode.ai). New here? The [user manual](docs/MANUAL.md) walks through everything step by step.
 
-- **Sets** are named lists of documents in a small `config.toml`. Sets can include other sets, and ids can be globs (`rust/*`).
-- **Saved defaults** per set: next time your last choice is pre-ticked, and documents added since are marked **NEW**.
+### Why these numbers should bother you
+
+Every token you spend on research is one less token for the actual work.
+
+| | Raw HTML | Converted text | PDF |
+|---|---:|---:|---:|
+| **85 documents measured** | 1,289,597 tokens | 745,528 tokens | |
+| **Relative cost** | 1.7x | **1x** (baseline) | 2.2x |
+
+A PDF costs **2.2 times** what the same content costs as clean text. Raw HTML is **1.7 times** heavier. The squeeze step strips another **36%** from PDFs alone — layout padding, repeated headers, page numbers that say "Page 14 of 38" on every page. Gone. Content stays.
+
+> **That 62.7 million number in the badge?** Those are real tokens that real users never loaded because they only ticked what they needed. The biggest saving isn't the squeeze — it's the documents you *don't* open.
+
+### What it does
+
+- **Sets**: named lists of documents in a small `config.toml`. Sets can include other sets, and ids can be globs (`rust/*`).
+- **Saved defaults**: next time your last choice is pre-ticked, and documents added since are marked **NEW**.
 - **Custom sets**: name a set you never defined (`/researcher side-project`) and the first call shows your whole library; what you tick becomes that set.
+- **Earlier chats as context**: `/load-context` opens the same window but lists your earlier Claude Code and opencode chats. Tick the ones this session needs, and your past conversations become context — without reading every transcript in full.
+- **Project profiles**: source code, chats and research side by side with presets. One click loads "the GUI files, the two chats where we debugged the renderer, and the colour-theory paper".
 - **Formats**: `.html`, `.md`, `.txt`, and `.pdf` (through `pdftotext` when installed, otherwise the built-in reader). Folders with an `index.html` count as one document.
 - **Read-only**: your library is never changed or moved. Claude reads a plain-text copy kept in the researcher's own folder (see [The text copy](#the-text-copy)).
+
+### The challenge
+
+Run `researcher --usage` after a week. Look at the numbers. The tokens squeezed, the tokens you didn't load, the difference between what you would have spent and what you actually spent. Then run `researcher --usage-share on` and add your numbers to the live counters. The two badges at the top update every five minutes. How high do they go with yours?
 
 ## How it looks
 
