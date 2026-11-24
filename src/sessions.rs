@@ -467,7 +467,9 @@ fn scan_opencode(
         let Some(ex) = ex else { continue };
         let entries = oc_entries(&ex, dir);
         let body: Vec<String> = entries.iter().map(Value::to_string).collect();
-        if util::make_parent(path).is_err() || util::write_atomic(path, (body.join("\n") + "\n").as_bytes()).is_err() {
+        if util::private_dir(&util::dirname(path)).is_err()
+            || util::write_atomic(path, (body.join("\n") + "\n").as_bytes()).is_err()
+        {
             continue;
         }
         let maps: Vec<Map<String, Value>> =
@@ -548,7 +550,7 @@ fn session_text(sid: &str, rec: &Value, entries: &[Map<String, Value>]) -> Strin
 
 /// Write one .txt per (name, text); only files this tool wrote earlier are removed first.
 fn write_outputs(out_dir: &str, docs: &[(String, String, String)]) -> std::io::Result<Vec<String>> {
-    fs::create_dir_all(out_dir)?;
+    util::private_dir(out_dir)?;
     let manifest = util::join(out_dir, ".manifest.json");
     let old: Vec<String> = fs::read_to_string(&manifest)
         .ok()

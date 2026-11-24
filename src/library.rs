@@ -141,7 +141,8 @@ pub fn is_glob(pat: &str) -> bool {
 ///
 /// A document id is its path inside the library without the extension. A folder that holds an
 /// `index.*` file counts as one document named after the folder. Hidden files and folders are
-/// skipped, and links to folders are not followed.
+/// skipped, links to folders are not followed, and a linked file counts only when it points inside the
+/// library.
 pub fn scan(library: &str, exclude: &[String]) -> BTreeMap<String, String> {
     let mut found: BTreeMap<String, (usize, String)> = BTreeMap::new();
     let mut offer = |id: String, path: String, ext: &str| {
@@ -153,6 +154,8 @@ pub fn scan(library: &str, exclude: &[String]) -> BTreeMap<String, String> {
             }
         }
     };
+    // a linked file is read only when it points inside the library (no secret pulled in by a link)
+    let real_lib = fs::canonicalize(library).ok();
     let mut stack = vec![(library.to_string(), String::new())];
     while let Some((root, rel)) = stack.pop() {
         let Ok(entries) = fs::read_dir(&root) else { continue };
@@ -165,7 +168,7 @@ pub fn scan(library: &str, exclude: &[String]) -> BTreeMap<String, String> {
                 if !name.starts_with('.') && !is_link {
                     dirs.push(name);
                 }
-            } else {
+            } else if !is_link || real_lib.as_deref().is_some_and(|r| util::inside(&path, r)) {
                 files.push(name);
             }
         }

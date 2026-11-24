@@ -494,6 +494,51 @@ class ScanTests(Env):
             self.assertEqual(R.convert(pdf)[1], "ok \ufffd\ufffd\ufffd x")
 
 
+    @unittest.skipUnless(os.name == "posix", "symlinks")
+    def test_a_linked_file_counts_only_when_it_points_inside_the_library(self):
+        write(os.path.join(self.tmp.name, "secret.md"), "SECRET")
+        os.symlink(os.path.join(self.tmp.name, "secret.md"), os.path.join(self.lib, "rust", "memory-out.md"))
+        os.symlink(os.path.join(self.lib, "web", "seo.md"), os.path.join(self.lib, "rust", "memory-in.md"))
+        found = R.scan(self.lib)
+        self.assertIn("rust/memory-in", found)
+        self.assertNotIn("rust/memory-out", found)
+
+    @unittest.skipUnless(os.name == "posix", "modes")
+    def test_own_folders_are_for_this_user_only(self):
+        own = os.path.join(self.data, "researcher")
+        os.makedirs(own)
+        os.chmod(own, 0o775)
+        picked = os.path.join(self.tmp.name, "picked")
+        os.makedirs(picked)
+        os.chmod(picked, 0o755)
+        self.assertEqual(self.run_main("--no-popup", "rust")[0], 0)
+        mode = lambda p: os.stat(p).st_mode & 0o777
+        self.assertEqual(mode(own), 0o700)  # an existing own folder is closed
+        self.assertEqual(mode(self.out), 0o700)  # a new one is made closed
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            self.assertEqual(R.main(["--config", self.cfg, "--out", picked, "--no-popup", "rust"]), 0)
+        self.assertEqual(mode(picked), 0o755)  # a folder the user picked keeps its permissions
+
+    @unittest.skipUnless(os.name == "posix", "shell script")
+    def test_pdftotext_is_stopped_after_its_time_and_size(self):
+        bin_dir = os.path.join(self.tmp.name, "bin")
+        pdf = os.path.join(self.tmp.name, "c.pdf")
+        write(pdf, "x")
+        env = {"PATH": bin_dir + os.pathsep + os.environ["PATH"]}
+        write(os.path.join(bin_dir, "pdftotext"), "#!/bin/sh\nexec sleep 30\n")
+        os.chmod(os.path.join(bin_dir, "pdftotext"), 0o755)
+        with mock.patch.dict(os.environ, env), mock.patch.object(R, "PDF_TIMEOUT", 0.3):
+            t = time.monotonic()
+            with self.assertRaisesRegex(RuntimeError, "no result after"):
+                R.convert(pdf)
+            self.assertLess(time.monotonic() - t, 10)
+        write(os.path.join(bin_dir, "pdftotext"), "#!/bin/sh\nexec yes researcher\n")
+        with mock.patch.dict(os.environ, env), mock.patch.object(R, "PDF_MAX_BYTES", 1000):
+            with self.assertRaisesRegex(RuntimeError, "MB of text"):
+                R.convert(pdf)
+
+
 class SetTests(Env):
     def test_glob_include_and_missing(self):
         cat = list(R.scan(self.lib))
