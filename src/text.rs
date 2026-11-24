@@ -3,8 +3,9 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::fs;
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::sync::LazyLock;
+use std::time::{Duration, Instant};
 
 use regex::Regex;
 use serde_json::{Map, Value, json};
@@ -184,20 +185,7 @@ pub fn squeeze(text: &str, kind: Kind) -> String {
 pub fn convert(path: &str) -> Result<(String, String), String> {
     let ext = util::ext_lower(path);
     if ext == ".pdf" {
-        let out = Command::new("pdftotext").args(["-layout", path, "-"]).output().map_err(|e| {
-            if e.kind() == std::io::ErrorKind::NotFound {
-                "pdftotext not found (install poppler-utils)".to_string()
-            } else {
-                format!("pdftotext failed: {e}")
-            }
-        })?;
-        if !out.status.success() {
-            let err = String::from_utf8_lossy(&out.stderr);
-            let err = py_strip(&err);
-            let code = out.status.code().map_or("killed".to_string(), |c| c.to_string());
-            return Err(format!("pdftotext failed: {}", if err.is_empty() { code.as_str() } else { err }));
-        }
-        let raw = util::universal_newlines(&String::from_utf8_lossy(&out.stdout));
+        let raw = util::universal_newlines(&String::from_utf8_lossy(&pdf_raw(path)?));
         let text = squeeze(&raw, Kind::Pdf);
         return Ok((raw, text));
     }
@@ -211,6 +199,139 @@ pub fn convert(path: &str) -> Result<(String, String), String> {
     let raw = if ext == ".md" { drop_comments(&raw) } else { raw };
     let text = squeeze(&raw, Kind::Plain);
     Ok((raw, text))
+}
+
+/// A PDF reader gets this long per document; a PDF that takes longer is reported as failed.
+const PDF_TIMEOUT: Duration = Duration::from_secs(120);
+/// More text than this from one PDF is not a research paper: the reader is stopped.
+const PDF_MAX_BYTES: u64 = 64 << 20;
+
+/// The text of a PDF: `pdftotext -layout` (poppler) when it is installed, otherwise the built-in
+/// reader. `RESEARCHER_PDF_READER=builtin` skips pdftotext. Both run as their own process with a
+/// time and size limit, so a broken or hostile PDF can't crash or hang the loader.
+fn pdf_raw(path: &str) -> Result<Vec<u8>, String> {
+    let builtin_only = std::env::var("RESEARCHER_PDF_READER").is_ok_and(|v| v == "builtin");
+    if !builtin_only {
+        let mut cmd = Command::new("pdftotext");
+        cmd.args(["-layout", path, "-"]);
+        match run_capped(cmd) {
+            Ok(out) => return Ok(out),
+            Err(Capped::Missing) => {}
+            Err(Capped::Failed(why)) => return Err(format!("pdftotext failed: {why}")),
+        }
+    }
+    let exe = std::env::current_exe().map_err(|e| format!("built-in PDF reader failed: {e}"))?;
+    let mut cmd = Command::new(exe);
+    cmd.arg("--pdf-text").arg(path);
+    run_capped(cmd).map_err(|e| match e {
+        Capped::Missing => "built-in PDF reader failed: program not found".to_string(),
+        Capped::Failed(why) => format!("built-in PDF reader failed: {why}"),
+    })
+}
+
+enum Capped {
+    Missing,
+    Failed(String),
+}
+
+/// Standard output of a command that may take at most `PDF_TIMEOUT` and print at most
+/// `PDF_MAX_BYTES`; otherwise it is stopped. Its error output becomes the error message.
+fn run_capped(mut cmd: Command) -> Result<Vec<u8>, Capped> {
+    use std::io::Read;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW); // no console window flashes up for each PDF
+    }
+    let mut child = cmd.spawn().map_err(|e| {
+        if e.kind() == std::io::ErrorKind::NotFound { Capped::Missing } else { Capped::Failed(e.to_string()) }
+    })?;
+    let (Some(stdout), Some(stderr)) = (child.stdout.take(), child.stderr.take()) else {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err(Capped::Failed("no output pipe".into()));
+    };
+    let over = Arc::new(AtomicBool::new(false));
+    let flag = Arc::clone(&over);
+    let out = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        let _ = stdout.take(PDF_MAX_BYTES + 1).read_to_end(&mut buf);
+        if buf.len() as u64 > PDF_MAX_BYTES {
+            flag.store(true, Ordering::SeqCst);
+        }
+        buf
+    });
+    let err = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        let _ = stderr.take(64 << 10).read_to_end(&mut buf);
+        buf
+    });
+    let start = Instant::now();
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(s)) => break Ok(s),
+            Ok(None) if over.load(Ordering::SeqCst) => {
+                break Err(format!("more than {} MB of text", PDF_MAX_BYTES >> 20));
+            }
+            Ok(None) if start.elapsed() < PDF_TIMEOUT => std::thread::sleep(Duration::from_millis(20)),
+            Ok(None) => break Err(format!("no result after {} s", PDF_TIMEOUT.as_secs())),
+            Err(e) => break Err(e.to_string()),
+        }
+    };
+    let status = match status {
+        Ok(s) => s,
+        Err(why) => {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(Capped::Failed(why));
+        }
+    };
+    let out = out.join().unwrap_or_default();
+    let err = String::from_utf8_lossy(&err.join().unwrap_or_default()).into_owned();
+    if out.len() as u64 > PDF_MAX_BYTES {
+        return Err(Capped::Failed(format!("more than {} MB of text", PDF_MAX_BYTES >> 20)));
+    }
+    if !status.success() {
+        let err = py_strip(&err);
+        let code = status.code().map_or("killed".to_string(), |c| c.to_string());
+        return Err(Capped::Failed(if err.is_empty() { code } else { err.to_string() }));
+    }
+    Ok(out)
+}
+
+/// `researcher --pdf-text FILE`: the built-in PDF reader, run by `pdf_raw` as its own process.
+/// Prints the text; a PDF it can't read gives exit code 1 and a reason on standard error.
+pub fn pdf_text_main(path: &str) -> i32 {
+    use std::io::Write;
+    std::panic::set_hook(Box::new(|_| {})); // a panic is reported below, without a backtrace
+    let bytes = match fs::read(path) {
+        Ok(b) => b,
+        Err(e) => {
+            eprintln!("{e}");
+            return 1;
+        }
+    };
+    match std::panic::catch_unwind(|| pdf_extract::extract_text_from_mem(&bytes)) {
+        Ok(Ok(text)) => {
+            let mut so = std::io::stdout().lock();
+            if so.write_all(text.as_bytes()).and_then(|()| so.flush()).is_err() {
+                return 1;
+            }
+            0
+        }
+        Ok(Err(e)) => {
+            eprintln!("{e}");
+            1
+        }
+        Err(_) => {
+            eprintln!("the PDF could not be read");
+            1
+        }
+    }
 }
 
 /// File name of a document's copy: `rust/memory` → `rust - memory.txt`.

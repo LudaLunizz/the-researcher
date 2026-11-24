@@ -48,6 +48,7 @@ import json
 import os
 import re
 import shlex
+import shutil
 import stat
 import subprocess
 import sys
@@ -2029,7 +2030,9 @@ def scan_sessions(reg, settings, now=None, idle=None, skip="", reg_path="", in_o
 def oc_run(cmd, args):
     """Run the opencode program and return its standard output."""
     try:
-        out = subprocess.run([cmd, *args], stdin=subprocess.DEVNULL, capture_output=True, check=False)
+        # on Windows a bare name may be opencode.cmd (npm), which CreateProcess does not find alone
+        prog = (shutil.which(cmd) or cmd) if os.name == "nt" else cmd
+        out = subprocess.run([prog, *args], stdin=subprocess.DEVNULL, capture_output=True, check=False)
     except OSError as e:
         raise ConfigError(f"{cmd}: {e.strerror or e}") from e
     if out.returncode != 0:
@@ -2166,7 +2169,11 @@ def session_line(sid, rec):
 def resume_command(sid, rec):
     cwd = rec.get("cwd")
     cmd = f"opencode -s {sid}" if rec.get("source") == "opencode" else f"claude --resume {sid}"
-    return f"cd {shlex.quote(cwd)} && {cmd}" if cwd else cmd
+    if not cwd:
+        return cmd
+    if os.name == "nt":  # PowerShell (and Git Bash): single quotes, '' inside, ; between
+        return "cd '" + cwd.replace("'", "''") + "'; " + cmd
+    return f"cd {shlex.quote(cwd)} && {cmd}"
 
 
 def session_text(sid, rec, entries=None):

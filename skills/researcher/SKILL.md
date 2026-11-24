@@ -4,7 +4,7 @@ description: Load saved research documents into context in one step, per set (pr
 argument-hint: "[chats|research] [set or preset ...] (default: research, the config's default_set; --list shows all sets)"
 ---
 
-Load research sets from the user's library (a folder of .html, .md, .txt and .pdf files). The loader is the `researcher` program (the Rust version, on PATH). If `command -v researcher` finds nothing, use the Python version next to this SKILL.md instead: replace `researcher` with `python3 -I <folder of this SKILL.md>/researcher.py` in every command below. Both take the same arguments and print the same lines.
+Load research sets from the user's library (a folder of .html, .md, .txt and .pdf files). The loader is the `researcher` program (the Rust version, on PATH). If `command -v researcher` finds nothing, use the Python version next to this SKILL.md instead: replace `researcher` with `python3 -I <folder of this SKILL.md>/researcher.py` in every command below (on Windows `python -I` or `py -3 -I`). Both take the same arguments and print the same lines.
 
 1. Pick the set(s) from the user's words, then run it **in the foreground with the shell tool's timeout set to 600000 ms** (it opens a popup and waits for the user; no tokens are spent while it is open):
    ```bash

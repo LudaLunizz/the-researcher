@@ -15,7 +15,7 @@ commands.
 | `examples/` | a made-up library and config to try things on |
 
 You need a stable Rust toolchain with `clippy` and `rustfmt`, Python 3.11 or
-newer, and for `worker/` Node 22.13 or newer. PDFs need `pdftotext` (poppler).
+newer, and for `worker/` Node 22.13 or newer. PDFs use `pdftotext` (poppler) when installed, otherwise the built-in reader; the Python version needs `pdftotext`.
 
 The Rust and Python versions must stay in step: same command line, same files,
 same exit codes and byte-identical text copies. A change to one usually needs the

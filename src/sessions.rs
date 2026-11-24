@@ -333,12 +333,14 @@ fn scan_sessions(
 
 /// Run the opencode program and return its standard output.
 fn oc_run(cmd: &str, args: &[&str]) -> Result<Vec<u8>, String> {
-    let out = Command::new(cmd)
-        .args(args)
-        .stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .output()
-        .map_err(|e| format!("{cmd}: {e}"))?;
+    let mut c = Command::new(util::program(cmd));
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        c.creation_flags(CREATE_NO_WINDOW); // the popup may run without a console
+    }
+    let out = c.args(args).stdin(Stdio::null()).stderr(Stdio::null()).output().map_err(|e| format!("{cmd}: {e}"))?;
     if out.status.success() { Ok(out.stdout) } else { Err(format!("{cmd} {} failed", args.join(" "))) }
 }
 
@@ -605,7 +607,7 @@ pub fn main(action: Action, cfg: &Config, cfg_path: &str, reg_path: &str, out_di
                     format!("claude --resume {sid}")
                 };
                 match rec.get("cwd").and_then(Value::as_str).filter(|c| !c.is_empty()) {
-                    Some(cwd) => println!("cd {} && {cmd}", util::shell_quote(cwd)),
+                    Some(cwd) => println!("{}", util::cd_then(cwd, &cmd)),
                     None => println!("{cmd}"),
                 }
                 return Ok(Some(0));
