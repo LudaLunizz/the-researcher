@@ -149,6 +149,11 @@ The original Python version, `skills/researcher/researcher.py`, still works and 
    sha256sum -c --ignore-missing SHA256SUMS.txt
    install -m 755 researcher-*-x86_64-linux ~/.local/bin/researcher     # any folder on your PATH
    ```
+   From v0.7.5 on, `SHA256SUMS.txt` is also signed with [minisign](https://jedisct1.github.io/minisign/). Download `SHA256SUMS.txt.minisig` too and check it first (`apt install minisign`, or see the minisign page for other systems):
+   ```bash
+   minisign -Vm SHA256SUMS.txt -P RWSbaymJe3S6ENOvNpzqgBcc6FlX2MjcdiSVhWPBh76zOPTdnqWMsQns
+   ```
+   The key is the one in [`minisign.pub`](minisign.pub). It never leaves the maintainer's machine, so a release whose files were swapped on GitHub fails this check even when its `SHA256SUMS.txt` was swapped too.
    Or build it from the clone: `cargo install --locked --path .`
 2. The skill, and a starter config:
    ```bash

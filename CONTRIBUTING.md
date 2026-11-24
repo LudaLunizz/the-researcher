@@ -70,4 +70,7 @@ released by the maintainer.
 Releases are made by the maintainer: a version bump in `Cargo.toml` and
 `Cargo.lock`, a new `RELEASE_NOTES.md`, a tag `v<version>` on main, and the
 binary plus `SHA256SUMS.txt` built by `.github/workflows/release.yml` (it checks
-that the tag matches `Cargo.toml`).
+that the tag matches `Cargo.toml`). When the workflow has finished, the maintainer
+runs `tools/sign-release.sh v<version>` on their own machine: it checks every file
+against `SHA256SUMS.txt`, signs that file with the minisign key (password-protected,
+never in GitHub) and uploads `SHA256SUMS.txt.minisig` to the release.

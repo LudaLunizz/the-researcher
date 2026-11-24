@@ -21,7 +21,7 @@ Only the latest release gets security fixes. Please check that the problem is st
 ## What is in scope
 
 - the `researcher` binary and `researcher.py`: reading files from the library, converting them to text, the text copies and the cache, the first-use popup;
-- the release workflow and the files attached to a release (the binary and `SHA256SUMS.txt`);
+- the release workflow and the files attached to a release (the binaries, `SHA256SUMS.txt` and its minisign signature `SHA256SUMS.txt.minisig`; the public key is [`minisign.pub`](minisign.pub), and the README shows how to check it);
 - the usage Worker in `worker/` and the opt-in sending of anonymous usage counts.
 
 ## What is not a vulnerability by itself
