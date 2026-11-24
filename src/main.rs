@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // The Researcher. Copyright (c) 2026 LudaLunizz
 // Licensed under the MIT License; see the file LICENSE for details.
-//! The Researcher: a research loader for Claude (saved research into a Claude Code session).
+//! The Researcher: a research and context loader for AI agents (saved research and past chats into an agent session).
 //!
 //! A "library" is a folder of documents (.html, .md, .txt, .pdf). A "set" is a named list of
 //! documents from it, defined in config.toml. A popup lets the user tick what to load, so no
@@ -40,7 +40,11 @@ pub const APP: &str = "researcher";
 const SKIPPED_NAMED: usize = 20;
 
 #[derive(Parser, Clone)]
-#[command(name = "researcher", version, about = "Load saved research documents into Claude Code.")]
+#[command(
+    name = "researcher",
+    version,
+    about = "A research and context loader for AI agents: load saved research and past chats into an agent session."
+)]
 struct Args {
     #[arg(value_name = "SET")]
     sets: Vec<String>,
