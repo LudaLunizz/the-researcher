@@ -1818,3 +1818,37 @@ fn opencode_missing_program_is_said_not_fatal() {
     assert_eq!(code, 0, "{out}");
     assert!(out.contains("OPENCODE SKIPPED"), "{out}");
 }
+
+#[cfg(unix)]
+#[test]
+fn a_linked_file_counts_only_when_it_points_inside_the_library() {
+    let e = Env::new();
+    write(&e.tmp.join("secret.md"), "SECRET");
+    std::os::unix::fs::symlink(e.tmp.join("secret.md"), e.lib.join("rust/memory-out.md")).unwrap();
+    std::os::unix::fs::symlink(e.lib.join("web/seo.md"), e.lib.join("rust/memory-in.md")).unwrap();
+    let (code, out) = e.run(&["--no-popup", "rust"]);
+    assert_eq!(code, 0, "{out}");
+    assert!(out.contains("memory-in"), "{out}");
+    assert!(!out.contains("memory-out"), "{out}");
+}
+
+#[cfg(unix)]
+#[test]
+fn own_folders_are_for_this_user_only() {
+    use std::os::unix::fs::PermissionsExt;
+    let e = Env::new();
+    let data = e.data.join("researcher");
+    fs::create_dir_all(&data).unwrap();
+    fs::set_permissions(&data, fs::Permissions::from_mode(0o775)).unwrap();
+    let picked = e.tmp.join("picked");
+    fs::create_dir_all(&picked).unwrap();
+    fs::set_permissions(&picked, fs::Permissions::from_mode(0o755)).unwrap();
+    assert_eq!(e.run(&["--no-popup", "rust"]).0, 0);
+    let mode = |p: &Path| fs::metadata(p).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode(&data), 0o700); // an existing own folder is closed
+    assert_eq!(mode(&e.out), 0o700); // a new one is made closed
+    let o =
+        e.cmd().arg("--config").arg(&e.cfg).arg("--out").arg(&picked).args(["--no-popup", "rust"]).output().unwrap();
+    assert!(o.status.success());
+    assert_eq!(mode(&picked), 0o755); // a folder the user picked keeps its permissions
+}

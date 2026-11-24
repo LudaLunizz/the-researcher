@@ -152,7 +152,7 @@ fn install_id() -> std::io::Result<String> {
     let mut bytes = [0u8; 8];
     getrandom::fill(&mut bytes).map_err(|e| std::io::Error::other(e.to_string()))?;
     let val: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
-    fs::create_dir_all(data_home())?;
+    util::private_dir(&data_home())?;
     fs::write(&path, format!("{val}\n"))?;
     Ok(val)
 }
@@ -248,7 +248,7 @@ pub fn finish(cfg: &toml::Table, cfg_path: &str, rec: &Value) -> Option<&'static
 /// Append one record. A failure here must never break a load.
 pub fn log(rec: &Value) {
     let _ = (|| -> std::io::Result<()> {
-        fs::create_dir_all(data_home())?;
+        util::private_dir(&data_home())?;
         let mut f = fs::OpenOptions::new().create(true).append(true).open(usage_file())?;
         // one write call, so two loads finishing together never split a line
         f.write_all(format!("{}\n", serde_json::to_string(&util::sorted(rec)).unwrap_or_default()).as_bytes())
@@ -445,7 +445,7 @@ pub fn send(url: &str, recs: &[Value]) -> Result<Sent, (Sent, String)> {
             }
         }
         if let Some(last) = batch.last().and_then(|r| r.get("seq")).and_then(Value::as_u64) {
-            let _ = fs::create_dir_all(data_home())
+            let _ = util::private_dir(&data_home())
                 .and_then(|_| util::write_atomic(&sent_file(), format!("{last}\n").as_bytes()));
         }
     }

@@ -89,6 +89,33 @@ def _home(xdg, native, legacy):
     return os.path.join(os.path.expanduser(legacy), APP)
 
 
+def private_dir(path):
+    """A folder only this user can open (0700 on Unix), with its missing parents. A folder that
+    already exists keeps its permissions: it may be one the user picked (--out, text_dir)."""
+    os.makedirs(path, mode=0o700, exist_ok=True)
+
+
+def close_own_dir(path):
+    """The researcher's own folders hold text copies of private research and chats: an existing
+    one that others could open is closed to 0700. Never a link; someone else's simply refuses."""
+    if os.name == "nt":
+        return
+    try:
+        st = os.lstat(path)
+        if stat.S_ISDIR(st.st_mode) and st.st_mode & 0o077:
+            os.chmod(path, 0o700)
+    except OSError:
+        pass
+
+
+def inside(path, root):
+    """Whether `path` (followed through links) lies inside `root` (already resolved)."""
+    try:
+        return os.path.commonpath([os.path.realpath(path), root]) == root
+    except ValueError:  # another drive on Windows
+        return False
+
+
 def config_home():
     return _home("XDG_CONFIG_HOME", "APPDATA", "~/.config")
 
@@ -205,6 +232,8 @@ def scan(library, exclude=()):
         if doc_id not in found or pref < found[doc_id][0]:
             found[doc_id] = (pref, path)
 
+    # a linked file is read only when it points inside the library (no secret pulled in by a link)
+    real_lib = os.path.realpath(library)
     for root, dirs, files in os.walk(library):
         try:
             root.encode("utf-8")  # names that are not UTF-8 are left out, as in the Rust version
@@ -227,6 +256,8 @@ def scan(library, exclude=()):
             try:
                 path.encode("utf-8")
             except UnicodeEncodeError:
+                continue
+            if os.path.islink(path) and not inside(path, real_lib):
                 continue
             if os.path.isfile(path):
                 offer(f"{rel}/{stem}" if rel else stem, path, ext.lower())
@@ -323,18 +354,55 @@ def squeeze(text, kind):
     return "\n".join(out).strip()
 
 
+PDF_TIMEOUT = 120  # seconds per PDF; a PDF that takes longer is reported as failed
+PDF_MAX_BYTES = 64 << 20  # more text than this from one PDF is not a research paper
+
+
+def pdftotext(path):
+    """`pdftotext -layout` output, stopped after PDF_TIMEOUT seconds or PDF_MAX_BYTES of text,
+    so a broken or hostile PDF can't hang the loader or fill its memory."""
+    import threading
+    try:
+        p = subprocess.Popen(["pdftotext", "-layout", path, "-"], stdin=subprocess.DEVNULL,
+                             stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    except FileNotFoundError:
+        raise RuntimeError("pdftotext not found (install poppler-utils)")
+    got = {}
+    readers = [threading.Thread(target=lambda: got.__setitem__("out", p.stdout.read(PDF_MAX_BYTES + 1)), daemon=True),
+               threading.Thread(target=lambda: got.__setitem__("err", p.stderr.read(64 << 10)), daemon=True)]
+    for t in readers:
+        t.start()
+    why = None
+    try:
+        readers[0].join(PDF_TIMEOUT)
+        if readers[0].is_alive():
+            why = f"no result after {PDF_TIMEOUT} s"
+        elif len(got.get("out", b"")) > PDF_MAX_BYTES:
+            why = f"more than {PDF_MAX_BYTES >> 20} MB of text"
+        else:
+            p.wait(PDF_TIMEOUT)
+    except subprocess.TimeoutExpired:
+        why = f"no result after {PDF_TIMEOUT} s"
+    finally:
+        if why or p.returncode is None:
+            p.kill()
+        p.wait()
+        readers[1].join(1)
+        p.stdout.close()
+        p.stderr.close()
+    if why:
+        raise RuntimeError(f"pdftotext failed: {why}")
+    if p.returncode:
+        err = got.get("err", b"").decode("utf-8", "replace").strip()
+        raise RuntimeError(f"pdftotext failed: {err or p.returncode}")
+    return got.get("out", b"")
+
+
 def convert(path):
     """(text before squeezing, squeezed text) of one document. Raises OSError / RuntimeError."""
     ext = os.path.splitext(path)[1].lower()
     if ext == ".pdf":
-        try:
-            r = subprocess.run(["pdftotext", "-layout", path, "-"], capture_output=True, check=True)
-        except FileNotFoundError:
-            raise RuntimeError("pdftotext not found (install poppler-utils)")
-        except subprocess.CalledProcessError as e:
-            err = e.stderr.decode("utf-8", "replace").strip()
-            raise RuntimeError(f"pdftotext failed: {err or e.returncode}")
-        out = r.stdout.decode("utf-8", "replace").replace("\r\n", "\n").replace("\r", "\n")
+        out = pdftotext(path).decode("utf-8", "replace").replace("\r\n", "\n").replace("\r", "\n")
         return out, squeeze(out, "pdf")
     with open(path, encoding="utf-8", errors="replace") as f:
         raw = f.read()
@@ -464,7 +532,7 @@ class Texts:
     def _save(self, d, text, raw, st):
         """`st` is the source as it was before converting: if it changes meanwhile, the next
         run sees another size or mtime and converts it again."""
-        os.makedirs(self.store, exist_ok=True)
+        private_dir(self.store)
         fn = free_store_name(d, self.index)
         tmp = os.path.join(self.store, f"{fn}.{os.getpid()}.tmp")
         with open(tmp, "w", encoding="utf-8", newline="\n") as f:
@@ -1333,7 +1401,7 @@ def popup(tabs, start, setup, command="", profile=None):
 
 def write_outputs(out_dir, docs, texts, paths):
     """Write one .txt per document; only files this tool wrote earlier are removed first."""
-    os.makedirs(out_dir, exist_ok=True)
+    private_dir(out_dir)
     manifest = os.path.join(out_dir, ".manifest.json")
     try:
         with open(manifest, encoding="utf-8") as f:
@@ -1457,7 +1525,7 @@ def install_id():
     except OSError:
         pass
     val = uuid.uuid4().hex[:16]
-    os.makedirs(data_home(), exist_ok=True)
+    private_dir(data_home())
     with open(path, "w", encoding="utf-8") as f:
         f.write(val + "\n")
     return val
@@ -1539,7 +1607,7 @@ def usage_of_chats(cfg, cfg_path, loaded, lib):
 def log_usage(rec):
     """Append one record. A failure here must never break a load."""
     try:
-        os.makedirs(data_home(), exist_ok=True)
+        private_dir(data_home())
         with open(usage_file(), "a", encoding="utf-8") as f:
             f.write(json.dumps(rec, sort_keys=True) + "\n")
     except OSError:
@@ -1702,7 +1770,7 @@ def usage_send(url, recs):
                 continue
             return done, f"HTTP {status}: {err or text.strip()[:200]}"
         try:
-            os.makedirs(data_home(), exist_ok=True)
+            private_dir(data_home())
             write_atomic(sent_file(), f"{batch[-1]['seq']}\n")
         except OSError:
             pass
@@ -2130,7 +2198,7 @@ def scan_opencode(reg, settings, now, idle, reg_path, in_opencode, live_out=None
             continue
         entries = oc_entries(ex, directory)
         try:
-            os.makedirs(cache, exist_ok=True)
+            private_dir(cache)
             tmp = f"{path}.{os.getpid()}.tmp"
             with open(tmp, "w", encoding="utf-8") as f:
                 f.write("".join(json.dumps(e, ensure_ascii=False) + "\n" for e in entries))
@@ -2570,6 +2638,10 @@ def main(argv=None):
     if args.dry_run and not args.usage_send:
         ap.error("--dry-run goes with --usage-send")
 
+    # text copies of private research and chats: the researcher's own folders are for this user only
+    for own in (cache_home(), data_home(), text_home(), config_home(),
+                os.path.join(config_home(), "sessions-opencode")):
+        close_own_dir(own)
     cfg_path = args.config or os.path.join(config_home(), "config.toml")
     state_path = os.path.join(os.path.dirname(cfg_path), "choices.json")
 

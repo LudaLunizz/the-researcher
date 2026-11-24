@@ -424,7 +424,7 @@ impl Texts {
     /// `st` is the source as it was *before* converting: if it changes meanwhile, the next run
     /// sees a different size or mtime and converts it again.
     fn save(&mut self, d: &str, text: &str, raw: usize, st: &fs::Metadata) -> std::io::Result<()> {
-        fs::create_dir_all(&self.store)?;
+        util::private_dir(&self.store)?;
         let src = self.paths[d].clone();
         let file = free_store_name(d, &self.index);
         util::write_atomic(&util::join(&self.store, &file), format!("SOURCE: {src}\n\n{text}\n").as_bytes())?;

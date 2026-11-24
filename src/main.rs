@@ -383,6 +383,12 @@ fn run(args: Args) -> i32 {
     if let Some(pdf) = &args.pdf_text {
         return text::pdf_text_main(pdf);
     }
+    // text copies of private research and chats: the researcher's own folders are for this user only
+    for own in
+        [cache_home(), usage::data_home(), text_home(), config_home(), util::join(&config_home(), "sessions-opencode")]
+    {
+        util::close_own_dir(&own);
+    }
     let cfg_path = args.config.clone().unwrap_or_else(|| util::join(&config_home(), "config.toml"));
     let cfg_dir = util::dirname(&cfg_path);
     let state_path = util::join(&cfg_dir, "choices.json");

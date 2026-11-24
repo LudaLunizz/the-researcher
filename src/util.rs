@@ -207,6 +207,44 @@ pub fn set_aside(path: &str) {
     }
 }
 
+/// A folder only this user can open (0700 on Unix), made with its missing parents. A folder that
+/// already exists keeps its permissions: it may be one the user picked (`--out`, `text_dir`).
+pub fn private_dir(path: &str) -> io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        fs::DirBuilder::new().recursive(true).mode(0o700).create(path)
+    }
+    #[cfg(not(unix))]
+    {
+        fs::create_dir_all(path)
+    }
+}
+
+/// The researcher's own folders (`<cache>/researcher`, `<data>/researcher`) hold text copies of
+/// private research and chats: an existing one that others could open is closed to 0700. Only a
+/// real folder is changed, never a link; one owned by someone else simply refuses.
+pub fn close_own_dir(path: &str) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if let Ok(m) = fs::symlink_metadata(path)
+            && m.is_dir()
+            && m.permissions().mode() & 0o077 != 0
+        {
+            let _ = fs::set_permissions(path, fs::Permissions::from_mode(0o700));
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = path;
+}
+
+/// Whether `path` (followed through any links) lies inside `root` (also followed). A link in the
+/// library that points out of it is not read.
+pub fn inside(path: &str, root: &Path) -> bool {
+    fs::canonicalize(path).is_ok_and(|p| p.starts_with(root))
+}
+
 /// `os.makedirs(dirname(path), exist_ok=True)`.
 pub fn make_parent(path: &str) -> io::Result<()> {
     let d = dirname(path);
