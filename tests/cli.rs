@@ -499,6 +499,62 @@ fn html_preferred_over_pdf() {
     );
 }
 
+/// A small valid PDF with one line of text (Helvetica), xref offsets computed.
+fn tiny_pdf(text: &str) -> Vec<u8> {
+    let stream = format!("BT /F1 12 Tf 72 720 Td ({text}) Tj ET");
+    let objs = [
+        "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string(),
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>"
+            .to_string(),
+        format!("<< /Length {} >>\nstream\n{stream}\nendstream", stream.len()),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>".to_string(),
+    ];
+    let mut out = b"%PDF-1.4\n".to_vec();
+    let mut offsets = Vec::new();
+    for (i, o) in objs.iter().enumerate() {
+        offsets.push(out.len());
+        out.extend_from_slice(format!("{} 0 obj\n{o}\nendobj\n", i + 1).as_bytes());
+    }
+    let xref = out.len();
+    out.extend_from_slice(format!("xref\n0 {}\n0000000000 65535 f \n", objs.len() + 1).as_bytes());
+    for o in offsets {
+        out.extend_from_slice(format!("{o:010} 00000 n \n").as_bytes());
+    }
+    out.extend_from_slice(
+        format!("trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n", objs.len() + 1).as_bytes(),
+    );
+    out
+}
+
+#[test]
+fn builtin_pdf_reader() {
+    // the reader used when pdftotext is not installed (always on Windows)
+    let e = Env::new();
+    fs::write(e.lib.join("rust/paper.pdf"), tiny_pdf("Borrow checker notes")).unwrap();
+    write(&e.lib.join("rust/broken.pdf"), "%PDF-1.4 not really");
+    e.append_cfg("[sets.pdf]\ndocs = [\"rust/paper\", \"rust/broken\"]\n");
+    let (code, out) = e.run_with(&["--no-popup", "pdf"], &[("RESEARCHER_PDF_READER", "builtin")]);
+    assert_eq!(code, 0, "{out}");
+    assert!(out.contains("total: 1 docs"), "{out}");
+    assert!(read(&e.out.join("rust - paper.txt")).contains("Borrow checker notes"));
+    let bad = out.lines().find(|l| l.starts_with("UNREADABLE")).unwrap_or_else(|| panic!("{out}"));
+    assert!(bad.contains("broken.pdf") && bad.contains("built-in PDF reader failed"), "{bad}");
+}
+
+#[test]
+fn pdf_text_flag_reports_errors() {
+    let e = Env::new();
+    let good = e.tmp.join("good.pdf");
+    fs::write(&good, tiny_pdf("Hello PDF")).unwrap();
+    let o = e.cmd().arg("--pdf-text").arg(&good).output().unwrap();
+    assert!(o.status.success());
+    assert!(String::from_utf8_lossy(&o.stdout).contains("Hello PDF"));
+    let o = e.cmd().arg("--pdf-text").arg(e.tmp.join("missing.pdf")).output().unwrap();
+    assert_eq!(o.status.code(), Some(1));
+    assert!(!o.stderr.is_empty());
+}
+
 #[test]
 fn no_popup_first_use_loads_everything_in_set() {
     let e = Env::new();
@@ -1006,7 +1062,8 @@ fn resume_prints_cd_and_full_id() {
     s.e.run(&["--sessions"]);
     let (code, out) = s.e.run(&["--resume", SID1]);
     assert_eq!(code, 0);
-    assert!(out.contains(&format!("cd /work/app && claude --resume {SID1}")), "{out}");
+    let want = if cfg!(windows) { "cd '/work/app'; claude --resume" } else { "cd /work/app && claude --resume" };
+    assert!(out.contains(&format!("{want} {SID1}")), "{out}");
 }
 
 #[test]

@@ -295,6 +295,36 @@ pub fn shell_quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', "'\"'\"'"))
 }
 
+/// The line that goes to a folder and runs a command there: `cd DIR && CMD` for a Unix shell;
+/// on Windows `cd 'DIR'; CMD`, which works in PowerShell (5.1 has no `&&`) and in Git Bash.
+pub fn cd_then(dir: &str, cmd: &str) -> String {
+    if cfg!(windows) {
+        format!("cd '{}'; {cmd}", dir.replace('\'', "''"))
+    } else {
+        format!("cd {} && {cmd}", shell_quote(dir))
+    }
+}
+
+/// The program to start for `cmd`. On Windows a bare name is looked up on PATH with the PATHEXT
+/// endings (.exe, .cmd, ...), because npm installs tools such as opencode as `opencode.cmd` and
+/// `Command::new` only tries `.exe`. Elsewhere, or when nothing is found, `cmd` itself.
+pub fn program(cmd: &str) -> String {
+    if !cfg!(windows) || cmd.contains(['/', '\\']) || !split_ext(cmd).1.is_empty() {
+        return cmd.to_string();
+    }
+    let exts = std::env::var("PATHEXT").unwrap_or_else(|_| ".COM;.EXE;.BAT;.CMD".into());
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    for dir in std::env::split_paths(&path) {
+        for ext in exts.split(';').filter(|e| !e.is_empty()) {
+            let p = dir.join(format!("{cmd}{}", ext.to_lowercase()));
+            if p.is_file() {
+                return p.to_string_lossy().into_owned();
+            }
+        }
+    }
+    cmd.to_string()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -336,6 +366,24 @@ mod tests {
     fn quote_like_shlex() {
         assert_eq!(shell_quote("/work/app"), "/work/app");
         assert_eq!(shell_quote("/my dir/it's"), "'/my dir/it'\"'\"'s'");
+    }
+
+    #[test]
+    fn cd_then_per_platform() {
+        if cfg!(windows) {
+            assert_eq!(cd_then(r"C:\my dir\it's", "claude"), r"cd 'C:\my dir\it''s'; claude");
+        } else {
+            assert_eq!(cd_then("/my dir", "claude"), "cd '/my dir' && claude");
+        }
+    }
+
+    #[test]
+    fn program_keeps_paths_and_unix_names() {
+        assert_eq!(program("/usr/bin/opencode"), "/usr/bin/opencode");
+        assert_eq!(program(r"C:\tools\opencode.cmd"), r"C:\tools\opencode.cmd");
+        if !cfg!(windows) {
+            assert_eq!(program("opencode"), "opencode");
+        }
     }
 
     #[test]

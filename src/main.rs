@@ -117,6 +117,9 @@ struct Args {
     /// config); session loads go to <cache dir>/researcher
     #[arg(long)]
     out: Option<String>,
+    /// internal: the built-in PDF reader, run as its own process for each PDF
+    #[arg(long, value_name = "FILE", hide = true)]
+    pdf_text: Option<String>,
 }
 
 fn env_or_dir(var: &str, d: Option<std::path::PathBuf>, fallback: &str) -> String {
@@ -377,6 +380,9 @@ fn main() -> ExitCode {
 }
 
 fn run(args: Args) -> i32 {
+    if let Some(pdf) = &args.pdf_text {
+        return text::pdf_text_main(pdf);
+    }
     let cfg_path = args.config.clone().unwrap_or_else(|| util::join(&config_home(), "config.toml"));
     let cfg_dir = util::dirname(&cfg_path);
     let state_path = util::join(&cfg_dir, "choices.json");

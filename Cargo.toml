@@ -18,6 +18,7 @@ dirs = "7"
 eframe = { version = "0.37", default-features = false, features = ["accesskit", "default_fonts", "glow", "wayland", "x11"] }
 getrandom = "0.4"
 htmlize = { version = "1.1", features = ["unescape"] }
+pdf-extract = "0.12"
 png = "0.18"
 regex = "1.13"
 rfd = "0.18"
