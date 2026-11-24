@@ -3,7 +3,7 @@ name = "the-researcher"
 version = "0.7.1"
 edition = "2024"
 license = "MIT"
-description = "A research loader for Claude: load saved research into a Claude Code session"
+description = "A research and context loader for AI agents: load saved research and past chats into an agent session"
 repository = "https://github.com/LudaLunizz/the-researcher"
 publish = false
 
