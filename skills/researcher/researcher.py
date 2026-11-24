@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 # The Researcher. Copyright (c) 2026 LudaLunizz
 # Licensed under the MIT License; see the file LICENSE for details.
-"""The Researcher: a research loader for Claude (saved research into a Claude Code session).
+"""The Researcher: a research and context loader for AI agents (saved research and past chats into an agent session).
 
 Usage: researcher.py [SET ...]             popup, then write the ticked docs as .txt files
        researcher.py --setup SET [...]     popup only, to change the saved defaults
@@ -2516,7 +2516,7 @@ def context_finish(c, args, cfg, cfg_path, paths, out_dir, picks):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="researcher.py", add_help=True,
-                                 description="Load saved research documents into Claude Code.")
+                                 description="A research and context loader for AI agents: load saved research and past chats into an agent session.")
     ap.add_argument("sets", nargs="*", metavar="SET")
     ap.add_argument("--setup", action="store_true", help="change saved defaults, load nothing")
     ap.add_argument("--no-popup", action="store_true",
