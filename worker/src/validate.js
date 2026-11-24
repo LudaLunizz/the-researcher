@@ -31,6 +31,13 @@ const keysFor = (v, withSeq) =>
 const COUNT_MAX = 1_000_000; // documents
 const BYTES_MAX = 10_000_000_000; // source bytes (not in the stats)
 const SIZE_MAX = 1_000_000_000; // characters: they feed the public token numbers
+// The library size (`lib_chars`) feeds "tokens not loaded". A library of 200 million characters
+// is about 400 MB of text, far more than any real collection of reports.
+const LIB_CHARS_MAX = 200_000_000;
+// Characters per 1000 tokens: the app's constant (CHARS_PER_K). The stats divide by it, so the
+// receiver takes this one value only and a sender can not pick its own exchange rate.
+export const TK = 2400;
+export const DAY_LOADS_MAX = 500; // loads one install may add per day
 const DAY_FIRST = Date.UTC(2026, 0, 1);
 const DAY_SLACK = 2 * 86_400_000; // clocks and time zones
 
@@ -58,12 +65,11 @@ export function recordError(rec, now = Date.now(), withSeq = false) {
   if (!validDay(rec.day, now)) return "bad day";
   if (!isInt(rec.docs, COUNT_MAX) || !isInt(rec.lib_docs, COUNT_MAX)) return "bad document count";
   if (!isInt(rec.src_bytes, BYTES_MAX)) return "bad src_bytes";
-  for (const k of ["raw", "chars", "lib_chars"]) {
+  for (const k of ["raw", "chars"]) {
     if (!isInt(rec[k], SIZE_MAX)) return `bad ${k}`;
   }
-  // characters per 1000 tokens (the app sends 2400): the stats divide by it, so a tiny one
-  // would let one record add billions of tokens
-  if (!Number.isSafeInteger(rec.tk) || rec.tk < 1000 || rec.tk > 10_000) return "bad tk";
+  if (!isInt(rec.lib_chars, LIB_CHARS_MAX)) return "bad lib_chars";
+  if (rec.tk !== TK) return "bad tk";
   const kinds = rec.v >= 2 ? KINDS_V2 : KINDS_V1;
   if (!isObject(rec.fmt) || !sameKeys(rec.fmt, [...kinds].sort())) return "bad fmt";
   let sum = 0;
