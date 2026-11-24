@@ -790,7 +790,8 @@ def tab_state(tab):
         f = d.rpartition("/")[0]
         return {"doc": d, "label": labels.get(d), "default": defaults.get(d), "note": notes.get(d, ""),
                 "folder": groups[d] if d in groups else (f + "/" if f else "(top level)"),
-                "when": times.get(d), "on": d in sizes and d in sec["ticked"], "readable": d in sizes,
+                "when": times.get(d), "on": d in sizes and d in sec["ticked"],
+                "kept": d in sizes and d in sec["ticked"], "readable": d in sizes,
                 "new": d in sec["new"]}
     secs = [{"name": s["name"], "title": titles.get(s["name"], ""), "title0": titles.get(s["name"], ""),
              "save_as": s["name"],
@@ -820,16 +821,17 @@ def tab_rows(st):
 
 
 def in_chip(st, r, now):
-    return st["chip"] == "all" or (r["when"] is not None and chip_holds(st["chip"], now, local_time(r["when"])))
+    """A row shows under the time chip when its time falls in it, or when it was ticked in this
+    window: a ticked row the chip hid would still load, with no way to untick it (and an unticked
+    one stays, so a misclick can be undone)."""
+    if r["on"]:
+        r["kept"] = True
+    return (st["chip"] == "all" or r.get("kept")
+            or (r["when"] is not None and chip_holds(st["chip"], now, local_time(r["when"]))))
 
 
 def tab_chosen(st):
     return {r["doc"] for r in tab_rows(st) if r["on"]}
-
-
-def tab_hidden(st, now):
-    """Ticked rows the chip hides (they are still loaded)."""
-    return len({r["doc"] for r in tab_rows(st) if r["on"] and not in_chip(st, r, now)})
 
 
 def chip_count(st, chip, now):
@@ -968,18 +970,15 @@ def popup(tabs, start, setup, command="", profile=None):
 
     def update(*_):
         parts, short = [], []
-        k = n = hidden = 0
+        k = n = 0
         for st in (st for st in states if st):
             c = tab_chosen(st)
             k += sum(st["sizes"].get(d, 0) for d in c) / CHARS_PER_K
             n += len(c)
-            hidden += tab_hidden(st, now)
             if c or len(states) == 1:
                 parts.append(f"{len(c)} {tab_noun(st)}")
                 short.append(f"{len(c)} {tab_noun(st, True)}")
         line = f"{' + '.join(parts) or 'nothing ticked'}, ~{k:.0f}k tokens" + ("" if setup else " will be loaded")
-        if hidden:
-            line += f" ({hidden} ticked but hidden by the time chip)"
         total.set_markup(f"<b>{esc(line)}</b>")
         bad = next((b for st in states if st and st["chats"] and not st["no_remember"]
                     for b in [bad_preset_name(st["secs"], st["taken"])] if b), None)

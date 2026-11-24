@@ -1211,17 +1211,24 @@ class WindowLogicTests(unittest.TestCase):
         self.assertEqual(R.parse_iso("2026-11-16T10:00:00Z"), 1794823200)
         self.assertIsNone(R.parse_iso("nope"))
 
-    def test_ticks_survive_a_chip_switch_and_hidden_ones_are_counted(self):
+    def test_ticks_survive_a_chip_switch_and_ticked_rows_stay_in_view(self):
         now = R.datetime.datetime.now().astimezone()
         ts = int(now.timestamp())
-        sec = {"name": "a", "kind": "custom", "docs": [], "main": ["new", "old", "none"], "other": [],
+        sec = {"name": "a", "kind": "custom", "docs": [], "main": ["new", "old", "none", "gone"], "other": [],
                "new": set(), "ticked": {"new", "old"}, "remember": False, "first": False}
-        st = R.tab_state({"sections": [sec], "sizes": {"new": 1, "old": 1, "none": 1},
-                          "look": {"chats": True, "chip": "week", "times": {"new": ts, "old": ts - 40 * 86400}}})
-        self.assertEqual((len(R.tab_chosen(st)), R.tab_hidden(st, now)), (2, 1))
-        self.assertEqual((R.chip_count(st, "week", now), R.chip_count(st, "all", now)), (1, 3))
+        st = R.tab_state({"sections": [sec], "sizes": {"new": 1, "old": 1, "none": 1, "gone": 1},
+                          "look": {"chats": True, "chip": "week",
+                                   "times": {"new": ts, "old": ts - 40 * 86400, "gone": ts - 40 * 86400}}})
+        shows = lambda: [r["doc"] for r in R.tab_rows(st) if R.in_chip(st, r, now)]
+        self.assertEqual(len(R.tab_chosen(st)), 2)
+        self.assertEqual((R.chip_count(st, "week", now), R.chip_count(st, "all", now)), (1, 4))
+        # the old ticked row is outside the week but would load: it shows, and stays once unticked
+        self.assertEqual(shows(), ["new", "old"])
+        st["secs"][0]["main"][1]["on"] = False
+        self.assertEqual(shows(), ["new", "old"])
+        self.assertEqual(len(R.tab_chosen(st)), 1)
         st["chip"] = "all"
-        self.assertEqual((len(R.tab_chosen(st)), R.tab_hidden(st, now)), (2, 0))
+        self.assertEqual(len(R.tab_chosen(st)), 1)
 
     def test_a_cleared_name_falls_back(self):
         st = {"renames": {}}
