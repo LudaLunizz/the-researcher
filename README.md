@@ -15,7 +15,7 @@ If you keep research notes, reports, or saved articles on disk and keep telling 
 - **Sets** are named lists of documents in a small `config.toml`. Sets can include other sets, and ids can be globs (`rust/*`).
 - **Saved defaults** per set: next time your last choice is pre-ticked, and documents added since are marked **NEW**.
 - **Custom sets**: name a set you never defined (`/researcher side-project`) and the first call shows your whole library; what you tick becomes that set.
-- **Formats**: `.html`, `.md`, `.txt`, and `.pdf` (through `pdftotext`). Folders with an `index.html` count as one document.
+- **Formats**: `.html`, `.md`, `.txt`, and `.pdf` (through `pdftotext` when installed, otherwise the built-in reader). Folders with an `index.html` count as one document.
 - **Read-only**: your library is never changed or moved. Claude reads a plain-text copy kept in the researcher's own folder (see [The text copy](#the-text-copy)).
 
 ## How it looks
@@ -114,10 +114,10 @@ Eighty-five documents from one person's library is still a sample of one topic m
 
 ## Requirements
 
-- Linux x86_64 with a desktop (Wayland or X11) for the popup. Without a display it uses your saved defaults.
-- For PDFs: `pdftotext` from poppler (`poppler-utils`)
+- Linux x86_64 with a desktop (Wayland or X11) for the popup, or Windows 10/11 x86_64. Without a display it uses your saved defaults.
+- For PDFs: nothing extra. When `pdftotext` (poppler, `poppler-utils`) is installed it is used, because it keeps the page layout; otherwise the built-in reader does the job. Either one runs as its own process with a time and size limit, so a broken PDF can't crash or hang the loader. `RESEARCHER_PDF_READER=builtin` always uses the built-in one.
 
-The program is written in Rust (`src/`) and the popup in egui, so nothing else is needed. Windows and macOS builds are checked in CI but not supported yet; on those systems the config and data folders will be the native ones (for example `%APPDATA%\researcher` on Windows). `researcher.py` on Windows uses the same folders now; if you already have the old `~/.config/researcher`, `~/.local/share/researcher` or `~/.cache/researcher`, it keeps using them until the native folder exists. On Windows `XDG_CONFIG_HOME`, `XDG_DATA_HOME` and `XDG_CACHE_HOME` override the folders (handy for test runs).
+The program is written in Rust (`src/`) and the popup in egui, so nothing else is needed. macOS builds are checked in CI but not supported yet. On Windows and macOS the config and data folders are the native ones: on Windows `%APPDATA%\researcher` (config, text copy, usage log) and `%LOCALAPPDATA%\researcher` (cache). `researcher.py` on Windows uses the same folders; if you already have the old `~/.config/researcher`, `~/.local/share/researcher` or `~/.cache/researcher`, it keeps using them until the native folder exists. On Windows `XDG_CONFIG_HOME`, `XDG_DATA_HOME` and `XDG_CACHE_HOME` override the folders (handy for test runs).
 
 The original Python version, `skills/researcher/researcher.py`, still works and is kept as a fallback. It needs Python 3.11 or newer, and for its popup GTK 4 and PyGObject (`python3-gi`, `gir1.2-gtk-4.0` on Debian/Ubuntu). Both versions use the same files and write the same text copies (a test checks this byte for byte), so you can switch at any time.
 
@@ -125,7 +125,7 @@ The original Python version, `skills/researcher/researcher.py`, still works and 
 
 1. The program: download `researcher-<version>-x86_64-linux` and `SHA256SUMS.txt` from the [latest release](https://github.com/LudaLunizz/the-researcher/releases/latest), check and install it:
    ```bash
-   sha256sum -c SHA256SUMS.txt
+   sha256sum -c --ignore-missing SHA256SUMS.txt
    install -m 755 researcher-*-x86_64-linux ~/.local/bin/researcher     # any folder on your PATH
    ```
    Or build it from the clone: `cargo install --locked --path .`
@@ -141,6 +141,24 @@ The original Python version, `skills/researcher/researcher.py`, still works and 
    ```
 
 The skill runs `researcher` when it is on your PATH, and `researcher.py` otherwise. You can skip `--init`: on the first load the Rust version asks for your research folder in a window and writes the config itself.
+
+### On Windows
+
+Every release has `researcher-<version>-x86_64-windows.exe` and `install.ps1`. Download both into one folder and run, in PowerShell:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\install.ps1
+```
+
+It checks the `.exe` against `SHA256SUMS.txt`, puts it in `%LOCALAPPDATA%\Programs\researcher\researcher.exe`, adds that folder to your user PATH (no admin rights needed), and copies the `researcher` and `load-context` skills of the same version into `%USERPROFILE%\.claude\skills` (`-NoSkills` skips that; a skill folder that is a link is left alone). `-Version v0.8.0` installs a given release. Then open a new terminal, start Claude Code and type `/researcher`: on the first load a window asks for your research folder.
+
+By hand: check the file with `Get-FileHash researcher-*-x86_64-windows.exe` against its line in `SHA256SUMS.txt`, rename it to `researcher.exe`, put it in any folder on your PATH, and copy `skills\researcher` and `skills\load-context` into `%USERPROFILE%\.claude\skills`.
+
+Good to know:
+- The `.exe` is not code-signed yet, so Windows SmartScreen may warn the first time ("More info", "Run anyway"). The checksum is how you know it is the released file.
+- It needs nothing else: no Visual C++ Redistributable, no poppler (PDFs use the built-in reader unless `pdftotext` is on your PATH), no Python.
+- Earlier chats (`/load-context`, `[sessions]`) are read from `%USERPROFILE%\.claude\projects`, like on Linux. `--resume` prints `cd 'FOLDER'; claude --resume ID`, which works in PowerShell and Git Bash. opencode installed with npm (`opencode.cmd`) is found on the PATH.
+- Build it yourself: `cargo build --locked --release` with the MSVC toolchain (Visual Studio Build Tools).
 
 ### In opencode
 
@@ -286,7 +304,7 @@ Documents are loaded into Claude's context as text. Treat them like any untruste
 
 ```bash
 python3 -I -m unittest discover -s tests -v
-cargo test                                  # the Rust version, plus the check that both write the same text
+cargo test                                  # the Rust version, plus the check that both write the same text (CI runs it on Linux and Windows)
 ```
 
 The tests cover the library scan, set expansion, saved defaults, custom sets, and the command line. The popup needs a display and is not covered by CI. It only opens when the script is run for a load or `--setup`; set `RESEARCHER_NO_POPUP=1` to make that impossible (scripts, CI).
