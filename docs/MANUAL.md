@@ -1,6 +1,6 @@
 # The Researcher: user manual
 
-Version 0.6.5. This manual is for using the program day to day. The [README](../README.md) has the measurements, the install steps for opencode and the reasons behind the design.
+Version 0.7.5. This manual is for using the program day to day. The [README](../README.md) has the measurements, the install steps for opencode and Windows, and the reasons behind the design ("Why it is built this way").
 
 **Contents**
 
@@ -49,7 +49,7 @@ It works in Claude Code and in opencode, and the same program loads earlier chat
    ```
 4. Run `/researcher` once. With no library set yet, a small window asks **Where is your research?** Type a path or press **Choose folder…**. A folder that does not exist yet is made. The answer is saved as `library` in your config, and the normal window opens right after.
 
-You need Linux x86_64 with a desktop (Wayland or X11) for the window. PDFs need `pdftotext` (package `poppler-utils`). Without a display the program uses your saved choices instead of asking.
+You need Linux x86_64 with a desktop (Wayland or X11) for the window, or Windows 10/11 x86_64 (see "On Windows" in the README for its installer). PDFs need nothing extra: `pdftotext` (package `poppler-utils`) is used when it is installed, because it keeps the page layout, and a built-in reader does the job otherwise. Without a display the program uses your saved choices instead of asking.
 
 To try it on made-up documents first: `researcher --library examples/library rust` from the clone.
 
@@ -218,13 +218,43 @@ With sharing on, each load starts a sender in the background, so a load never wa
 | Display names | `~/.config/researcher/names.json` |
 | Last chip and grouping | `~/.config/researcher/ui.json` |
 | Text copy of the library | `~/.local/share/researcher/text/` (or `text_dir` in the config) |
-| Usage log, install id, send marker | `~/.local/share/researcher/` (`usage.jsonl`, `usage-id`, `usage-sent`) |
+| Usage log, install id, send marker | `~/.local/share/researcher/` (`usage.jsonl`, `usage.jsonl.1`, `usage-id`, `usage-sent`, `usage-base`) |
 | Loaded chats | `~/.cache/researcher/` |
 | opencode chat transcripts | `sessions-opencode/` next to `sessions.json` |
 
 A state file that cannot be read is kept as `NAME.bad` and replaced by an empty one, with a `NOTE:` line on stderr. The text folder must not sit inside the library (that is a config error, exit 6).
 
-Environment variables: `RESEARCHER_LIBRARY` (library for one run), `RESEARCHER_NO_POPUP=1` (never open a window, for scripts and tests), `RESEARCHER_HOST="name"` (the program name shown in the window title).
+### What is in the files
+
+All JSON files are written through a temporary file and a rename, so a crash never leaves half a file. Keys the program does not know are ignored; a missing key means the default. (`~/.config/researcher/` is the config folder; on Windows the native one.)
+
+| File | Content |
+|---|---|
+| `choices.json` | `{SET: {"selected": [doc id, ...], "known": [doc id, ...], "custom": true}}`. `selected` is what was ticked when the set was last kept, `known` every document the set had then (a document not in `known` is shown as **NEW**), `custom` is present for a set you made in the window. |
+| `contexts.json` | Chat presets: `{PRESET: {"selected": [chat id, ...], "known": [chat id, ...]}}`. |
+| `profiles.json` | `{PROFILE: {"presets": {PRESET: {"code": [file id, ...], "chats": [chat id, ...], "research": [doc id, ...]}}}}`. |
+| `names.json` | Display names: `{"docs": {doc id: name}, "sets": {set name: name}}`. An empty name removes it. |
+| `ui.json` | `{"research" or "chats": {"chip": "day"\|"week"\|"month"\|"all", "group": "time"\|"folder"}}`: what the window opened on last. |
+| `sessions.json` | `{"version": 1, "sessions": {chat id: {"name", "name_source", "registered", "file", "mtime", "project", "cwd", "started", "last", "first", "chars"}}}`: the registry of earlier chats. `name_source` says whether `name` is the automatic one or one you set. |
+| `text/.index.json` | `{doc id: {"file", "src", "size", "mtime_ns", "raw", "v"}}`: which source each text copy came from, the source's size and modified time, the characters before squeezing, and the converter version `v` (a copy is made again when any of them changes). |
+| `usage.jsonl` | One JSON object per line, one line per load: `v` (record version, now 3), `day`, `id` (install id), `docs`, `fmt` and `fmt_chars` (documents and characters per format `pdf`, `html`, `md`, `txt`, `chat`), `vs_chars` (the same characters counted against the format you read before), `src_bytes`, `raw`, `chars`, `lib_docs`, `lib_chars`, `tk` (characters per 1000 tokens, 2400). Lines that are not this schema are skipped. |
+| `usage-id` | The install id: 16 lowercase hex characters. Delete the file to start a new one. |
+| `usage-sent` | The `seq` of the last record sent (one number). |
+| `usage-base` | How many lines were rotated out of `usage.jsonl` (one number); a record's `seq` is this plus its line number, so it does not change when the log is rotated. |
+
+The `.index.json` of the text copy and the chat output folder's `.manifest.json` (a JSON list of the files the researcher wrote there, so only those are replaced next time) are the program's own bookkeeping; do not edit them.
+
+### Environment variables
+
+| Variable | Effect |
+|---|---|
+| `RESEARCHER_LIBRARY` | The library for one run (same as `--library`). |
+| `RESEARCHER_NO_POPUP=1` | Never open a window: saved choices are used (scripts, tests). |
+| `RESEARCHER_HOST="name"` | The program name shown in the window title (default: opencode when `OPENCODE` is set, Claude Code otherwise). |
+| `RESEARCHER_PDF_READER=builtin` | Never use `pdftotext`; always the built-in PDF reader. |
+| `CLAUDE_CODE_SESSION_ID` | Set by Claude Code. The chat you are in is left out of the chat list, and `OPENCODE` does the same for opencode. |
+| `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_CACHE_HOME` | Move the three folders (on Windows they override the native ones). |
+| `RESEARCHER_DEADLINE`, `RESEARCHER_FIRST_USE_DONE`, `RESEARCHER_SCREENSHOT` | Internal. The first two let the program start itself again after the first-run window without restarting the 540-second timeout or asking twice; `RESEARCHER_SCREENSHOT=FILE.png` makes the window save a picture of itself and close (used by `tools/screenshots.sh`). Do not set them. |
 
 ## 10. Command reference
 
@@ -233,7 +263,8 @@ researcher [SET ...]                    window, then print the paths of the tick
 researcher --setup SET                  window only: change the saved defaults, load nothing
 researcher --no-popup [SET ...]         use the saved choices, ask nothing
 researcher --list                       sets, sizes, saved defaults
-researcher --sync                       convert the whole library to the text copy, load nothing
+researcher --sync [--prune]             convert the whole library to the text copy, load nothing;
+                                        --prune also removes copies whose source file is gone
 researcher --init [LIBRARY]             write a starter config
 researcher --library PATH               use another library for this run
 researcher --config PATH                use another config file
@@ -248,6 +279,7 @@ researcher --profile NAME [PRESET]      code + chats + research of a project
 researcher --usage                      local usage totals
 researcher --usage-export [FILE]        write the usage records to a file
 researcher --usage-share on|off         share anonymous usage counts, or not
+researcher --usage-before pdf|html|none how you read research before; the conversion saving counts against it
 researcher --usage-send [--dry-run]     send the usage records not sent yet
 researcher --version                    version
 ```
@@ -256,14 +288,28 @@ The original Python version (`skills/researcher/researcher.py`, Python 3.11 or n
 
 ## 11. Output lines and exit codes
 
-The program prints one line per event; the skill reads them for Claude.
+The program prints one line per event; the skill reads them for Claude. There is no JSON mode; the lines have this shape:
+
+```
+loaded document = [ DOC "NAME" (ID) ]            only when you renamed the document
+                  <chars, right-aligned to 7> " chars  " <path of the .txt>
+loaded chat     = CHAT <label>
+                  <chars> " chars  " <path of the .txt>
+loaded code     = CODE <id>
+                  <bytes, right-aligned to 7> " bytes  " <path of the source file>
+end of a load   = [ "left out by choice (N): " <names> ]
+                  "total: N docs, X chars (~T tokens)"     (code: "total: N files, B bytes")
+status line     = KEYWORD [ ":" or " (" detail ")" ] text   KEYWORD is in capitals
+```
+
+The paths are the only thing to read; every status line begins with a capitalised keyword, and a line without one is part of a loaded item or the totals. The **exit code** is the authority: 0 means something was loaded or the command did what was asked, anything else says why not (table below). A status keyword can appear on an exit-0 run (for example `MISSING`, `USAGE SHARING`).
 
 | Line | Meaning |
 |---|---|
 | `<chars>  <path>.txt` | A loaded document. Claude reads it in full. |
 | `DOC "name" (id)` | The display name of the next document (you renamed it). |
 | `CHAT "name" (id)` | A loaded chat, followed by its path. |
-| `CODE <path>` | A source file of a profile, followed by its size and full path. |
+| `CODE <id>` | A source file of a profile, followed by its size in bytes and full path. |
 | `left out by choice (N)` | Documents you did not tick (named only when there are 20 or fewer). |
 | `total: N docs, X chars (~T tokens)` | What was loaded. |
 | `SAVED default for NAME: ...` | You kept your choice as the set's default. |
@@ -274,6 +320,9 @@ The program prints one line per event; the skill reads them for Claude.
 | `CANCELLED` | You closed the window. Nothing was loaded. |
 | `TIMEOUT` | The window was open 540 s. Nothing was loaded. |
 | `EMPTY LIBRARY` | The library folder holds no documents yet. |
+| `NO LIBRARY` / `NO SET` | No library is configured, or no set was named and there is no `default_set`. |
+| `SESSIONS OFF` | Earlier chats are not switched on (`[sessions] enabled = true`). |
+| `CONFIG ERROR: ...` | The config or a setting in it is wrong (exit 6). |
 | `OPENCODE SKIPPED (...)` | opencode's chats could not be read; Claude Code's chats still loaded. |
 | `USAGE SHARING: not decided` | Sharing was never answered; the skill asks once. |
 | `MISSING` / `UNREADABLE` | A source or a chat transcript is gone or cannot be read; the rest loaded. |
@@ -284,7 +333,8 @@ Exit codes:
 |---:|---|
 | 0 | ok |
 | 1 | a usage send failed (the records stay queued) |
-| 2 | unknown set |
+| 2 | a mistyped flag or missing argument (the command-line parser's own error; its text goes to stderr) |
+| 10 | a set, preset or profile name that is not valid (lowercase letters, digits, `. _ -`) or not known |
 | 3 | cancelled |
 | 4 | the window timed out |
 | 5 | custom set with no saved choice and no window |
@@ -303,7 +353,7 @@ Exit codes:
 | `NO POPUP` | There is no display. Run it in a desktop session, or use `--no-popup` on purpose. |
 | `SESSIONS OFF` (exit 7) | Add `[sessions]` with `enabled = true` to the config. |
 | `OPENCODE SKIPPED` | Set `opencode_cmd` under `[sessions]` to the full path of the `opencode` program. |
-| A PDF shows no text | Install `poppler-utils` for `pdftotext`. A scanned PDF has no text to extract. |
+| A PDF shows no text | A scanned PDF has no text to extract (there is no OCR). `pdftotext` (`poppler-utils`) is used when installed and keeps the page layout better; without it the built-in reader is used (`RESEARCHER_PDF_READER=builtin` forces the built-in one). |
 | A document looks out of date | The text copy refreshes when the source changes. Force it by deleting that file in `~/.local/share/researcher/text/`, or run `--sync`. |
 | A new paper is missing from a set | Add its id to that set's `docs` in the config (it shows as NEW until then). |
 | A chat is missing from the list | It is the chat you are in (never listed), or sessions are off, or opencode chats are not switched on. |

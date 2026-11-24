@@ -2,7 +2,7 @@
 
 **A research and context loader for AI agents.**
 
-[![tokens squeezed](https://the-researcher-usage.ludalunizz.workers.dev/v1/badge/squeezed.svg)](#sharing-opt-in) [![tokens not loaded](https://the-researcher-usage.ludalunizz.workers.dev/v1/badge/not-loaded.svg)](#sharing-opt-in)   *so far, by all users*
+[![est. tokens squeezed](https://the-researcher-usage.ludalunizz.workers.dev/v1/badge/squeezed.svg)](#sharing-opt-in) [![est. tokens not loaded](https://the-researcher-usage.ludalunizz.workers.dev/v1/badge/not-loaded.svg)](#sharing-opt-in)   *estimates, from the installs that chose to share*
 
 <p align="center"><img src="docs/img/header.jpg" alt="A white robot sits on a mossy rock by a misty mountain lake at sunrise, reading an old book, chin resting on its hand" width="720"></p>
 
@@ -23,7 +23,7 @@ Every token you spend on research is one less token for the actual work.
 
 A PDF costs **2.2 times** what the same content costs as clean text. Raw HTML is **1.7 times** heavier. The squeeze step strips another **36%** from PDFs alone — layout padding, repeated headers, page numbers that say "Page 14 of 38" on every page. Gone. Content stays.
 
-> **That "tokens not loaded" number in the badge?** Those are real tokens that real users never loaded because they only ticked what they needed. The biggest saving isn't the squeeze — it's the documents you *don't* open.
+> **That "tokens not loaded" number in the badge?** It is a ceiling, not a measurement: for each load, the size of the whole library minus what was ticked, counted as if you would otherwise have loaded everything. Nobody would, and anyone can post numbers to the receiver, so read both badges as estimates. The saving that is real is the documents you *don't* open.
 
 ### What it does
 
@@ -37,7 +37,7 @@ A PDF costs **2.2 times** what the same content costs as clean text. Raw HTML is
 
 ### The challenge
 
-Run `researcher --usage` after a week. Look at the numbers. The tokens squeezed, the tokens you didn't load, the difference between what you would have spent and what you actually spent. Then run `researcher --usage-share on` and add your numbers to the live counters. The two badges at the top update every five minutes. How high do they go with yours?
+Run `researcher --usage` after a week. Look at the numbers. The tokens squeezed, the tokens you didn't load, the difference between what you would have spent and what you actually spent. Then, if you like, run `researcher --usage-share on` and add your numbers to the live counters. The two badges at the top update every five minutes.
 
 ## How it looks
 
@@ -69,9 +69,10 @@ Every document of your library gets one plain-text file in the researcher's own 
 
 - Made **once** per document, and again only when the source file changes (size or modified time) or the researcher's converter changes. Opening the popup on a library you already converted costs about a tenth of a second instead of a `pdftotext` run per PDF.
 - `researcher --sync` makes or refreshes the copy of the whole library and loads nothing.
-- Copies stay when a document leaves the library (a library on an unplugged drive keeps working). Delete the folder any time; it is rebuilt.
+- Copies stay when a document leaves the library (a library on an unplugged drive keeps working), so a deleted private document can still be read from its copy. `researcher --sync --prune` removes the copies whose source file is really gone (not "no permission"). Delete the folder any time; it is rebuilt.
 - HTML and Markdown comments (`<!-- ... -->`) are dropped before anything else, so text hidden in a comment never reaches Claude. Hidden elements (`display:none`, `<details>`) are still kept.
 - The text is squeezed for tokens, without dropping content: PDF layout padding and indentation, page numbers and headers/footers that repeat on most pages, lines of rule characters, zero-width characters, runs of blank lines and exact repeated lines (PDF and HTML only). Markdown and text files are only tidied (indentation, code and repeated lines are kept).
+- **What the conversion leaves out.** HTML: `<script>`, `<style>` and `<svg>` blocks and comments, link targets (the link text stays), image alt text, `<pre>` indentation, and any table structure beyond ` | ` between cells; Markdown: comments. PDF: lines of only a page number, headers and footers that repeat on most pages, and, as everywhere, runs of padding. Hidden text (`display:none`, white on white) is *not* removed: it reaches the model like any other text. If a document depends on any of the left-out parts, read the original.
 - Measured in characters on 11 sampled PDFs (16 Nov 2026): 394,359 characters from `pdftotext -layout`, 251,104 after squeezing, so **36% fewer**; per document 2% to 48%. The spread follows how much of a PDF is padding. Tokens were not counted for this step. A library that mostly holds HTML gains little, because HTML is already converted to text.
 
 ## Usage log
@@ -105,10 +106,11 @@ researcher --usage-send            send the lines not sent yet, now
 
 - With sharing on, each load starts a sender in the background: the load never waits on the network, and a failed send is tried again after the next load.
 - What is sent is the log lines as they are, plus `seq`: the line's number in your log, so two identical loads on one day both count and a line sent twice is stored once. Nothing else: no title, path, set name, library location, GitHub login or account. The receiver ([`worker/`](worker/)) refuses any other field and keeps no IP address, headers or request logs (Cloudflare still sees the connection, as any host does).
-- The two badges at the top are live totals over every shared load: **tokens squeezed** is the squeeze (the converted text before minus after squeezing) plus the conversion saving above (reading text instead of the HTML or PDF), both from the ratios measured on 85 reports; **tokens not loaded** compares each load with loading the whole library every time, so it is a ceiling, not a measurement (for a chat load: every past chat up to the newest one picked). Both are estimated from characters with the ratio each load used (2.4 per token). A new load shows up on this page after about 5 to 10 minutes (the badge images are cached for 5 minutes). Raw totals: [`/v1/stats`](https://the-researcher-usage.ludalunizz.workers.dev/v1/stats).
+- The two badges at the top are live totals over every shared load, and **estimates**: the receiver cannot check what a client sends. It only takes the app's own ratio (2.4 characters per token), library sizes up to 200 million characters and at most 500 loads per install and day, and rate-limits posts, but anyone can still post made-up records, so the totals show what sharing installs report, not what users saved. **est. tokens squeezed** is the squeeze (the converted text before minus after squeezing) plus the conversion saving above (reading text instead of the HTML or PDF), both from the ratios measured on 85 reports; **est. tokens not loaded** compares each load with loading the whole library every time, so it is a ceiling, not a measurement (for a chat load: every past chat up to the newest one picked). Both are estimated from characters with the ratio each load used (2.4 per token). A new load shows up on this page after about 5 to 10 minutes (the badge images are cached for 5 minutes). Raw totals: [`/v1/stats`](https://the-researcher-usage.ludalunizz.workers.dev/v1/stats).
 - `researcher --usage` ends with the sharing state and how many lines wait. `usage-sent` next to the log holds how far the log was sent.
 - `[usage] url = "..."` sends to your own receiver instead (the same `worker/` deployed on your account).
-- To have your lines removed from the project's receiver, open an issue with your install id (the `usage-id` file); then delete `usage-id` to start a new one.
+- To have your lines removed from the project's receiver, open an issue with your install id (the `usage-id` file); then delete `usage-id` to start a new one. The sharing is therefore *pseudonymous* rather than anonymous: the install id is stable until you delete it, and a removal request names it publicly.
+- The log is rotated above 2 MB: it becomes `usage.jsonl.1` (the one before it is dropped), `--usage` still adds both up, and `usage-base` keeps the line numbers (`seq`) counting. With sharing on, nothing is rotated away before it was sent.
 
 ## What it saves
 
@@ -132,6 +134,21 @@ Measured with Anthropic's `count_tokens` endpoint (model `claude-sonnet-5-5`, 16
 Claude Code loads `MEMORY.md` (and `CLAUDE.md`) in full at the start of every session. If it lists a pointer to every research document you own, you pay for all of those lines in every session, including the ones that never touch the topic. Do not do that. Keep at most one line in `MEMORY.md` that says research lives in the library and is loaded with `/researcher SET`, and let the window pick what a session needs. The pointers then cost nothing until you load them.
 
 Eighty-five documents from one person's library is still a sample of one topic mix, so read the percentages as indicative.
+
+## Why it is built this way
+
+The choices below are the reasons, and where they are open to doubt, so you can judge them. None of the alternatives was measured against this tool; the only measurements here are the token counts above.
+
+- **A tick-box window, not `@` imports in `CLAUDE.md`.** `@` imports load the same files every session. The use this is for is a library of dozens to hundreds of reports where each session needs a different handful, so the choice is made per session, by you, in a few seconds, and remembered as a named set. If your library is small and the same few documents always matter, a short `@` list is simpler and you do not need this.
+- **A command-line program the agent runs, not an MCP server.** It needs no server process or registration, works the same in Claude Code and opencode, and the user (not the model) decides what is loaded. The cost: the agent cannot search the library by itself, and a document server could, which this tool does not do (see "Not done" below).
+- **It prints file paths instead of the text.** The agent reads the files with its own read tool, so the output stays small (long tool results get cut), the host's own limits and permissions apply, and a document can be read again later without running anything. Inlining the text would put every ticked document into one tool result.
+- **Characters divided by 2.4, no tokenizer.** Claude's tokenizer is not published; the only exact count is the `count_tokens` API call, which needs a key and sends your text away. The 2.4 was measured once with that call on 85 reports (see "What it saves") and is used for the window sizes and the usage numbers, so they are estimates.
+- **Two programs, Rust and Python.** The Python version was first. The Rust one exists for a native window and a single binary on Linux and Windows. The Python version is kept as the fallback for hosts without the binary, and a test checks that both write the same text byte for byte. It doubles the maintenance and its GTK window is untested; whether to retire it is not decided.
+- **Usage sharing is a separate, optional part.** It measures what the tool saves across installs. It is off until you say yes, the receiver is a small Worker you can read in [`worker/`](worker/), and the numbers on the badges are estimates (see Sharing). Nothing in loading depends on it.
+
+### Not done
+
+No tokenizer, no MCP mode, no macOS release, no Office formats, no OCR (a scanned PDF has no text to extract), no search over the library, no warning when a selection is bigger than the model's context window, and no output as JSON: the lines the agent reads are described in the [manual](docs/MANUAL.md#11-output-lines-and-exit-codes).
 
 ## Requirements
 
@@ -240,6 +257,7 @@ researcher --setup SET            popup only: change the saved defaults, load no
 researcher --no-popup SET         use the saved defaults without asking
 researcher --list                 sets, document counts, saved defaults
 researcher --sync                 make or refresh the text copy of the whole library, load nothing
+researcher --sync --prune         the same, and remove the copies whose source file is gone
 researcher --usage                local totals of what it saved (see Usage log)
 researcher --usage-export [FILE]  write the anonymous usage records to a file; nothing is sent
 researcher --usage-share on|off   share the anonymous usage counts with the project, or not
@@ -257,9 +275,9 @@ researcher --context --setup P    change a context preset, load nothing
 researcher --context --list       list the saved context presets
 ```
 
-It prints one path per ticked document; the skill tells Claude to read each one in full. Exit codes: 0 ok, 2 unknown set, 3 cancelled, 4 popup timed out, 5 custom set with no saved choice and no popup, 6 config or library problem, 7 sessions switched off, 8 session id not found or ambiguous, 9 usage sharing not switched on (`--usage-send`), 1 a send failed (the records stay queued).
+It prints one path per ticked document; the skill tells Claude to read each one in full. The output lines and files are described in the [manual](docs/MANUAL.md#11-output-lines-and-exit-codes). Exit codes: 0 ok, 2 a mistyped flag or argument (the command-line parser's own), 10 a set, preset or profile name that is not valid or not known, 3 cancelled, 4 popup timed out, 5 custom set with no saved choice and no popup, 6 config or library problem, 7 sessions switched off, 8 session id not found or ambiguous, 9 usage sharing not switched on (`--usage-send`), 1 a send failed (the records stay queued).
 
-Files: config, saved choices, the session registry and context presets in `~/.config/researcher/` (`config.toml`, `choices.json`, `sessions.json`, `contexts.json`, display names in `names.json`, the last time chip and grouping in `ui.json`), the text copy in `~/.local/share/researcher/text/` (`.index.json` there tracks which source each copy came from), the usage log (`usage.jsonl`, `usage-id`, `usage-sent`) in `~/.local/share/researcher/`, and session loads in `~/.cache/researcher/`.
+Files: config, saved choices, the session registry and context presets in `~/.config/researcher/` (`config.toml`, `choices.json`, `sessions.json`, `contexts.json`, display names in `names.json`, the last time chip and grouping in `ui.json`), the text copy in `~/.local/share/researcher/text/` (`.index.json` there tracks which source each copy came from), the usage log (`usage.jsonl` and its rotated `usage.jsonl.1`, `usage-id`, `usage-sent`, `usage-base`) in `~/.local/share/researcher/`, and session loads in `~/.cache/researcher/`.
 
 ## Sessions (optional)
 
@@ -333,7 +351,7 @@ python3 -I -m unittest discover -s tests -v
 cargo test                                  # the Rust version, plus the check that both write the same text (CI runs it on Linux and Windows)
 ```
 
-The tests cover the library scan, set expansion, saved defaults, custom sets, and the command line. The popup needs a display and is not covered by CI. It only opens when the script is run for a load or `--setup`; set `RESEARCHER_NO_POPUP=1` to make that impossible (scripts, CI).
+The tests cover the library scan, set expansion, saved defaults, custom sets, and the command line. The egui popup is tested without a display (`egui_kittest` renders the real window headlessly, and CI runs it); the Python version's GTK window is not tested at all. The program only opens a window when it is run for a load or `--setup`; set `RESEARCHER_NO_POPUP=1` to make that impossible (scripts, CI). macOS is only linted (clippy) in CI, never run.
 
 ## License
 

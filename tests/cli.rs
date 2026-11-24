@@ -957,6 +957,15 @@ fn repo() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
 }
 
+/// The manual says which version it describes; a release bumps Cargo.toml, and this fails until
+/// the manual's "Version X.Y.Z." line follows.
+#[test]
+fn manual_version_matches_cargo_toml() {
+    let want = format!("Version {}.", env!("CARGO_PKG_VERSION"));
+    let manual = read(&repo().join("docs/MANUAL.md"));
+    assert!(manual.lines().any(|l| l.starts_with(&want)), "docs/MANUAL.md needs a line starting {want:?}");
+}
+
 #[test]
 fn example_library_loads() {
     let e = Env::new();

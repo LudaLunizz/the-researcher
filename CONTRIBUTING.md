@@ -68,7 +68,7 @@ released by the maintainer.
 ## Releases
 
 Releases are made by the maintainer: a version bump in `Cargo.toml` and
-`Cargo.lock`, a new `RELEASE_NOTES.md`, a tag `v<version>` on main, and the
+`Cargo.lock` (and the `Version` line of `docs/MANUAL.md`; a test fails until they match), a new `RELEASE_NOTES.md`, a tag `v<version>` on main, and the
 binary plus `SHA256SUMS.txt` built by `.github/workflows/release.yml` (it checks
 that the tag matches `Cargo.toml`). When the workflow has finished, the maintainer
 runs `tools/sign-release.sh v<version>` on their own machine: it checks every file
