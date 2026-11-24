@@ -23,7 +23,7 @@ Every token you spend on research is one less token for the actual work.
 
 A PDF costs **2.2 times** what the same content costs as clean text. Raw HTML is **1.7 times** heavier. The squeeze step strips another **36%** from PDFs alone — layout padding, repeated headers, page numbers that say "Page 14 of 38" on every page. Gone. Content stays.
 
-> **That 62.7 million number in the badge?** Those are real tokens that real users never loaded because they only ticked what they needed. The biggest saving isn't the squeeze — it's the documents you *don't* open.
+> **That "tokens not loaded" number in the badge?** Those are real tokens that real users never loaded because they only ticked what they needed. The biggest saving isn't the squeeze — it's the documents you *don't* open.
 
 ### What it does
 
