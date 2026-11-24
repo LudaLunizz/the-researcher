@@ -3352,7 +3352,7 @@ dependencies = [
 
 [[package]]
 name = "the-researcher"
-version = "0.7.5"
+version = "0.7.6"
 dependencies = [
  "chrono",
  "clap",
