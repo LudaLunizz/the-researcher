@@ -33,3 +33,36 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release create "$GITHUB_REF_NAME" dist/* --title "The Researcher $GITHUB_REF_NAME" --notes-file RELEASE_NOTES.md
+
+  # The Windows .exe joins the release the Linux job made, and its line is added to SHA256SUMS.txt.
+  windows:
+    needs: linux
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12" # for the parity test against researcher.py
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - run: cargo test --locked --release
+      # the C runtime linked in: the .exe runs without the Visual C++ Redistributable
+      - run: cargo build --locked --release
+        env:
+          RUSTFLAGS: -C target-feature=+crt-static
+      - name: Add the .exe to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir dist && cd dist
+          name="researcher-$GITHUB_REF_NAME-x86_64-windows.exe"
+          cp ../target/release/researcher.exe "$name"
+          cp ../install.ps1 install.ps1
+          gh release download "$GITHUB_REF_NAME" --pattern SHA256SUMS.txt
+          sha256sum "$name" install.ps1 | sed "s/ \*/  /" >> SHA256SUMS.txt # Git Bash marks binary files with *
+          cat SHA256SUMS.txt
+          gh release upload "$GITHUB_REF_NAME" "$name" install.ps1 SHA256SUMS.txt --clobber
