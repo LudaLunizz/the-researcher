@@ -228,6 +228,9 @@ struct Row {
     folder: String,
     when: Option<i64>,
     on: bool,
+    /// Ticked at some point in this window: it stays in view whatever the time chip, so what
+    /// will be loaded can always be seen and unticked (and a misclick undone).
+    kept: bool,
     readable: bool,
     new: bool,
 }
@@ -298,15 +301,12 @@ impl TabState {
         self.sections.iter().flat_map(SectionState::rows).filter(|r| r.on).map(|r| r.doc.clone()).collect()
     }
 
-    fn in_chip(&self, r: &Row, now: &DateTime<Local>) -> bool {
-        self.chip == Chip::All || r.when.is_some_and(|w| self.chip.holds(now, &bands::local(w)))
-    }
-
-    /// Ticked rows the chip hides (they are still loaded).
-    fn hidden(&self, now: &DateTime<Local>) -> usize {
-        let rows: BTreeMap<&String, &Row> =
-            self.sections.iter().flat_map(SectionState::rows).filter(|r| r.on).map(|r| (&r.doc, r)).collect();
-        rows.values().filter(|r| !self.in_chip(r, now)).count()
+    /// Every ticked row is kept in view from now on (ticks come from clicks, the buttons, the
+    /// saved preset and profile presets: marking them once a frame covers them all).
+    fn keep_ticked(&mut self) {
+        for s in &mut self.sections {
+            s.rows_mut().filter(|r| r.on).for_each(|r| r.kept = true);
+        }
     }
 
     /// Rows inside each chip (each id once).
@@ -392,6 +392,7 @@ fn rows(docs: &[String], sec: &Section, sizes: &Sizes, look: &Look) -> Vec<Row> 
                 }),
                 when: look.times.get(d).copied(),
                 on: readable && sec.ticked.contains(d),
+                kept: readable && sec.ticked.contains(d),
                 readable,
                 new: sec.new.contains(d),
             }
@@ -430,8 +431,7 @@ struct View<'a> {
 
 impl View<'_> {
     fn visible(&self, r: &Row, short: bool) -> bool {
-        let chip_ok = self.chip == Chip::All || r.when.is_some_and(|w| self.chip.holds(self.now, &bands::local(w)));
-        if !chip_ok {
+        if !chip_shows(self.chip, self.now, r) {
             return false;
         }
         if self.filter.is_empty() {
@@ -439,6 +439,12 @@ impl View<'_> {
         }
         format!("{} {} {}", r.shown(self.renames, short), r.folder, r.doc).to_lowercase().contains(self.filter)
     }
+}
+
+/// A row shows under the time chip when its time falls in it, or when it is kept (ticked in
+/// this window): a ticked row the chip hid would still load, with no way to untick it.
+fn chip_shows(chip: Chip, now: &DateTime<Local>, r: &Row) -> bool {
+    chip == Chip::All || r.kept || r.when.is_some_and(|w| chip.holds(now, &bands::local(w)))
 }
 
 fn draw_rows(ui: &mut egui::Ui, rows: &mut [Row], v: &mut View, indent: f32) -> Asked {
@@ -598,15 +604,14 @@ impl App {
     }
 
     /// The Load button's text and the summary line.
-    fn totals(&self, now: &DateTime<Local>) -> (String, String, usize) {
+    fn totals(&self) -> (String, String, usize) {
         let mut parts = Vec::new();
         let mut short = Vec::new();
-        let (mut k, mut n, mut hidden) = (0.0, 0, 0);
+        let (mut k, mut n) = (0.0, 0);
         for t in self.tabs.iter().filter_map(|s| s.state.as_ref()) {
             let c = t.chosen();
             k += c.iter().map(|d| t.sizes.get(d).copied().unwrap_or(0) as f64 / CHARS_PER_K as f64).sum::<f64>();
             n += c.len();
-            hidden += t.hidden(now);
             if !c.is_empty() || self.tabs.len() == 1 {
                 parts.push(format!("{} {}", c.len(), t.noun()));
                 short.push(format!(
@@ -625,10 +630,7 @@ impl App {
         let k = k + 0.0; // an empty f64 sum is -0.0
         let what = if parts.is_empty() { "nothing ticked".to_string() } else { parts.join(" + ") };
         let tail = if self.setup { "" } else { " will be loaded" };
-        let mut line = format!("{what}, ~{k:.0}k tokens{tail}");
-        if hidden > 0 {
-            line.push_str(&format!(" ({hidden} ticked but hidden by the time chip)"));
-        }
+        let line = format!("{what}, ~{k:.0}k tokens{tail}");
         let button = if self.setup {
             "Save presets".to_string()
         } else if self.tabs.len() == 1 {
@@ -669,7 +671,8 @@ impl eframe::App for App {
             return;
         }
         let now = Local::now();
-        let (button, line, n) = self.totals(&now);
+        self.tabs.iter_mut().filter_map(|s| s.state.as_mut()).for_each(TabState::keep_ticked);
+        let (button, line, n) = self.totals();
         let bad = self.tabs.iter().filter_map(|s| s.state.as_ref()).find_map(TabState::bad_name).or(self.bad_save());
         let loading = self.tabs.iter().any(|s| s.loading.is_some());
         let can_ok = (self.setup || n > 0) && bad.is_none() && self.edit.is_none() && !loading;
@@ -871,8 +874,7 @@ impl eframe::App for App {
                     });
                     ui.label(RichText::new(&sec.sub).small());
                     let in_view = |r: &Row| {
-                        let chip_ok = chip == Chip::All || r.when.is_some_and(|w| chip.holds(&now, &bands::local(w)));
-                        chip_ok
+                        chip_shows(chip, &now, r)
                             && (filter.is_empty()
                                 || format!("{} {} {}", r.shown(&tab.renames, false), r.folder, r.doc)
                                     .to_lowercase()
@@ -1111,6 +1113,7 @@ mod tab_tests {
             folder: String::new(),
             when: *w,
             on: *on,
+            kept: *on,
             readable: true,
             new: false,
         };
@@ -1143,17 +1146,33 @@ mod tab_tests {
     }
 
     #[test]
-    fn ticks_survive_a_chip_switch_and_hidden_ones_are_counted() {
+    fn ticks_survive_a_chip_switch_and_ticked_rows_stay_in_view() {
         let now = Local::now();
         let old = now.timestamp() - 40 * 86400;
-        let mut t =
-            tab(&[("new", Some(now.timestamp()), true), ("old", Some(old), true), ("none", None, false)], Chip::Week);
+        let mut t = tab(
+            &[
+                ("new", Some(now.timestamp()), true),
+                ("old", Some(old), true),
+                ("none", None, false),
+                ("gone", Some(old), false),
+            ],
+            Chip::Week,
+        );
         assert_eq!(t.chosen().len(), 2);
-        assert_eq!(t.hidden(&now), 1);
         assert_eq!(t.chip_count(Chip::Week, &now), 1);
-        assert_eq!(t.chip_count(Chip::All, &now), 3);
+        assert_eq!(t.chip_count(Chip::All, &now), 4);
+        let shows = |t: &TabState| -> Vec<String> {
+            t.sections[0].rows().filter(|r| chip_shows(t.chip, &now, r)).map(|r| r.doc.clone()).collect()
+        };
+        // the old ticked row is outside the week but would load: it shows
+        assert_eq!(shows(&t), ["new", "old"]);
+        // unticked, it stays in view (a misclick can be undone); a row never ticked does not
+        t.sections[0].main[1].on = false;
+        t.keep_ticked();
+        assert_eq!(shows(&t), ["new", "old"]);
+        assert_eq!(t.chosen().len(), 1);
         t.chip = Chip::All;
-        assert_eq!((t.chosen().len(), t.hidden(&now)), (2, 0));
+        assert_eq!(t.chosen().len(), 1);
     }
 
     #[test]
@@ -1284,6 +1303,34 @@ mod tab_tests {
         assert!(h.query_by_label("Load 1 chats").is_some(), "the folded chat was ticked too");
     }
 
+    /// The bug of 24 Nov: the Chats tab opened on its saved Day chip with a preset chat from days
+    /// ago ticked. It loaded, but the chip hid it, so it could not be unticked. Now it shows, and
+    /// unticking it leaves nothing to load.
+    #[test]
+    fn a_ticked_chat_outside_the_chip_shows_and_can_be_unticked() {
+        use egui_kittest::kittest::Queryable;
+        let old = Local::now().timestamp() - 3 * 86400;
+        let mut look = Look { chats: true, chip: Chip::Day, by_time: true, ..Look::default() };
+        look.labels.insert("chat-1".into(), "The sysmon thing".into());
+        look.labels.insert("chat-2".into(), "Some other chat".into());
+        look.times.insert("chat-1".into(), old);
+        look.times.insert("chat-2".into(), old);
+        let mut sec = section("default", &["chat-1"], &["chat-1"]);
+        sec.other = vec!["chat-2".into()];
+        let sizes = [("chat-1".to_string(), 2400), ("chat-2".to_string(), 2400)].into();
+        let chats = Tab { sections: vec![sec], sizes, look };
+        let result = Arc::new(Mutex::new(None));
+        let app = new_app(vec![TabSlot::Ready(Box::new(chats))], 0, false, "researcher --context", None, result);
+        let mut h = egui_kittest::Harness::builder().with_size([760.0, 800.0]).build_eframe(|_| app);
+        h.run_steps(5);
+        assert!(h.query_by_label("Load 1 chats").is_some());
+        assert!(h.query_by_label_contains("Some other chat").is_none(), "an unticked old chat showed");
+        h.get_by_label("The sysmon thing").click();
+        h.run_steps(3);
+        assert!(h.query_by_label_contains("0 chats, ~0k tokens").is_some(), "the hidden chat stayed ticked");
+        assert!(h.query_by_label("The sysmon thing").is_some(), "the unticked chat vanished");
+    }
+
     /// A profile preset ticks every tab at once and loads the waiting Chats tab it needs.
     #[test]
     fn a_profile_preset_ticks_all_tabs_and_loads_what_it_needs() {
@@ -1358,6 +1405,7 @@ mod tab_tests {
             folder: "rust/".into(),
             when: None,
             on: false,
+            kept: false,
             readable: true,
             new: false,
         };
