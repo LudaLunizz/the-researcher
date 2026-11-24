@@ -426,6 +426,42 @@ fn a_cut_log_starts_counting_again() {
 }
 
 #[test]
+fn a_big_log_is_rotated_and_seq_keeps_counting() {
+    let e = Env::new();
+    e.log_lines(12_500); // about 2.1 MB (169 bytes a line)
+    e.run(&["--no-popup", "rust"]); // sharing is not decided: nothing is waiting to be sent
+    assert_eq!(read(&e.data.join("researcher/usage.jsonl.1")).lines().count(), 12_500);
+    assert_eq!(e.records().len(), 1);
+    assert_eq!(read(&e.data.join("researcher/usage-base")).trim(), "12500");
+    // the totals still cover both logs
+    let (_, out) = e.run(&["--usage"]);
+    assert!(out.contains("12501 loads"), "{out}");
+}
+
+#[test]
+fn a_big_log_with_unsent_records_stays_when_sharing_is_on() {
+    let e = Env::new();
+    e.share_on("http://127.0.0.1:9/v1/usage"); // nothing listens there: the background send fails
+    e.log_lines(12_500);
+    write(&e.data.join("researcher/usage-sent"), "10\n");
+    e.run(&["--no-popup", "rust"]);
+    assert!(!e.data.join("researcher/usage.jsonl.1").exists());
+    assert_eq!(e.records().len(), 12_501);
+}
+
+#[test]
+fn a_big_log_that_was_sent_is_rotated_and_the_next_seq_follows() {
+    let e = Env::new();
+    e.share_on("http://127.0.0.1:9/v1/usage");
+    e.log_lines(12_500);
+    write(&e.data.join("researcher/usage-sent"), "12500\n");
+    e.run(&["--no-popup", "rust"]);
+    assert!(e.data.join("researcher/usage.jsonl.1").exists());
+    let (_, out) = e.run(&["--usage-send", "--dry-run"]);
+    assert!(out.contains("\"seq\": 12501") || out.contains("\"seq\":12501"), "{out}");
+}
+
+#[test]
 fn a_load_sends_in_the_background_when_sharing_is_on() {
     let e = Env::new();
     let (url, got) = receiver(vec![(200, r#"{"ok":true,"received":1,"new":1}"#)]);
@@ -450,6 +486,26 @@ fn scan_ids_and_hidden_and_other_files() {
         e.out_txts(),
         ["app - roadmap.txt", "rust - linux.txt", "rust - memory-a.txt", "rust - memory-b.txt", "web - seo.txt"]
     );
+}
+
+#[test]
+fn prune_removes_copies_whose_source_is_gone() {
+    let e = Env::new();
+    e.run(&["--sync"]);
+    fs::remove_file(e.lib.join("web/seo.md")).unwrap();
+    let (code, out) = e.run(&["--sync"]);
+    assert_eq!(code, 0, "{out}");
+    assert!(e.out.join("web - seo.txt").exists(), "a plain --sync keeps the copy");
+    let (code, out) = e.run(&["--sync", "--prune"]);
+    assert_eq!(code, 0, "{out}");
+    assert!(out.contains("pruned 1 text copies"), "{out}");
+    assert!(!e.out.join("web - seo.txt").exists());
+    assert!(e.out.join("rust - memory-a.txt").exists());
+    let index: Value = serde_json::from_str(&read(&e.out.join(".index.json"))).unwrap();
+    assert!(index.get("web/seo").is_none() && index.get("rust/memory-a").is_some());
+    let (code, out) = e.run(&["--sync", "--prune"]);
+    assert!(code == 0 && out.contains("pruned 0 text copies"), "{out}");
+    assert_eq!(e.run(&["--prune"]).0, 2, "--prune needs --sync");
 }
 
 #[test]
@@ -641,9 +697,9 @@ fn defined_set_new_docs_ticked() {
 }
 
 #[test]
-fn unknown_set_exit_2() {
+fn unknown_set_exit_10() {
     let e = Env::new();
-    assert_eq!(e.run(&["--no-popup", "Not A Name!"]).0, 2);
+    assert_eq!(e.run(&["--no-popup", "Not A Name!"]).0, 10);
 }
 
 #[test]
@@ -1207,7 +1263,7 @@ fn context_list_and_bad_names() {
     save_preset(&presets, "work", &[SID1]);
     let (_, out) = s.e.run(&["--context", "--list"]);
     assert!(out.contains("work") && out.contains("1 chats"), "{out}");
-    assert_eq!(s.e.run(&["--context", "a/b"]).0, 2);
+    assert_eq!(s.e.run(&["--context", "a/b"]).0, 10);
 }
 
 #[test]
@@ -1353,12 +1409,12 @@ fn profile_list_unknown_preset_and_no_window() {
         "{out}"
     );
     let (code, out) = s.e.run(&["--profile", "app", "nope"]);
-    assert_eq!(code, 2);
+    assert_eq!(code, 10);
     assert!(out.contains("unknown preset nope for profile app; known: gui"), "{out}");
     let (code, out) = s.e.run(&["--profile", "app"]);
     assert_eq!(code, 5);
     assert!(out.contains("name a preset"), "{out}");
-    assert_eq!(s.e.run(&["--profile", "Bad/Name"]).0, 2);
+    assert_eq!(s.e.run(&["--profile", "Bad/Name"]).0, 10);
     s.e.append_cfg("[profiles.gone]\nroot = \"/no/such/folder\"\n");
     assert_eq!(s.e.run(&["--profile", "gone", "--list"]).0, 6);
 }

@@ -561,13 +561,13 @@ fn write_outputs(out_dir: &str, docs: &[(String, String, String)]) -> std::io::R
             let _ = fs::remove_file(util::join(out_dir, &f)); // never follow a path out of the folder
         }
     }
-    let mut written = Vec::new();
-    for (d, src, text) in docs {
-        let f = crate::text::store_name(d);
-        fs::write(util::join(out_dir, &f), format!("SOURCE: {src}\n\n{text}\n"))?;
-        written.push(f);
+    // The manifest comes first: it lists the files about to be written, so a crash half way
+    // leaves names that the next load removes, never files nobody knows about.
+    let written: Vec<String> = docs.iter().map(|(d, _, _)| crate::text::store_name(d)).collect();
+    util::write_atomic(&manifest, serde_json::to_string(&written).unwrap_or_default().as_bytes())?;
+    for ((_, src, text), f) in docs.iter().zip(&written) {
+        util::write_atomic(&util::join(out_dir, f), format!("SOURCE: {src}\n\n{text}\n").as_bytes())?;
     }
-    fs::write(&manifest, serde_json::to_string(&written).unwrap_or_default())?;
     Ok(written.iter().map(|f| util::join(out_dir, f)).collect())
 }
 
@@ -856,7 +856,7 @@ pub fn prep(cfg: &Config, a: &ContextArgs, secondary: bool) -> Result<Chats, i32
     let bad: Vec<&str> = names.iter().filter(|n| !PRESET_RE.is_match(n)).map(String::as_str).collect();
     if !bad.is_empty() {
         say(format!("bad preset name(s): {} (use lowercase letters, digits, . _ -)", bad.join(", ")));
-        return Err(2);
+        return Err(crate::EXIT_NAME);
     }
 
     // the chat that runs this is never offered; chats closed a moment ago are

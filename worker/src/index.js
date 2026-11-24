@@ -10,7 +10,7 @@
 // only data kept is what validate.js lets through: a random install id, a day,
 // document counts per format and character sums.
 
-import { MAX_BODY, parsePayload, rowHash } from "./validate.js";
+import { DAY_LOADS_MAX, MAX_BODY, parsePayload, rowHash } from "./validate.js";
 
 const INSERT =
   "INSERT OR IGNORE INTO loads (h, id, day, docs, pdf, html, md, txt, src_bytes, raw, chars, lib_docs, lib_chars, tk, " +
@@ -37,8 +37,8 @@ const STATS =
   "COALESCE(SUM(MAX(lib_chars - chars, 0) * 1000.0 / tk), 0) AS tokens_not_loaded, " +
   "COALESCE(SUM(chat > 0), 0) AS chat_loads, COUNT(pdf_chars) AS loads_with_formats FROM loads";
 const BADGES = {
-  squeezed: { label: "tokens squeezed", key: "tokens_squeezed", color: "brightgreen", hex: "#4c1" },
-  "not-loaded": { label: "tokens not loaded", key: "tokens_not_loaded", color: "blue", hex: "#007ec6" },
+  squeezed: { label: "est. tokens squeezed", key: "tokens_squeezed", color: "brightgreen", hex: "#4c1" },
+  "not-loaded": { label: "est. tokens not loaded", key: "tokens_not_loaded", color: "blue", hex: "#007ec6" },
 };
 
 // Rough Verdana 11px widths; textLength makes the text fit its box exactly either way.
@@ -134,8 +134,25 @@ async function receive(request, env) {
   const { rows, error } = parsePayload(body);
   if (error) return json({ ok: false, error }, 400);
 
-  const statements = [];
+  // One install adds at most DAY_LOADS_MAX loads a day: anyone can post, so this keeps a forged id
+  // from adding without limit. Records over the limit are dropped, not refused: a real user who
+  // sends a long queue never gets an error for it.
+  const room = new Map();
   for (const r of rows) {
+    const key = `${r.id}|${r.day}`;
+    if (room.has(key)) continue;
+    const have = await env.DB.prepare("SELECT COUNT(*) AS n FROM loads WHERE id = ?1 AND day = ?2").bind(r.id, r.day).first();
+    room.set(key, Math.max(DAY_LOADS_MAX - (have?.n ?? 0), 0));
+  }
+  const statements = [];
+  let capped = 0;
+  for (const r of rows) {
+    const key = `${r.id}|${r.day}`;
+    if (room.get(key) <= 0) {
+      capped += 1;
+      continue;
+    }
+    room.set(key, room.get(key) - 1);
     const h = await rowHash(r);
     statements.push(
       env.DB.prepare(INSERT).bind(
@@ -149,7 +166,7 @@ async function receive(request, env) {
     const results = await env.DB.batch(statements.slice(i, i + CHUNK));
     for (const res of results) added += res.meta?.changes ?? 0;
   }
-  return json({ ok: true, received: rows.length, new: added }, 200, { "cache-control": "no-store" });
+  return json({ ok: true, received: rows.length, new: added, capped }, 200, { "cache-control": "no-store" });
 }
 
 async function totals(env) {

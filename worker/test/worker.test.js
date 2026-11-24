@@ -6,7 +6,7 @@ import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 
 import worker, { badgeSvg, short } from "../src/index.js";
-import { MAX_LOADS, parsePayload, recordError, rowHash } from "../src/validate.js";
+import { DAY_LOADS_MAX, MAX_LOADS, parsePayload, recordError, rowHash } from "../src/validate.js";
 
 const NOW = Date.UTC(2026, 10, 16, 12);
 const record = (over = {}) => ({
@@ -19,7 +19,7 @@ const record = (over = {}) => ({
   lib_docs: 114,
   raw: 69655,
   src_bytes: 113432,
-  tk: 2300,
+  tk: 2400,
   v: 1,
   ...over,
 });
@@ -99,8 +99,11 @@ test("anything outside the whitelist is refused", () => {
     record({ chars: 1.5 }),
     record({ raw: "69655" }),
     record({ tk: 0 }),
-    record({ tk: 1, raw: 1e9, lib_chars: 1e9 }), // would add a billion tokens per record
+    record({ tk: 1, raw: 1e9, lib_chars: 1e8 }), // would add a billion tokens per record
+    record({ tk: 2300 }), // only the app's own 2400 is taken
+    record({ tk: 4800 }),
     record({ lib_chars: 2e9 }),
+    record({ lib_chars: 300_000_000 }), // a library no one has
     record({ v: 2 }),
   ];
   for (const rec of bad) assert.notEqual(recordError(rec, NOW), null, JSON.stringify(rec));
@@ -125,7 +128,7 @@ test("schema 2 needs a seq on every record, schema 1 allows none", () => {
 test("schema 1 rows keep the hash they had before seq existed", async () => {
   const { rows } = parsePayload(payload(), NOW);
   const old = createHash("sha256")
-    .update("7d75b3c23f2e4970|2026-11-16|7|0|4|3|0|113432|69655|69652|114|2239282|2300")
+    .update("7d75b3c23f2e4970|2026-11-16|7|0|4|3|0|113432|69655|69652|114|2239282|2400")
     .digest("hex");
   assert.equal(await rowHash(rows[0]), old);
   assert.notEqual(await rowHash(parsePayload(sent(record()), NOW).rows[0]), old);
@@ -134,11 +137,11 @@ test("schema 1 rows keep the hash they had before seq existed", async () => {
 test("two identical loads with their own seq are both kept; a resend is stored once", async () => {
   const env = { DB: fakeD1() };
   let res = await post(sent(record(), record()), env);
-  assert.deepEqual(await res.json(), { ok: true, received: 2, new: 2 });
+  assert.deepEqual(await res.json(), { ok: true, received: 2, new: 2, capped: 0 });
   res = await post(sent(record(), record()), env);
-  assert.deepEqual(await res.json(), { ok: true, received: 2, new: 0 });
+  assert.deepEqual(await res.json(), { ok: true, received: 2, new: 0, capped: 0 });
   res = await post(sent(record({ seq: 3 })), env);
-  assert.deepEqual(await res.json(), { ok: true, received: 1, new: 1 });
+  assert.deepEqual(await res.json(), { ok: true, received: 1, new: 1, capped: 0 });
   assert.equal(env.DB.db.prepare("SELECT COUNT(*) AS n FROM loads").get().n, 3);
 });
 
@@ -146,10 +149,10 @@ test("POST stores records and the same record twice is stored once", async () =>
   const env = { DB: fakeD1() };
   let res = await post(payload(record(), record({ chars: 100, raw: 120 })), env);
   assert.equal(res.status, 200);
-  assert.deepEqual(await res.json(), { ok: true, received: 2, new: 2 });
+  assert.deepEqual(await res.json(), { ok: true, received: 2, new: 2, capped: 0 });
 
   res = await post(payload(record()), env);
-  assert.deepEqual(await res.json(), { ok: true, received: 1, new: 0 });
+  assert.deepEqual(await res.json(), { ok: true, received: 1, new: 0, capped: 0 });
 
   const row = env.DB.db.prepare("SELECT COUNT(*) AS n, SUM(docs) AS docs FROM loads").get();
   assert.equal(row.n, 2);
@@ -197,24 +200,41 @@ test("stats are totals only", async () => {
     documents: 14,
     raw_chars: 69655 + 20,
     chars: 69652 + 10,
-    // per record with its own tk (2300): (3 + 10) chars squeezed, (lib_chars - chars) not loaded
-    tokens_squeezed: Math.round((3 * 1000) / 2300 + (10 * 1000) / 2300),
-    tokens_from_squeeze: Math.round((3 * 1000) / 2300 + (10 * 1000) / 2300),
+    // per record with its own tk (2400): (3 + 10) chars squeezed, (lib_chars - chars) not loaded
+    tokens_squeezed: Math.round((3 * 1000) / 2400 + (10 * 1000) / 2400),
+    tokens_from_squeeze: Math.round((3 * 1000) / 2400 + (10 * 1000) / 2400),
     tokens_from_conversion: 0, // version 1 records do not say which formats their characters are
     chat_loads: 0,
     loads_with_formats: 0,
-    tokens_not_loaded: Math.round(((2239282 - 69652) * 1000) / 2300 + ((2239282 - 10) * 1000) / 2300),
+    tokens_not_loaded: Math.round(((2239282 - 69652) * 1000) / 2400 + ((2239282 - 10) * 1000) / 2400),
   });
+});
+
+test("one install adds at most DAY_LOADS_MAX loads a day; the rest are dropped, not refused", async () => {
+  const env = { DB: fakeD1() };
+  const many = (from, n) => Array.from({ length: n }, (_, i) => record({ seq: from + i, chars: 100 + i, raw: 200 + i }));
+  const first = await (await post(sent(...many(1, MAX_LOADS)), env)).json();
+  assert.deepEqual([first.ok, first.new, first.capped], [true, MAX_LOADS, 0]);
+  await post(sent(...many(1 + MAX_LOADS, MAX_LOADS)), env);
+  const third = await (await post(sent(...many(1 + 2 * MAX_LOADS, MAX_LOADS)), env)).json();
+  assert.equal(third.ok, true);
+  assert.equal(third.new, DAY_LOADS_MAX - 2 * MAX_LOADS); // 100 of the 200 fit
+  const n = env.DB.db.prepare("SELECT COUNT(*) AS n FROM loads").get().n;
+  assert.equal(n, DAY_LOADS_MAX);
+  assert.equal(third.capped, MAX_LOADS - (DAY_LOADS_MAX - 2 * MAX_LOADS));
+  // another install, or another day, has its own allowance
+  const other = await (await post(sent(record({ id: "0123456789abcdef" }), record({ day: "2026-11-15" })), env)).json();
+  assert.deepEqual([other.new, other.capped], [2, 0]);
 });
 
 test("badges: shields.io endpoint JSON with the two token totals", async () => {
   const env = { DB: fakeD1() };
-  await post(sent(record({ raw: 69652 + 2300, lib_chars: 69652 }), record({ lib_chars: 69652 + 2_300_000 })), env);
+  await post(sent(record({ raw: 69652 + 2400, lib_chars: 69652 }), record({ lib_chars: 69652 + 2_400_000 })), env);
   let res = await worker.fetch(new Request("https://x.test/v1/badge/squeezed"), env);
   assert.equal(res.status, 200);
   assert.equal(res.headers.get("cache-control"), "public, max-age=300"); // shields.io's minimum
   assert.deepEqual(await res.json(), {
-    schemaVersion: 1, label: "tokens squeezed", message: "1k", color: "brightgreen", cacheSeconds: 300,
+    schemaVersion: 1, label: "est. tokens squeezed", message: "1k", color: "brightgreen", cacheSeconds: 300,
   });
   res = await worker.fetch(new Request("https://x.test/v1/badge/not-loaded"), env);
   assert.equal((await res.json()).message, "1M");
@@ -227,17 +247,17 @@ test("badges: shields.io endpoint JSON with the two token totals", async () => {
 
 test("badges: SVG images drawn by the Worker itself", async () => {
   const env = { DB: fakeD1() };
-  await post(sent(record({ raw: 69652 + 2300, lib_chars: 69652 }), record({ lib_chars: 69652 + 2_300_000 })), env);
+  await post(sent(record({ raw: 69652 + 2400, lib_chars: 69652 }), record({ lib_chars: 69652 + 2_400_000 })), env);
   let res = await worker.fetch(new Request("https://x.test/v1/badge/squeezed.svg"), env);
   assert.equal(res.status, 200);
   assert.equal(res.headers.get("content-type"), "image/svg+xml; charset=utf-8");
   assert.equal(res.headers.get("cache-control"), "public, max-age=300");
   let svg = await res.text();
   assert.match(svg, /^<svg xmlns="http:\/\/www.w3.org\/2000\/svg" width="\d+" height="20"/);
-  assert.match(svg, /<title>tokens squeezed: 1k<\/title>/);
+  assert.match(svg, /<title>est. tokens squeezed: 1k<\/title>/);
   assert.match(svg, /fill="#4c1"/);
   svg = await (await worker.fetch(new Request("https://x.test/v1/badge/not-loaded.svg"), env)).text();
-  assert.match(svg, /<title>tokens not loaded: 1M<\/title>/);
+  assert.match(svg, /<title>est. tokens not loaded: 1M<\/title>/);
   for (const p of ["/v1/badge/.svg", "/v1/badge/toString.svg", "/v1/badge/squeezed.svg/x", "/v1/badge/squeezed.png"]) {
     assert.equal((await worker.fetch(new Request("https://x.test" + p), env)).status, 404, p);
   }
@@ -279,7 +299,7 @@ test("version 2 records: chats, characters per format, and they must add up", ()
 
 test("version 1 hashes are unchanged; version 2 adds its numbers to the hash", async () => {
   const old = createHash("sha256")
-    .update("7d75b3c23f2e4970|2026-11-16|7|0|4|3|0|113432|69655|69652|114|2239282|2300")
+    .update("7d75b3c23f2e4970|2026-11-16|7|0|4|3|0|113432|69655|69652|114|2239282|2400")
     .digest("hex");
   assert.equal(await rowHash(parsePayload(payload(), NOW).rows[0]), old);
   const a = await rowHash(parsePayload(payload(record2()), NOW).rows[0]);
@@ -290,17 +310,17 @@ test("version 1 hashes are unchanged; version 2 adds its numbers to the hash", a
 
 test("tokens squeezed = the squeeze + reading text instead of the HTML/PDF original", async () => {
   const env = { DB: fakeD1() };
-  // 2300 characters per 1000 tokens. One load: 4600 raw -> 2300 loaded (squeeze 2300 chars),
-  // 1000 html chars (saves 0.73 each) and 500 pdf chars (saves 1.2 each) and 800 md, no saving.
+  // 2400 characters per 1000 tokens. One load: 4800 raw -> 2400 loaded (squeeze 2400 chars),
+  // 1000 html chars (saves 0.73 each) and 500 pdf chars (saves 1.2 each) and 900 md, no saving.
   const rec = record2({
-    raw: 4600, chars: 2300, tk: 2300,
+    raw: 4800, chars: 2400, tk: 2400,
     docs: 6, fmt: { chat: 0, html: 2, md: 2, pdf: 2, txt: 0 },
-    fmt_chars: { chat: 0, html: 1000, md: 800, pdf: 500, txt: 0 },
+    fmt_chars: { chat: 0, html: 1000, md: 900, pdf: 500, txt: 0 },
   });
   await post(sent(rec, record()), env); // plus one version 1 load: 3 chars squeezed, no conversion part
   const stats = await (await worker.fetch(new Request("https://x.test/v1/stats"), env)).json();
-  const squeeze = (2300 * 1000) / 2300 + (3 * 1000) / 2300;
-  const convert = ((1000 * 0.73 + 500 * 1.2) * 1000) / 2300;
+  const squeeze = (2400 * 1000) / 2400 + (3 * 1000) / 2400;
+  const convert = ((1000 * 0.73 + 500 * 1.2) * 1000) / 2400;
   assert.equal(stats.tokens_from_squeeze, Math.round(squeeze));
   assert.equal(stats.tokens_from_conversion, Math.round(convert));
   assert.equal(stats.tokens_squeezed, Math.round(squeeze + convert));
@@ -314,7 +334,7 @@ test("version 3: the conversion saving is counted against the format read before
   // loaded: 40000 HTML chars + 29652 md; the user read PDFs before and all 4 HTML reports exist as PDF
   await post(sent(record3(), record2({ seq: 2 })), env); // plus a version 2 load: counted as loaded (HTML)
   const stats = await (await worker.fetch(new Request("https://x.test/v1/stats"), env)).json();
-  assert.equal(stats.tokens_from_conversion, Math.round(((40000 * 1.2) * 1000) / 2300 + ((40000 * 0.73) * 1000) / 2300));
+  assert.equal(stats.tokens_from_conversion, Math.round(((40000 * 1.2) * 1000) / 2400 + ((40000 * 0.73) * 1000) / 2400));
   assert.equal(stats.loads, 2);
 });
 
@@ -352,7 +372,7 @@ test("the migration brings an old table to the new shape", () => {
   db.exec(`CREATE TABLE loads (h TEXT PRIMARY KEY, id TEXT NOT NULL, day TEXT NOT NULL, docs INTEGER NOT NULL,
     pdf INTEGER NOT NULL, html INTEGER NOT NULL, md INTEGER NOT NULL, txt INTEGER NOT NULL, src_bytes INTEGER NOT NULL,
     raw INTEGER NOT NULL, chars INTEGER NOT NULL, lib_docs INTEGER NOT NULL, lib_chars INTEGER NOT NULL, tk INTEGER NOT NULL)`);
-  db.exec("INSERT INTO loads VALUES ('h','7d75b3c23f2e4970','2026-11-16',1,0,1,0,0,1,1,1,1,1,2300)");
+  db.exec("INSERT INTO loads VALUES ('h','7d75b3c23f2e4970','2026-11-16',1,0,1,0,0,1,1,1,1,1,2400)");
   db.exec(readFileSync(new URL("../migrations/0002_formats.sql", import.meta.url), "utf8"));
   db.exec(readFileSync(new URL("../migrations/0003_vs.sql", import.meta.url), "utf8"));
   const row = db.prepare("SELECT chat, pdf_chars, html_chars, chat_chars, vs_pdf_chars, vs_html_chars FROM loads").get();

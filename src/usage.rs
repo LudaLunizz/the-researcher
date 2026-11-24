@@ -58,6 +58,41 @@ fn sent_file() -> String {
     util::join(&data_home(), "usage-sent")
 }
 
+/// The log is rotated once it is bigger than this (about 4,000 loads): the file becomes
+/// `usage.jsonl.1`, the one generation before it is dropped.
+const LOG_MAX_BYTES: u64 = 2_000_000;
+
+fn old_log_file() -> String {
+    format!("{}.1", usage_file())
+}
+
+/// How many lines were rotated away so far. A record's `seq` is this plus its line number in the
+/// log, so it stays the same when the file is rotated (and a record sent twice is stored once).
+fn base_file() -> String {
+    util::join(&data_home(), "usage-base")
+}
+
+fn base() -> usize {
+    fs::read_to_string(base_file()).ok().and_then(|s| util::py_strip(&s).parse::<usize>().ok()).unwrap_or(0)
+}
+
+/// Start a new log when this one is big. With sharing on, only when every record in it was sent
+/// (the sender then starts from the next one); otherwise nothing leaves the log unsent.
+pub fn rotate_if_big(sharing_on: bool) {
+    let _ = (|| -> std::io::Result<()> {
+        if fs::metadata(usage_file())?.len() <= LOG_MAX_BYTES {
+            return Ok(());
+        }
+        let lines = fs::read_to_string(usage_file())?.lines().count();
+        let sent = fs::read_to_string(sent_file()).ok().and_then(|s| util::py_strip(&s).parse::<usize>().ok());
+        if sharing_on && sent.unwrap_or(0) < base() + lines {
+            return Ok(());
+        }
+        fs::rename(usage_file(), old_log_file())?;
+        util::write_atomic(&base_file(), format!("{}\n", base() + lines).as_bytes())
+    })();
+}
+
 fn usage_table(cfg: &toml::Table) -> Option<&toml::Table> {
     cfg.get("usage").and_then(toml::Value::as_table)
 }
@@ -153,7 +188,7 @@ fn install_id() -> std::io::Result<String> {
     getrandom::fill(&mut bytes).map_err(|e| std::io::Error::other(e.to_string()))?;
     let val: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
     util::private_dir(&data_home())?;
-    fs::write(&path, format!("{val}\n"))?;
+    util::write_atomic(&path, format!("{val}\n").as_bytes())?;
     Ok(val)
 }
 
@@ -234,6 +269,7 @@ pub fn chat_record(chats: &[(usize, u64)], lib: (usize, usize)) -> std::io::Resu
 /// Log the record of a finished load and, when the user said yes, send it in the background.
 /// Returns the one line to print when sharing is not decided yet. Never breaks a load.
 pub fn finish(cfg: &toml::Table, cfg_path: &str, rec: &Value) -> Option<&'static str> {
+    rotate_if_big(matches!(share(cfg), Share::On));
     log(rec);
     match share(cfg) {
         Share::On => {
@@ -255,9 +291,15 @@ pub fn log(rec: &Value) {
     })();
 }
 
-/// Records from the log; lines that are not this schema are skipped.
+/// Records from the log (and the one rotated log before it); lines that are not this schema are
+/// skipped.
 pub fn read() -> Vec<Value> {
-    let Ok(text) = fs::read_to_string(usage_file()) else { return Vec::new() };
+    let mut text = fs::read_to_string(old_log_file()).unwrap_or_default();
+    if !text.is_empty() && !text.ends_with('\n') {
+        text.push('\n');
+    }
+    let Ok(now) = fs::read_to_string(usage_file()) else { return Vec::new() };
+    text.push_str(&now);
     text.lines().filter_map(|l| serde_json::from_str::<Value>(l).ok()).filter(known_version).collect()
 }
 
@@ -365,8 +407,12 @@ pub fn report(recs: &[Value]) -> String {
 pub fn pending() -> Vec<Value> {
     let Ok(text) = fs::read_to_string(usage_file()) else { return Vec::new() };
     let lines: Vec<&str> = text.lines().collect();
-    let mut done =
-        fs::read_to_string(sent_file()).ok().and_then(|s| util::py_strip(&s).parse::<usize>().ok()).unwrap_or(0);
+    let base = base();
+    let mut done = fs::read_to_string(sent_file())
+        .ok()
+        .and_then(|s| util::py_strip(&s).parse::<usize>().ok())
+        .unwrap_or(0)
+        .saturating_sub(base);
     if done > lines.len() {
         done = 0; // the log was deleted or cut: start again
     }
@@ -374,7 +420,7 @@ pub fn pending() -> Vec<Value> {
     for (i, line) in lines.iter().enumerate().skip(done) {
         let Ok(mut rec) = serde_json::from_str::<Value>(line) else { continue };
         if known_version(&rec) {
-            rec["seq"] = json!(i + 1);
+            rec["seq"] = json!(base + i + 1);
             out.push(util::sorted(&rec));
         }
     }

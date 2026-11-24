@@ -38,6 +38,9 @@ use usage::CHARS_PER_K;
 pub const APP: &str = "researcher";
 /// Up to this many left-out documents are named in the output; more are only counted.
 const SKIPPED_NAMED: usize = 20;
+/// Exit code for a set, preset or profile name that is not valid or not known. Not 2: clap's own
+/// usage errors (a mistyped flag) exit 2, and an agent must be able to tell the two apart.
+pub const EXIT_NAME: i32 = 10;
 
 #[derive(Parser, Clone)]
 #[command(
@@ -94,6 +97,9 @@ struct Args {
     /// make or refresh the plain-text copy of the whole library, load nothing
     #[arg(long)]
     sync: bool,
+    /// with --sync: also remove the copies of documents whose source file is gone
+    #[arg(long, requires = "sync")]
+    prune: bool,
     /// print the local usage totals (characters and estimated tokens saved)
     #[arg(long)]
     usage: bool,
@@ -186,7 +192,8 @@ fn init_config(path: &str, library: &str) -> i32 {
         return 1;
     }
     let escaped = library.replace('\\', "\\\\").replace('"', "\\\"");
-    let res = util::make_parent(path).and_then(|_| std::fs::write(path, STARTER.replace("{library}", &escaped)));
+    let res = util::make_parent(path)
+        .and_then(|_| util::write_atomic(path, STARTER.replace("{library}", &escaped).as_bytes()));
     match res {
         Ok(()) => {
             println!("wrote {path}");
@@ -589,6 +596,7 @@ fn research_prep(args: &Args, cfg_path: &str, state_path: &str, secondary: bool)
     if args.sync && !secondary {
         let mut texts = Texts::new(&paths, &store);
         let ok: Vec<&String> = catalog.iter().filter(|d| texts.has(d)).collect();
+        let pruned = if args.prune { Some(texts.prune()) } else { None };
         texts.flush();
         let chars: usize = ok.iter().map(|d| texts.len(d)).sum();
         for d in &catalog {
@@ -602,6 +610,9 @@ fn research_prep(args: &Args, cfg_path: &str, state_path: &str, secondary: bool)
             paths.len(),
             chars / CHARS_PER_K
         );
+        if let Some(n) = pruned {
+            println!("pruned {n} text copies of documents that are gone from the library");
+        }
         return Err(0);
     }
 
@@ -636,7 +647,7 @@ fn research_prep(args: &Args, cfg_path: &str, state_path: &str, secondary: bool)
     }
     if names.is_empty() {
         say(format!("NO SET: name a set, or set `default_set` in the config; known: {}", sets.order.join(", ")));
-        return Err(2);
+        return Err(EXIT_NAME);
     }
     let bad: Vec<&String> = names.iter().filter(|n| !sets.contains(n)).collect();
     if !bad.is_empty() {
@@ -646,7 +657,7 @@ fn research_prep(args: &Args, cfg_path: &str, state_path: &str, secondary: bool)
             bad.join(", "),
             sets.order.join(", ")
         ));
-        return Err(2);
+        return Err(EXIT_NAME);
     }
 
     let alldocs: Vec<String> = library::dedupe(names.iter().flat_map(|n| sets.docs[n].iter().cloned()));
@@ -1039,7 +1050,7 @@ fn load_profile(args: &Args, name: &str, cfg_path: &str, state_path: &str) -> i3
     let name = name.trim().to_lowercase();
     if !popup::valid_preset(&name) {
         println!("bad profile name: {name} (use lowercase letters, digits, . _ -)");
-        return 2;
+        return EXIT_NAME;
     }
     let cfg = match library::load_config(cfg_path) {
         Ok(c) => c,
@@ -1092,7 +1103,7 @@ fn load_profile(args: &Args, name: &str, cfg_path: &str, state_path: &str) -> i3
             None => {
                 let known: Vec<&str> = presets.iter().map(|(p, _)| p.as_str()).collect();
                 println!("unknown preset {w} for profile {name}; known: {}", known.join(", "));
-                return 2;
+                return EXIT_NAME;
             }
         },
     };

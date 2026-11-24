@@ -368,7 +368,7 @@ const LONGEST_NAME: usize = 200;
 ///
 /// A document is converted once and again only when its source file changed (size, mtime) or
 /// TEXT_VERSION went up. The library itself is only ever read. Copies of documents that left
-/// the library stay. The index is written when the value is dropped (or on `flush`).
+/// the library stay until `--sync --prune`. The index is written when the value is dropped (or on `flush`).
 pub struct Texts {
     paths: BTreeMap<String, String>,
     store: String,
@@ -495,6 +495,34 @@ impl Texts {
 
     pub fn error(&self, d: &str) -> &str {
         self.errors.get(d).map_or("", String::as_str)
+    }
+
+    /// Remove the copies of documents whose source file is gone (deleted or renamed): without
+    /// this a private document stays readable in the text folder for good. Only a source that
+    /// is really missing counts (not "no permission", not a folder that is not mounted: a
+    /// library that is empty never gets here), and only files named in the index go. Returns
+    /// how many copies were removed.
+    pub fn prune(&mut self) -> usize {
+        let gone: Vec<(String, String)> = self
+            .index
+            .iter()
+            .filter(|(d, _)| !self.paths.contains_key(d.as_str()))
+            .filter_map(|(d, r)| {
+                let src = r.get("src")?.as_str()?;
+                let missing = matches!(fs::metadata(src), Err(e) if e.kind() == std::io::ErrorKind::NotFound);
+                let file = r.get("file")?.as_str()?;
+                // never follow a name out of the folder
+                (missing && !file.is_empty() && !file.starts_with('.') && !file.contains(['/', '\\']))
+                    .then(|| (d.clone(), file.to_string()))
+            })
+            .collect();
+        for (d, file) in &gone {
+            let _ = fs::remove_file(util::join(&self.store, file));
+            self.index.remove(d);
+            self.cache.remove(d);
+            self.dirty = true;
+        }
+        gone.len()
     }
 
     pub fn flush(&mut self) {

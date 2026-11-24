@@ -68,6 +68,7 @@ POPUP_TIMEOUT = 540  # seconds; the skill runs this with a 600 s Bash timeout
 NAME_RE = re.compile(r"[a-z0-9][a-z0-9._-]*")
 RESERVED = {"all"}
 CHARS_PER_K = 2400  # ~2.4 chars per token, measured with count_tokens (see README)
+EXIT_NAME = 10  # a set, preset or profile name that is not valid or not known (not 2: argparse's own usage errors exit 2)
 SKIPPED_NAMED = 20  # up to this many left-out documents are named; more are only counted
 
 
@@ -212,8 +213,7 @@ def init_config(path, library):
         return 1
     try:
         os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
-        with open(path, "w", encoding="utf-8") as f:
-            f.write(STARTER.format(library=library.replace("\\", "\\\\").replace('"', '\\"')))
+        write_atomic(path, STARTER.format(library=library.replace("\\", "\\\\").replace('"', '\\"')))
     except OSError as e:
         print(f"CONFIG ERROR: {path}: {e}")
         return 6
@@ -493,7 +493,7 @@ class Texts:
 
     A document is converted once and again only when its source file changed (size, mtime) or
     TEXT_VERSION went up. The library itself is only ever read. `d in texts` is False for
-    documents that cannot be read; copies of documents that left the library stay.
+    documents that cannot be read; copies of documents that left the library stay until `--sync --prune`.
     """
 
     def __init__(self, paths, store=None):
@@ -572,6 +572,34 @@ class Texts:
     def path(self, d):
         """The stored .txt of a readable document."""
         return os.path.join(self.store, self.index[d]["file"])
+
+    def prune(self):
+        """Remove the copies of documents whose source file is gone (deleted or renamed): without
+        this a private document stays readable in the text folder for good. Only a source that is
+        really missing counts (not "no permission"), and only files named in the index go.
+        Returns how many copies were removed."""
+        gone = []
+        for d, rec in self.index.items():
+            if d in self.paths or not isinstance(rec, dict):
+                continue
+            src, fn = rec.get("src"), rec.get("file")
+            if not isinstance(src, str) or not isinstance(fn, str) or not fn or fn.startswith("."):
+                continue
+            if "/" in fn or "\\" in fn:  # never follow a name out of the folder
+                continue
+            try:
+                os.stat(src)
+            except FileNotFoundError:
+                gone.append((d, fn))
+            except OSError:
+                pass
+        for d, fn in gone:
+            with contextlib.suppress(OSError):
+                os.remove(os.path.join(self.store, fn))
+            del self.index[d]
+            self.cache.pop(d, None)
+            self.dirty = True
+        return len(gone)
 
     def flush(self):
         if self.store and self.dirty:
@@ -1414,14 +1442,12 @@ def write_outputs(out_dir, docs, texts, paths):
                 os.remove(os.path.join(out_dir, fn))
             except OSError:
                 pass
-    written = []
-    for d in docs:
-        fn = d.replace("/", " - ") + ".txt"
-        with open(os.path.join(out_dir, fn), "w", encoding="utf-8") as f:
-            f.write(f"SOURCE: {paths[d]}\n\n{texts[d]}\n")
-        written.append(fn)
-    with open(manifest, "w", encoding="utf-8") as f:
-        json.dump(written, f)
+    # The manifest comes first: it lists the files about to be written, so a crash half way
+    # leaves names the next load removes, never files nobody knows about.
+    written = [d.replace("/", " - ") + ".txt" for d in docs]
+    write_atomic(manifest, json.dumps(written))
+    for d, fn in zip(docs, written):
+        write_atomic(os.path.join(out_dir, fn), f"SOURCE: {paths[d]}\n\n{texts[d]}\n")
     return [os.path.join(out_dir, fn) for fn in written]
 
 
@@ -1462,14 +1488,59 @@ def sent_file():
     return os.path.join(data_home(), "usage-sent")
 
 
+LOG_MAX_BYTES = 2_000_000  # the log is rotated above this (about 4,000 loads); the Rust version uses the same
+
+
+def old_log_file():
+    return usage_file() + ".1"
+
+
+def read_count(path):
+    """The whole number in a one-line state file, or 0."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            return max(int(f.read().strip()), 0)
+    except (OSError, ValueError):
+        return 0
+
+
+def log_base():
+    """How many lines were rotated away so far. A record's `seq` is this plus its line number in
+    the log, so it stays the same when the file is rotated (a record sent twice is stored once)."""
+    return read_count(os.path.join(data_home(), "usage-base"))
+
+
+def rotate_usage_log(sharing_on):
+    """Start a new log when this one is big: the file becomes usage.jsonl.1 and the one before it
+    is dropped. With sharing on, only when every record in it was sent (the sender then starts
+    from the next one); otherwise nothing leaves the log unsent."""
+    try:
+        if os.path.getsize(usage_file()) <= LOG_MAX_BYTES:
+            return
+        with open(usage_file(), encoding="utf-8") as f:
+            lines = len(f.read().splitlines())
+        if sharing_on and read_count(sent_file()) < log_base() + lines:
+            return
+        base = log_base()
+        os.replace(usage_file(), old_log_file())
+        write_atomic(os.path.join(data_home(), "usage-base"), f"{base + lines}\n")
+    except OSError:
+        pass
+
+
 def write_atomic(path, text):
     path = os.path.realpath(path)  # a symlinked file (dotfiles) stays a link: write where it points
     tmp = f"{path}.{os.getpid()}.tmp"
-    with open(tmp, "w", encoding="utf-8", newline="") as f:  # line endings exactly as given
-        f.write(text)
-    with contextlib.suppress(OSError):
-        os.chmod(tmp, stat.S_IMODE(os.stat(path).st_mode))  # and keeps its permissions
-    os.replace(tmp, path)
+    try:
+        with open(tmp, "w", encoding="utf-8", newline="") as f:  # line endings exactly as given
+            f.write(text)
+        with contextlib.suppress(OSError):
+            os.chmod(tmp, stat.S_IMODE(os.stat(path).st_mode))  # and keeps its permissions
+        os.replace(tmp, path)
+    except OSError:
+        with contextlib.suppress(OSError):
+            os.remove(tmp)
+        raise
 
 
 def usage_section(cfg):
@@ -1526,8 +1597,7 @@ def install_id():
         pass
     val = uuid.uuid4().hex[:16]
     private_dir(data_home())
-    with open(path, "w", encoding="utf-8") as f:
-        f.write(val + "\n")
+    write_atomic(path, val + "\n")
     return val
 
 
@@ -1585,8 +1655,9 @@ def chat_usage_record(loaded, lib):
 def finish_usage(cfg, cfg_path, rec):
     """Log the record of a finished load and, when the user said yes, send it in the background.
     Returns the one line to print when sharing is not decided yet. Never breaks a load."""
-    log_usage(rec)
     share = usage_share(cfg)
+    rotate_usage_log(share == "on")
+    log_usage(rec)
     if share == "on":
         send_in_background(cfg_path)
     elif share == "not decided":
@@ -1615,19 +1686,21 @@ def log_usage(rec):
 
 
 def read_usage():
-    """Records from the log; lines that are not this schema are skipped."""
+    """Records from the log and the one rotated log before it; lines that are not this schema
+    are skipped."""
     out = []
-    try:
-        with open(usage_file(), encoding="utf-8") as f:
-            for line in f:
-                try:
-                    rec = json.loads(line)
-                except ValueError:
-                    continue
-                if known_version(rec):
-                    out.append(rec)
-    except OSError:
-        pass
+    for path in (old_log_file(), usage_file()):
+        try:
+            with open(path, encoding="utf-8") as f:
+                for line in f:
+                    try:
+                        rec = json.loads(line)
+                    except ValueError:
+                        continue
+                    if known_version(rec):
+                        out.append(rec)
+        except OSError:
+            pass
     return out
 
 
@@ -1700,10 +1773,12 @@ def usage_pending():
             done = int(f.read().strip())
     except (OSError, ValueError):
         done = 0
+    base = log_base()
+    done = max(done - base, 0)
     if not 0 <= done <= len(lines):
         done = 0  # the log was deleted or cut: start again
     out = []
-    for i, line in enumerate(lines[done:], done + 1):
+    for i, line in enumerate(lines[done:], base + done + 1):
         try:
             rec = json.loads(line)
         except ValueError:
@@ -2457,7 +2532,7 @@ def context_prep(args, cfg, paths, names, secondary=False):
     bad = [n for n in names if not PRESET_RE.fullmatch(n)]
     if bad:
         say(f"bad preset name(s): {', '.join(bad)} (use lowercase letters, digits, . _ -)")
-        return 2
+        return EXIT_NAME
 
     me = os.environ.get("CLAUDE_CODE_SESSION_ID", "").lower()  # never offer the chat running this
     reg = load_registry(paths["reg"])
@@ -2617,6 +2692,8 @@ def main(argv=None):
     ap.add_argument("--library", help="library folder (overrides config and RESEARCHER_LIBRARY)")
     ap.add_argument("--sync", action="store_true",
                     help="make or refresh the plain-text copy of the whole library, load nothing")
+    ap.add_argument("--prune", action="store_true",
+                    help="with --sync: also remove the copies of documents whose source file is gone")
     ap.add_argument("--usage", action="store_true",
                     help="print the local usage totals (characters and estimated tokens saved)")
     ap.add_argument("--usage-export", nargs="?", const="researcher-usage.json", metavar="FILE",
@@ -2637,6 +2714,8 @@ def main(argv=None):
     args = ap.parse_args(argv)
     if args.dry_run and not args.usage_send:
         ap.error("--dry-run goes with --usage-send")
+    if args.prune and not args.sync:
+        ap.error("--prune goes with --sync")
 
     # text copies of private research and chats: the researcher's own folders are for this user only
     for own in (cache_home(), data_home(), text_home(), config_home(),
@@ -2753,6 +2832,7 @@ def research_prep(args, cfg_path, state_path, secondary=False):
     if args.sync and not secondary:
         texts = Texts(paths, store)
         ok = [d for d in paths if d in texts]
+        pruned = texts.prune() if args.prune else None
         texts.flush()
         chars = sum(len(texts[d]) for d in ok)
         for d in paths:
@@ -2760,6 +2840,8 @@ def research_prep(args, cfg_path, state_path, secondary=False):
                 print(f"UNREADABLE  {paths[d]} ({texts.errors[d]})")
         print(f"text copy: {len(ok)} of {len(paths)} docs in {store}, {chars} chars "
               f"(~{chars // CHARS_PER_K}k tokens)")
+        if pruned is not None:
+            print(f"pruned {pruned} text copies of documents that are gone from the library")
         return 0
 
     if args.list and not secondary:
@@ -2779,12 +2861,12 @@ def research_prep(args, cfg_path, state_path, secondary=False):
         return 6
     if not names:
         say("NO SET: name a set, or set `default_set` in the config; known: " + ", ".join(sets))
-        return 2
+        return EXIT_NAME
     bad = [n for n in names if n not in sets]
     if bad:
         say(f"unknown set(s): {', '.join(bad)} (names use lowercase letters, digits, . _ -); "
             f"known: {', '.join(sets)}")
-        return 2
+        return EXIT_NAME
 
     alldocs = list(dict.fromkeys(d for n in names for d in sets[n]))
     texts = Texts(paths, store)
@@ -3045,7 +3127,7 @@ def load_profile(args, name, cfg_path, state_path):
     name = name.strip().lower()
     if not PRESET_RE.fullmatch(name):
         print(f"bad profile name: {name} (use lowercase letters, digits, . _ -)")
-        return 2
+        return EXIT_NAME
     try:
         cfg = load_config(cfg_path)
     except ConfigError as e:
@@ -3079,7 +3161,7 @@ def load_profile(args, name, cfg_path, state_path):
         selected = next((i for i, (p, _) in enumerate(presets) if p == w), None)
         if selected is None:
             print(f"unknown preset {w} for profile {name}; known: {', '.join(p for p, _ in presets)}")
-            return 2
+            return EXIT_NAME
     files = code_scan(root, globs) if root else None
     chat_out = args.out or cache_home()
     sessions_on = sessions_settings(cfg) is not None

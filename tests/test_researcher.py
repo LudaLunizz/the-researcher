@@ -299,6 +299,30 @@ class SharingTests(Env):
     def log_lines(self, n):
         write(R.usage_file(), (REC + "\n") * n)
 
+    def test_big_log_is_rotated_and_seq_keeps_counting(self):
+        self.log_lines(12_500)  # about 2.1 MB
+        self.run_main("--no-popup", "rust")  # sharing is not decided: nothing is waiting to be sent
+        self.assertEqual(len(read(R.usage_file() + ".1").splitlines()), 12_500)
+        self.assertEqual(len(R.read_usage()), 12_501)  # the totals cover both logs
+        self.assertEqual(read(os.path.join(self.data, "researcher", "usage-base")).strip(), "12500")
+
+    def test_big_log_with_unsent_records_stays_while_sharing_is_on(self):
+        self.share_on("http://127.0.0.1:9/v1/usage")
+        self.log_lines(12_500)
+        write(os.path.join(self.data, "researcher", "usage-sent"), "10\n")
+        with mock.patch.object(R, "send_in_background"):
+            self.run_main("--no-popup", "rust")
+        self.assertFalse(os.path.exists(R.usage_file() + ".1"))
+
+    def test_sent_big_log_is_rotated_and_the_next_seq_follows(self):
+        self.share_on("http://127.0.0.1:9/v1/usage")
+        self.log_lines(12_500)
+        write(os.path.join(self.data, "researcher", "usage-sent"), "12500\n")
+        with mock.patch.object(R, "send_in_background"):
+            self.run_main("--no-popup", "rust")
+        self.assertTrue(os.path.exists(R.usage_file() + ".1"))
+        self.assertEqual([r["seq"] for r in R.usage_pending()], [12_501])
+
     def marker(self):
         path = os.path.join(self.data, "researcher", "usage-sent")
         return read(path) if os.path.exists(path) else None
@@ -673,8 +697,8 @@ class MainTests(Env):
         self.assertEqual(code, 5)
         self.assertIn("nothing loaded", out)
 
-    def test_unknown_set_exit_2(self):
-        self.assertEqual(self.run_main("--no-popup", "Not A Name!")[0], 2)
+    def test_unknown_set_exit_10(self):
+        self.assertEqual(self.run_main("--no-popup", "Not A Name!")[0], 10)
 
     def test_no_library(self):
         write(self.cfg, "")
@@ -741,6 +765,21 @@ class MainTests(Env):
         self.assertIn("text copy: 5 of 5 docs", out)
         self.assertTrue(os.path.isfile(os.path.join(self.out, "web - seo.txt")))
         self.assertTrue(os.path.isfile(os.path.join(self.out, "app - roadmap.txt")))
+
+    def test_prune_removes_copies_whose_source_is_gone(self):
+        self.run_main("--sync")
+        os.remove(os.path.join(self.lib, "web", "seo.md"))
+        self.run_main("--sync")
+        self.assertTrue(os.path.isfile(os.path.join(self.out, "web - seo.txt")))  # a plain --sync keeps it
+        code, out = self.run_main("--sync", "--prune")
+        self.assertEqual(code, 0, out)
+        self.assertIn("pruned 1 text copies", out)
+        self.assertFalse(os.path.exists(os.path.join(self.out, "web - seo.txt")))
+        self.assertTrue(os.path.isfile(os.path.join(self.out, "rust - memory-a.txt")))
+        index = json.loads(read(os.path.join(self.out, ".index.json")))
+        self.assertNotIn("web/seo", index)
+        self.assertIn("rust/memory-a", index)
+        self.assertIn("pruned 0 text copies", self.run_main("--sync", "--prune")[1])
 
     def test_text_dir_in_config(self):
         elsewhere = os.path.join(self.tmp.name, "mytext")
@@ -1038,7 +1077,7 @@ class ContextTests(SessionEnv):
         self.assertIn("work", out)
         self.assertIn("1 chats", out)
         code, out = self.run_main("--context", "a/b")
-        self.assertEqual(code, 2)
+        self.assertEqual(code, 10)
 
     def test_an_empty_rename_gives_the_automatic_name_back(self):
         self.run_main("--sessions")
@@ -1173,11 +1212,11 @@ class ProfileTests(SessionEnv):
         self.assertIn("gui", out)
         self.assertIn("1 files", out)
         code, out = self.run_main("--profile", "app", "nope")
-        self.assertEqual(code, 2)
+        self.assertEqual(code, 10)
         self.assertIn("unknown preset nope for profile app; known: gui", out)
         code, out = self.run_main("--profile", "app")
         self.assertEqual(code, 5)
-        self.assertEqual(self.run_main("--profile", "Bad/Name")[0], 2)
+        self.assertEqual(self.run_main("--profile", "Bad/Name")[0], 10)
 
     def test_the_window_saves_its_ticks_as_a_preset_and_loads_lazily(self):
         seen = {}
