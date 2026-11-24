@@ -23,15 +23,23 @@ main README. No dependencies: plain JavaScript, a D1 database, nothing else.
 ]}
 ```
 
-Records come in two versions (`v`): 1 has counts per format (pdf, html, md, txt); 2 also has
+Records come in three versions (`v`): 1 has counts per format (pdf, html, md, txt); 2 also has
 `chat` (earlier Claude Code chats loaded as context) in `fmt`, and `fmt_chars`, the loaded
-characters per format, which must add up to `chars`. Both are accepted; old rows keep NULL
-characters per format.
+characters per format, which must add up to `chars`; 3 also has `vs_chars`, the same characters
+counted against the format the user read before (`[usage] before` in the app), which must add up
+to `chars` too. All three are accepted; old rows keep NULL characters per format (and NULL `vs_*`).
 
 Validation is a strict whitelist (`src/validate.js`): any other field, any string that
 is not a 16-hex id or a plausible date, any out-of-range number, or a `fmt` that does
 not add up to `docs` rejects the **whole** request and stores nothing. Free text
-(titles, paths, names) cannot get in. Limits: 200 records and 256 KB per request.
+(titles, paths, names) cannot get in. Limits: 200 records and 256 KB per request; `tk`
+(characters per 1000 tokens) must be exactly 2400, the app's own constant, because the totals
+divide by it; `lib_chars` at most 200 million.
+
+The Worker cannot tell a real record from a made-up one, so the totals are **estimates**. To
+keep one forged install id from adding without limit, an install is stored for at most 500
+loads a day; the records over that are dropped without an error (the reply says how many in
+`capped`). The badges are labelled "est." for the same reason.
 
 A record that is sent twice is stored once (primary key = hash of its numbers and, in
 schema 2, its `seq`), so the app can resend its queue safely, while two identical loads on
@@ -60,15 +68,17 @@ Worker. Cloudflare itself still sees connections as any host does.
 
 ## Upgrade an existing database
 
-A database made before record version 2 needs one migration (new nullable columns; old rows keep
-their data), then redeploy:
+A database made before record version 2 needs `0002_formats.sql` (new nullable columns; old rows
+keep their data), and one made before version 3 needs `0003_vs.sql` (`vs_pdf_chars`,
+`vs_html_chars`); run the ones you are missing, in order, then redeploy:
 
 ```sh
 npx wrangler d1 execute researcher-usage --remote --file migrations/0002_formats.sql
+npx wrangler d1 execute researcher-usage --remote --file migrations/0003_vs.sql
 npx wrangler deploy
 ```
 
-Run the migration once: a second run fails on the first `ALTER` and changes nothing.
+Run each migration once: a second run fails on its first `ALTER` and changes nothing.
 
 ## Deploy
 
