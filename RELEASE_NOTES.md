@@ -1,19 +1,19 @@
-All your research in view when the window opens, and topics instead of dates.
+Bug fixes from a full code review: 21 problems fixed in chats, research, profiles and the usage counts. (#145)
 
-- **Research opens on All.** The research tab always opens on **All**, grouped by folder, with the whole library unfolded, so you never have to look for the list. (#141)
-- **Topic chips.** In the research tab, one chip per set in your `config.toml` (with its count) replaces Day | Week | Month: a chip shows only that topic. A set's display name is used as its label. When a piece of research was written is not this window's job.
-- **Nothing pre-ticked.** Both the research and the chats window open with nothing ticked. **Back to saved preset** ticks your saved choice in one click, `--setup` still shows the saved ticks, and `--no-popup` still loads them. Remember starts off unless the set has no preset yet, so a one-off pick never replaces a saved one.
-- **Chats (`/load-context`).** Also opens on **All** with every chat in view; Day | Week | Month and Marked stay as chips, and the time/folder grouping is still remembered.
-- **Badges** in the README always show two decimals (1.06M, 72.34M). (#142)
-- **Nothing else changes:** same command line, files and exit codes as v0.7.9.
+- **Chats (`/load-context`).** A ticked chat on a drive that is not mounted (moved chats in `extra_dirs`) keeps its tick when you save a preset. Your own prompts that start with `<` (pasted HTML, a log line) are now loaded; only Claude Code's own wrapped text is left out. `--sessions`, `--marked` and the loaded chat's LAST ACTIVE line show local time, like the rest. A load window no longer overwrites the time chip the setup window remembers. Marks and new names placed in a profile's Chats tab are saved even when no chat is ticked.
+- **Research.** On macOS and Windows, `Report.md` and `report.pdf` no longer share one text copy. Two-page PDFs keep lone numbers (years, totals) at the top and bottom of a page. A PDF that pdftotext cannot read is reported in one short line, and a reader that prints many warnings is no longer cut off. Saved files are synced to disk before they replace the old ones.
+- **Profiles.** `[profiles.MyApp]` is found by `--profile MyApp`. A profile load whose chats or library could not be read now says `NOT LOADED` and exits 6 instead of 0.
+- **Time groups** are right where daylight saving starts at midnight (Chile, Paraguay).
+- **Usage counts.** The receiver now names every refused record at once, so a queue with bad records is sent in one retry and can no longer stall for good; a record sent twice no longer uses up the daily room. The log rotates even after a cut-off last line, two loads at the same moment on first use make one install id, and `install.ps1` keeps a skill that an older release does not have.
+- **Nothing else changes:** same command line and files as v0.7.10; the only new exit code is the profile case above.
 
-Install (Linux): download `researcher-v0.7.10-x86_64-linux`, check it against `SHA256SUMS.txt`, and put it on your PATH as `researcher`:
+Install (Linux): download `researcher-v0.7.11-x86_64-linux`, check it against `SHA256SUMS.txt`, and put it on your PATH as `researcher`:
 
 ```bash
 sha256sum -c SHA256SUMS.txt
-install -m 755 researcher-v0.7.10-x86_64-linux ~/.local/bin/researcher
+install -m 755 researcher-v0.7.11-x86_64-linux ~/.local/bin/researcher
 ```
 
-Install (Windows): download `researcher-v0.7.10-x86_64-windows.exe` and `install.ps1`, then run `.\install.ps1` in PowerShell.
+Install (Windows): download `researcher-v0.7.11-x86_64-windows.exe` and `install.ps1`, then run `.\install.ps1` in PowerShell.
 
 Or build it yourself with `cargo install --locked --path .`. Then install the skills as described in the README.
