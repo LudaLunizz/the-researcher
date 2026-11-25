@@ -725,7 +725,8 @@ mod tests {
         std::thread::sleep(std::time::Duration::from_millis(20));
         fs::write(p("lib/a - b.md"), "two, edited").unwrap();
         assert_eq!(t.get("a - b"), "two, edited");
-        assert!(t.path("a - b").ends_with("/a - b.txt"), "{}", t.path("a - b"));
+        let name = std::path::Path::new(&t.path("a - b")).file_name().map(|n| n.to_string_lossy().into_owned());
+        assert_eq!(name.as_deref(), Some("a - b.txt"));
         drop(t);
         let left: Vec<String> = fs::read_dir(p("store"))
             .unwrap()
