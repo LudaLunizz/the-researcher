@@ -1113,8 +1113,8 @@ fn tab_state(t: &Tab) -> TabState {
         .sections
         .iter()
         .map(|sec| {
-            // research opens with the whole library in view (topic chips narrow it, not a fold)
-            let other_open = sec.main.is_empty() || !look.topics.is_empty();
+            // a load window opens with everything in view (the chips narrow it, not a fold)
+            let other_open = sec.main.is_empty() || !look.topics.is_empty() || look.start_empty;
             SectionState {
                 name: sec.name.clone(),
                 title: look.titles.get(&sec.name).cloned().unwrap_or_default(),

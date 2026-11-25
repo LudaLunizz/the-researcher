@@ -992,9 +992,12 @@ pub fn prep(cfg: &Config, a: &ContextArgs, secondary: bool) -> Result<Chats, i32
 }
 
 /// The popup tab of the chats.
-pub fn tab(c: &Chats, ui_path: &str) -> popup::Tab {
+/// `setup`: the preset window, which shows the saved ticks; a load window always opens on All
+/// with nothing ticked and every chat in view (the grouping is remembered).
+pub fn tab(c: &Chats, ui_path: &str, setup: bool) -> popup::Tab {
     let (chip, by_time) = crate::state::ui(ui_path, true);
-    let mut look = popup::Look { chats: true, chip, by_time, ..popup::Look::default() };
+    let chip = if setup { chip } else { crate::bands::Chip::All };
+    let mut look = popup::Look { chats: true, chip, by_time, start_empty: !setup, ..popup::Look::default() };
     look.taken = c.presets.keys().cloned().collect();
     let map = sessions(&c.reg);
     let mut sizes = popup::Sizes::new();

@@ -910,7 +910,7 @@ fn load_both(args: &Args, cfg_path: &str, state_path: &str) -> i32 {
         let other_chats = other_side && !args.context && sessions::settings(&cfg).is_some();
         let other_research = other_side && args.context && !library::resolve_names(&[], &cfg).is_empty();
         if let Some(c) = &chats {
-            tabs.push(popup::TabSlot::Ready(Box::new(sessions::tab(c, &ui_path))));
+            tabs.push(popup::TabSlot::Ready(Box::new(sessions::tab(c, &ui_path, args.setup))));
         } else if other_chats {
             let (got, cfg) = (Arc::clone(&later_chats), cfg.clone());
             let (reg, pre, out, cp, ui) =
@@ -928,7 +928,7 @@ fn load_both(args: &Args, cfg_path: &str, state_path: &str) -> i32 {
                     ui_path: &ui,
                 };
                 let c = sessions::prep(&cfg, &a, true).ok()?;
-                let tab = sessions::tab(&c, &ui);
+                let tab = sessions::tab(&c, &ui, false);
                 *got.lock().ok()? = Some(c);
                 Some(tab)
             };
@@ -1217,7 +1217,7 @@ fn load_profile(args: &Args, name: &str, cfg_path: &str, state_path: &str) -> i3
                 for s in &mut c.secs {
                     s.ticked.clear();
                 }
-                let mut tab = sessions::tab(&c, &ui);
+                let mut tab = sessions::tab(&c, &ui, false);
                 tab.look.no_remember = true;
                 *got.lock().ok()? = Some(c);
                 Some(tab)
