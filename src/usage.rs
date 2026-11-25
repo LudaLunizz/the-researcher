@@ -4,7 +4,8 @@
 //! Counts and character sums only: never a title, path, set name or library location.
 //! `--usage` prints totals and `--usage-export` writes a file to look at. Records are only sent
 //! when the user said yes (`[usage] share = true`, set with `--usage-share on`): `--usage-send`
-//! sends the ones not sent yet, and after a load that happens in the background.
+//! sends the ones not sent yet, and after a load that happens in the background: at most once a
+//! day by default, after every load with `[usage] every = "change"`.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -57,6 +58,14 @@ pub fn usage_file() -> String {
 fn sent_file() -> String {
     util::join(&data_home(), "usage-sent")
 }
+
+/// When the last send went through (unix seconds): the once-a-day clock.
+fn last_send_file() -> String {
+    util::join(&data_home(), "usage-last-send")
+}
+
+/// How often a load sends in the background (`--usage-send` always sends at once).
+pub const SEND_EVERY_SECS: u64 = 24 * 3600;
 
 /// The log is rotated once it is bigger than this (about 4,000 loads): the file becomes
 /// `usage.jsonl.1`, the one generation before it is dropped.
@@ -139,6 +148,47 @@ pub fn share(cfg: &toml::Table) -> Share {
         Some(toml::Value::Boolean(false)) => Share::Off,
         _ => Share::Undecided,
     }
+}
+
+/// How often the background send runs: `[usage] every = "day"` (the default, at most once in
+/// 24 hours; the records wait in the log until then) or `"change"` (after every load).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Every {
+    Day,
+    Change,
+}
+
+pub fn every(cfg: &toml::Table) -> Every {
+    match usage_table(cfg).and_then(|t| t.get("every")).and_then(toml::Value::as_str) {
+        Some("change") => Every::Change,
+        _ => Every::Day,
+    }
+}
+
+fn now_secs() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+}
+
+/// Is a background send due? Always with `every = "change"`; once a day otherwise (a missing or
+/// unreadable clock, or one in the future, counts as due).
+pub fn send_due(cfg: &toml::Table) -> bool {
+    if every(cfg) == Every::Change {
+        return true;
+    }
+    let last = fs::read_to_string(last_send_file()).ok().and_then(|s| util::py_strip(&s).parse::<u64>().ok());
+    match last {
+        Some(t) => {
+            let now = now_secs();
+            t > now || now - t >= SEND_EVERY_SECS
+        }
+        None => true,
+    }
+}
+
+/// Start the once-a-day clock again: called after a send that went through.
+pub fn mark_sent_now() {
+    let _ = util::private_dir(&data_home())
+        .and_then(|_| util::write_atomic(&last_send_file(), format!("{}\n", now_secs()).as_bytes()));
 }
 
 /// How the user read research before the researcher: `[usage] before = "pdf"` or `"html"`.
@@ -299,7 +349,9 @@ pub fn finish(cfg: &toml::Table, cfg_path: &str, rec: &Value) -> Option<&'static
     log(rec);
     match share(cfg) {
         Share::On => {
-            send_in_background(cfg_path);
+            if send_due(cfg) {
+                send_in_background(cfg_path);
+            }
             None
         }
         Share::Off => None,
@@ -561,10 +613,16 @@ pub fn send_in_background(cfg_path: &str) {
 }
 
 /// The last line of `--usage`: is anything sent, and how much is waiting.
-pub fn share_line(share: Share, waiting: usize) -> String {
+pub fn share_line(share: Share, every: Every, waiting: usize) -> String {
     match share {
         Share::On => {
-            format!("sharing: on, {waiting} records waiting to be sent (researcher --usage-send sends them now)")
+            let when = match every {
+                Every::Day => "once a day",
+                Every::Change => "after every load",
+            };
+            format!(
+                "sharing: on ({when}), {waiting} records waiting to be sent (researcher --usage-send sends them now)"
+            )
         }
         Share::Off => "sharing: off, nothing is sent (researcher --usage-share on|off)".into(),
         Share::Undecided => "sharing: not decided, nothing is sent (researcher --usage-share on|off)".into(),

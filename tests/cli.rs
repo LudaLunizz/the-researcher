@@ -386,7 +386,7 @@ fn send_posts_only_what_is_new() {
     let (code, out) = e.run(&["--usage-send"]);
     assert_eq!((code, out.trim()), (0, "NOTHING TO SEND: every usage record was sent already"));
     write(&e.usage_file(), &(read(&e.usage_file()) + "not json\n" + REC + "\n"));
-    assert!(e.run(&["--usage"]).1.contains("sharing: on, 1 records waiting"));
+    assert!(e.run(&["--usage"]).1.contains("sharing: on (once a day), 1 records waiting"));
     assert_eq!(e.run(&["--usage-send"]).0, 0);
     assert_eq!(seqs(&got.recv_timeout(Duration::from_secs(5)).unwrap()), [5]);
     assert_eq!(e.sent_marker().as_deref(), Some("5\n"));
@@ -488,6 +488,51 @@ fn a_load_sends_in_the_background_when_sharing_is_on() {
     let body = got.recv_timeout(Duration::from_secs(20)).expect("the background send arrives");
     assert_eq!(seqs(&body), [1]);
     assert_eq!(body["loads"][0]["docs"], 3);
+}
+
+#[test]
+fn the_background_send_runs_once_a_day_by_default() {
+    let e = Env::new();
+    let (url, got) = receiver(vec![(200, r#"{"ok":true,"received":1,"new":1}"#); 2]);
+    e.share_on(&url);
+    e.run(&["--no-popup", "rust"]);
+    got.recv_timeout(Duration::from_secs(20)).expect("the first load sends");
+    let stamp = e.data.join("researcher/usage-last-send");
+    for _ in 0..200 {
+        if stamp.exists() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(stamp.exists(), "a send that went through starts the clock");
+    e.run(&["--no-popup", "rust"]);
+    assert!(got.recv_timeout(Duration::from_secs(3)).is_err(), "a second load the same day sends nothing");
+    assert!(e.run(&["--usage"]).1.contains("sharing: on (once a day), 1 records waiting"));
+    // a day later the next load sends both
+    write(&stamp, "1000\n");
+    e.run(&["--no-popup", "rust"]);
+    let body = got.recv_timeout(Duration::from_secs(20)).expect("the send a day later arrives");
+    assert_eq!(seqs(&body), [2, 3]);
+}
+
+#[test]
+fn every_change_sends_after_each_load() {
+    let e = Env::new();
+    let (url, got) = receiver(vec![(200, r#"{"ok":true,"received":1,"new":1}"#); 2]);
+    e.share_on(&url);
+    e.append_cfg("every = \"change\"\n");
+    e.run(&["--no-popup", "rust"]);
+    assert_eq!(seqs(&got.recv_timeout(Duration::from_secs(20)).expect("first send")), [1]);
+    let stamp = e.data.join("researcher/usage-last-send");
+    for _ in 0..200 {
+        if stamp.exists() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    e.run(&["--no-popup", "rust"]);
+    assert_eq!(seqs(&got.recv_timeout(Duration::from_secs(20)).expect("second send, same day")), [2]);
+    assert!(e.run(&["--usage"]).1.contains("sharing: on (after every load)"));
 }
 
 // ---------------------------------------------------------------- library, sets, main flow

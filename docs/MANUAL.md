@@ -212,7 +212,7 @@ researcher --usage-send --dry-run    print what would be sent, send nothing
 researcher --usage-send              send the lines not sent yet, now
 ```
 
-With sharing on, each load starts a sender in the background, so a load never waits for the network, and a failed send is retried after the next load. What is sent is the log lines plus their line number, nothing else. To have your lines removed, open an issue with your install id (the file `usage-id`), then delete `usage-id` to start a new one.
+With sharing on, a load starts a sender in the background at most once a day, so a load never waits for the network; the lines in between wait in the log and go with the next send, and a failed send is retried after the next load. To send after every load, put `every = "change"` under `[usage]` in the config. `--usage-send` always sends at once. What is sent is the log lines plus their line number, nothing else. To have your lines removed, open an issue with your install id (the file `usage-id`), then delete `usage-id` to start a new one.
 
 ## 9. Files and folders
 
