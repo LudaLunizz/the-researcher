@@ -83,6 +83,9 @@ pub struct Look {
     /// Research: topic chips (label, document ids) shown instead of the time chips; the window
     /// always opens on All.
     pub topics: Vec<(String, BTreeSet<String>)>,
+    /// Research: open with nothing ticked (the saved preset stays one click away under "Back to
+    /// saved preset").
+    pub start_empty: bool,
 }
 
 impl Default for Look {
@@ -102,6 +105,7 @@ impl Default for Look {
             chip: Chip::All,
             by_time: false,
             topics: Vec::new(),
+            start_empty: false,
         }
     }
 }
@@ -444,8 +448,8 @@ fn rows(docs: &[String], sec: &Section, sizes: &Sizes, look: &Look) -> Vec<Row> 
                     if f.is_empty() { "(top level)".to_string() } else { format!("{f}/") }
                 }),
                 when: look.times.get(d).copied(),
-                on: readable && sec.ticked.contains(d),
-                kept: readable && sec.ticked.contains(d),
+                on: readable && !look.start_empty && sec.ticked.contains(d),
+                kept: readable && !look.start_empty && sec.ticked.contains(d),
                 readable,
                 new: sec.new.contains(d),
                 marked: look.marks.contains_key(d),
@@ -1139,7 +1143,8 @@ fn tab_state(t: &Tab) -> TabState {
                 other_open,
                 saved: sec.ticked.clone(),
                 first: sec.first,
-                remember: sec.remember,
+                // starting empty, a one-off pick must not replace a saved preset unasked
+                remember: sec.remember && (!look.start_empty || sec.first),
             }
         })
         .collect();
@@ -1269,6 +1274,32 @@ mod tab_tests {
             titles0: BTreeMap::new(),
             taken: ["b".to_string()].into(),
         }
+    }
+
+    #[test]
+    fn research_opens_with_nothing_ticked_but_keeps_the_saved_preset() {
+        let sec = Section {
+            name: "linux".into(),
+            kind: crate::library::SetKind::Set,
+            docs: vec!["a".into(), "b".into()],
+            main: vec!["a".into(), "b".into()],
+            other: Vec::new(),
+            new: BTreeSet::new(),
+            ticked: ["a".to_string(), "b".to_string()].into(),
+            remember: true,
+            first: false,
+        };
+        let sizes: Sizes = [("a".to_string(), 10), ("b".to_string(), 10)].into();
+        let tab = |start_empty| Tab {
+            sections: vec![sec.clone()],
+            sizes: sizes.clone(),
+            look: Look { start_empty, ..Look::default() },
+        };
+        let t = tab_state(&tab(true));
+        assert!(t.chosen().is_empty());
+        assert_eq!(t.sections[0].saved.len(), 2); // "Back to saved preset" still ticks them
+        assert!(!t.sections[0].remember); // a one-off pick does not overwrite the preset
+        assert_eq!(tab_state(&tab(false)).chosen().len(), 2); // the preset window shows them
     }
 
     #[test]
