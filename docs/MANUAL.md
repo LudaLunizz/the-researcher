@@ -46,6 +46,7 @@ It works in Claude Code and in opencode, and the same program loads earlier chat
    mkdir -p ~/.claude/skills
    cp -r the-researcher/skills/researcher ~/.claude/skills/
    cp -r the-researcher/skills/load-context ~/.claude/skills/   # optional, for earlier chats
+   cp -r the-researcher/skills/mark ~/.claude/skills/           # optional, /mark sets a chat apart
    ```
 4. Run `/researcher` once. With no library set yet, a small window asks **Where is your research?** Type a path or press **Choose folder…**. A folder that does not exist yet is made. The answer is saved as `library` in your config, and the normal window opens right after.
 
@@ -158,9 +159,15 @@ researcher --resume ID                  print the command that resumes it (cd <f
 researcher --session-load ID            write one session as a .txt, no window
 researcher --context --setup NAME       change a preset, load nothing
 researcher --context --list             list the presets
+researcher --mark ["note"]              mark this chat (see Marked chats below)
+researcher --unmark                     take the mark off this chat
+researcher --marked                     list the marked chats
+researcher --mark|--unmark --chat ID    mark or unmark another chat
 ```
 
 An ID may be a unique prefix of 4 or more characters. Chats are reference material, like documents: things an old chat said were done may have changed since.
+
+**Marked chats.** For a chat you will come back to over several days: type `/mark` in it (or `/mark the long refactor`, the words are a note). In the `/load-context` window the **Marked (N)** chip, next to Day | Week | Month | All, then shows only the marked chats, whatever their age, with the note beside the name. `/mark off` removes the mark and `researcher --marked` lists them without a window. A chat that was never marked can be marked later: each row has a **mark** / **marked** button, saved when you press Load (Cancel saves nothing). The running chat is not in the window, so use `/mark` for that one; `--chat ID` marks any chat by id, which is also how to mark an opencode chat (opencode does not tell the program which chat it is in). A mark is a line in `~/.config/researcher/marks.json`; transcripts are never changed. Marked chats still need `[sessions] enabled = true`.
 
 ## 7. Project profiles
 
@@ -313,6 +320,7 @@ The paths are the only thing to read; every status line begins with a capitalise
 | `SAVED default for NAME: ...` | You kept your choice as the set's default. |
 | `SAVED context preset ...` / `SAVED profile preset ...` | You saved a chat preset or a profile preset. |
 | `RENAMED ...` | You renamed a chat or a preset in the window. |
+| `MARKED ...` / `UNMARKED ...` | A chat was marked or unmarked (`--mark`, `--unmark`, or the window's mark button). `MARK UPDATED`, `ALREADY MARKED` and `NOT MARKED` say nothing new happened or the note changed. |
 | `LIBRARY SET: PATH` | First run: the folder you chose was saved. |
 | `NO POPUP ...` | No display (or `--no-popup`): saved choices were used, or nothing was loaded if none exist. |
 | `CANCELLED` | You closed the window. Nothing was loaded. |

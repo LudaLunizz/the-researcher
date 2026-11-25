@@ -1283,6 +1283,69 @@ fn an_empty_rename_gives_the_automatic_name_back() {
     assert!(out.contains(&format!("{SID1}  2026-11-16 10:01  Fix the popup crash on start-up")), "{out}");
 }
 
+// ---------------------------------------------------------------- marked chats
+
+#[test]
+fn mark_lists_and_unmarks_a_named_chat() {
+    let s = sessions_env();
+    let (code, out) = s.e.run(&["--mark", "come back to this", "--chat", &SID1[..8]]);
+    assert_eq!(code, 0, "{out}");
+    assert!(out.starts_with("MARKED"), "{out}");
+    assert!(out.contains("come back to this") && out.contains(SID1), "{out}");
+    // the transcript and the registry's names are untouched; the mark is its own file
+    let marks: Value = serde_json::from_str(&read(&s.e.conf_dir.join("marks.json"))).unwrap();
+    assert_eq!(marks[SID1]["note"], "come back to this");
+    let (code, out) = s.e.run(&["--marked"]);
+    assert_eq!(code, 0, "{out}");
+    assert!(out.contains("1 marked chats"), "{out}");
+    assert!(
+        out.contains(SID1) && out.contains("Fix the popup crash on start-up") && out.contains("[come back to this]"),
+        "{out}"
+    );
+    // marking again without a note changes nothing, with a note replaces it
+    let (_, out) = s.e.run(&["--mark", "--chat", SID1]);
+    assert!(out.starts_with("ALREADY MARKED"), "{out}");
+    let (_, out) = s.e.run(&["--mark", "second note", "--chat", SID1]);
+    assert!(out.starts_with("MARK UPDATED"), "{out}");
+    let (code, out) = s.e.run(&["--unmark", "--chat", SID1]);
+    assert_eq!(code, 0, "{out}");
+    assert!(out.starts_with("UNMARKED"), "{out}");
+    assert!(s.e.run(&["--unmark", "--chat", SID1]).1.starts_with("NOT MARKED"));
+    assert!(s.e.run(&["--marked"]).1.contains("no marked chats yet"));
+}
+
+#[test]
+fn mark_without_a_chat_uses_the_running_one() {
+    let s = sessions_env();
+    let (code, out) = s.e.run_with(&["--mark", "days of work"], &[("CLAUDE_CODE_SESSION_ID", "ABCD1234-0000")]);
+    assert_eq!(code, 0, "{out}");
+    assert!(out.contains("this chat (abcd1234-0000)") && out.contains("days of work"), "{out}");
+    // it is still open, so it is not in the chat list yet, but the mark is listed
+    let (_, out) = s.e.run(&["--marked"]);
+    assert!(out.contains("abcd1234-0000") && out.contains("[days of work]"), "{out}");
+    let (code, out) = s.e.run_with(&["--unmark"], &[("CLAUDE_CODE_SESSION_ID", "abcd1234-0000")]);
+    assert_eq!(code, 0, "{out}");
+    assert!(out.starts_with("UNMARKED"), "{out}");
+}
+
+#[test]
+fn mark_needs_to_know_the_chat() {
+    let s = sessions_env();
+    let (code, out) = s.e.run(&["--mark"]);
+    assert_eq!(code, 8, "{out}");
+    assert!(out.contains("--chat ID"), "{out}");
+    let (code, out) = s.e.run(&["--mark", "x", "--chat", "no-such-chat"]);
+    assert_eq!(code, 8, "{out}");
+    assert!(!s.e.conf_dir.join("marks.json").exists());
+}
+
+#[test]
+fn marks_are_off_with_sessions_off() {
+    let e = Env::new();
+    let (code, out) = e.run(&["--mark", "x", "--chat", "abcd"]);
+    assert_eq!(code, 7, "{out}");
+}
+
 // ---------------------------------------------------------------- one window, two tabs
 
 /// Saved research defaults for `rust` and a saved chat preset `default`.

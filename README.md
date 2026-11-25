@@ -30,7 +30,7 @@ A PDF costs **2.2 times** what the same content costs as clean text. Raw HTML is
 - **Sets**: named lists of documents in a small `config.toml`. Sets can include other sets, and ids can be globs (`rust/*`).
 - **Saved defaults**: next time your last choice is pre-ticked, and documents added since are marked **NEW**.
 - **Custom sets**: name a set you never defined (`/researcher side-project`) and the first call shows your whole library; what you tick becomes that set.
-- **Earlier chats as context**: `/load-context` opens the same window but lists your earlier Claude Code and opencode chats. Tick the ones this session needs, and your past conversations become context — without reading every transcript in full.
+- **Earlier chats as context**: `/load-context` opens the same window but lists your earlier Claude Code and opencode chats. Tick the ones this session needs, and your past conversations become context — without reading every transcript in full. Chats you will come back to can be set apart with `/mark` and are found again under a **Marked** chip.
 - **Project profiles**: source code, chats and research side by side with presets. One click loads "the GUI files, the two chats where we debugged the renderer, and the colour-theory paper".
 - **Formats**: `.html`, `.md`, `.txt`, and `.pdf` (through `pdftotext` when installed, otherwise the built-in reader). Folders with an `index.html` count as one document.
 - **Read-only**: your library is never changed or moved. Claude reads a plain-text copy kept in the researcher's own folder (see [The text copy](#the-text-copy)).
@@ -188,6 +188,7 @@ The program is written in Rust (`src/`) and the popup in egui, so nothing else i
    mkdir -p ~/.claude/skills
    cp -r skills/researcher ~/.claude/skills/        # or: ln -s "$PWD/skills/researcher" ~/.claude/skills/researcher
    cp -r skills/load-context ~/.claude/skills/      # optional: /load-context for earlier chats
+   cp -r skills/mark ~/.claude/skills/              # optional: /mark to set a chat apart
 
    researcher --init ~/research                     # optional: writes ~/.config/researcher/config.toml
    ```
@@ -278,6 +279,10 @@ researcher --rename ID NAME       rename a tracked session ("" = back to the aut
 researcher --resume ID            print the command that resumes a session
 researcher --session-load ID      write a session's conversation as a .txt to load as context
 researcher --context [PRESET ...] pick earlier chats in a popup and load them (see Earlier chats)
+researcher --mark [NOTE]          set this chat apart: the Marked chip finds it later (see Marked chats)
+researcher --unmark               take the mark off this chat
+researcher --marked               list the marked chats
+researcher --mark|--unmark --chat ID  mark or unmark another chat (an id or a unique prefix)
 researcher --start code|chats|research  the tab the window opens on (see One window, two tabs)
 researcher --profile NAME [PRESET]  code, chats and research of a project, with presets (see Project profiles)
 researcher --context --setup P    change a context preset, load nothing
@@ -286,7 +291,7 @@ researcher --context --list       list the saved context presets
 
 It prints one path per ticked document; the skill tells Claude to read each one in full. The output lines and files are described in the [manual](docs/MANUAL.md#11-output-lines-and-exit-codes). Exit codes: 0 ok, 2 a mistyped flag or argument (the command-line parser's own), 10 a set, preset or profile name that is not valid or not known, 3 cancelled, 4 popup timed out, 5 custom set with no saved choice and no popup, 6 config or library problem, 7 sessions switched off, 8 session id not found or ambiguous, 9 usage sharing not switched on (`--usage-send`), 1 a send failed (the records stay queued).
 
-Files: config, saved choices, the session registry and context presets in `~/.config/researcher/` (`config.toml`, `choices.json`, `sessions.json`, `contexts.json`, display names in `names.json`, the last time chip and grouping in `ui.json`), the text copy in `~/.local/share/researcher/text/` (`.index.json` there tracks which source each copy came from), the usage log (`usage.jsonl` and its rotated `usage.jsonl.1`, `usage-id`, `usage-sent`, `usage-base`) in `~/.local/share/researcher/`, and session loads in `~/.cache/researcher/`.
+Files: config, saved choices, the session registry and context presets in `~/.config/researcher/` (`config.toml`, `choices.json`, `sessions.json`, `contexts.json`, marked chats in `marks.json`, display names in `names.json`, the last time chip and grouping in `ui.json`), the text copy in `~/.local/share/researcher/text/` (`.index.json` there tracks which source each copy came from), the usage log (`usage.jsonl` and its rotated `usage.jsonl.1`, `usage-id`, `usage-sent`, `usage-base`) in `~/.local/share/researcher/`, and session loads in `~/.cache/researcher/`.
 
 ## Sessions (optional)
 
@@ -323,6 +328,14 @@ Presets work like custom sets. `/load-context noname` the first time shows every
 Each ticked chat is written like `--session-load` (prompts and replies, no tool traffic) to `~/.cache/researcher/`, and the skill reads them. Presets live in `~/.config/researcher/contexts.json`.
 
 Install the skill next to `researcher`: `cp -r skills/load-context ~/.claude/skills/` (or `ln -s "$PWD/skills/load-context" ~/.claude/skills/load-context`).
+
+### Marked chats (`/mark`)
+
+Some chats are the ones you will come back to over several days. With hundreds or thousands of chats, finding one by its first prompt is slow, so a chat can be **marked**: type `/mark` (or `/mark the long refactor`, the words are a note) in the chat itself. The chat is then listed under the **Marked** chip in the `/load-context` window, next to Day | Week | Month | All, whatever its age, with its note beside it. `/mark off` takes the mark away, `researcher --marked` lists them without a window.
+
+A chat that was never marked can be marked later from the window: every row has a **mark** / **marked** button, and what you click is saved when you press Load (Cancel saves nothing, like a rename). The running chat is not listed in the window, so `/mark` is the way to mark that one; `--mark --chat ID` marks any chat by id (the way to mark an opencode chat, because opencode does not tell the program which chat it is in).
+
+A mark is one line in `~/.config/researcher/marks.json` (the day, the note); the chat transcripts are never touched, and a mark follows the chat when it is renamed or moved. Marking changes nothing about what a load reads or what the usage log counts. Install the skill like the others: `cp -r skills/mark ~/.claude/skills/`.
 
 ## One window, two tabs
 
