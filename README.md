@@ -2,6 +2,8 @@
 
 **A research and context loader for AI agents.**
 
+<br>
+
 [![est. tokens squeezed](https://the-researcher-usage.ludalunizz.workers.dev/v1/badge/squeezed.svg)](#sharing-opt-in) [![est. tokens not loaded](https://the-researcher-usage.ludalunizz.workers.dev/v1/badge/not-loaded.svg)](#sharing-opt-in)
 
 *estimates, from the installs that chose to share*
