@@ -144,7 +144,11 @@ pub fn squeeze(text: &str, kind: Kind) -> String {
         .filter(|&c| !invisible(c))
         .collect();
     let text = if kind == Kind::Pdf {
-        let pages: Vec<Vec<&str>> = text.split('\x0c').map(|pg| pg.split('\n').collect()).collect();
+        // pdftotext ends every page with a form feed: the empty piece after the last is no page
+        let mut pages: Vec<Vec<&str>> = text.split('\x0c').map(|pg| pg.split('\n').collect()).collect();
+        if pages.len() > 1 && pages.last().is_some_and(|pg| pg.iter().all(|l| l.trim().is_empty())) {
+            pages.pop();
+        }
         let pages = if pages.len() >= 3 { drop_page_furniture(pages) } else { pages };
         pages.iter().map(|pg| pg.join("\n")).collect::<Vec<_>>().join("\n")
     } else {
@@ -265,8 +269,11 @@ fn run_capped(mut cmd: Command) -> Result<Vec<u8>, Capped> {
         buf
     });
     let err = std::thread::spawn(move || {
+        let mut stderr = stderr;
         let mut buf = Vec::new();
-        let _ = stderr.take(64 << 10).read_to_end(&mut buf);
+        let _ = (&mut stderr).take(64 << 10).read_to_end(&mut buf);
+        // the rest is read and thrown away: a reader that warns a lot must not die on a full pipe
+        let _ = std::io::copy(&mut stderr, &mut std::io::sink());
         buf
     });
     let start = Instant::now();
@@ -295,9 +302,10 @@ fn run_capped(mut cmd: Command) -> Result<Vec<u8>, Capped> {
         return Err(Capped::Failed(format!("more than {} MB of text", PDF_MAX_BYTES >> 20)));
     }
     if !status.success() {
-        let err = py_strip(&err);
+        // one line for the report: the reader's first, cut short
+        let err: String = py_strip(&err).lines().next().unwrap_or("").chars().take(200).collect();
         let code = status.code().map_or("killed".to_string(), |c| c.to_string());
-        return Err(Capped::Failed(if err.is_empty() { code } else { err.to_string() }));
+        return Err(Capped::Failed(if err.is_empty() { code } else { err }));
     }
     Ok(out)
 }
@@ -348,7 +356,11 @@ fn id_hash(d: &str) -> u32 {
 /// the id's hash goes into the name, so two documents never share one copy.
 fn free_store_name(d: &str, index: &Map<String, Value>) -> String {
     let file = store_name(d);
-    let taken = index.iter().any(|(id, r)| id != d && r.get("file").and_then(Value::as_str) == Some(file.as_str()));
+    // macOS and Windows file systems see Report.txt and report.txt as one file
+    let lower = file.to_lowercase();
+    let taken = index
+        .iter()
+        .any(|(id, r)| id != d && r.get("file").and_then(Value::as_str).is_some_and(|f| f.to_lowercase() == lower));
     if !taken && file.len() <= LONGEST_NAME {
         return file;
     }
@@ -566,6 +578,16 @@ mod tests {
     #[test]
     fn pdf_short_document_keeps_its_header() {
         assert!(squeeze("Report\nbody\x0c\nReport\nmore\n", Kind::Pdf).contains("Report"));
+        // pdftotext ends each page with a form feed: two pages are two, so a lone number stays
+        assert!(squeeze("2026\nbody one\x0c2026\nbody two\x0c", Kind::Pdf).contains("2026"));
+    }
+
+    #[test]
+    fn store_names_that_differ_only_in_case_get_two_copies() {
+        let mut index = Map::new();
+        index.insert("Report".into(), json!({"file": "Report.txt"}));
+        assert_ne!(free_store_name("report", &index).to_lowercase(), "report.txt");
+        assert_eq!(free_store_name("Report", &index), "Report.txt");
     }
 
     #[test]

@@ -101,7 +101,11 @@ export function recordError(rec, now = Date.now(), withSeq = false) {
   return null;
 }
 
-/** The request body (parsed JSON) -> {rows} or {error}. */
+/**
+ * The request body (parsed JSON) -> {rows} or {error}. A bad record fails the whole request;
+ * `bad` then lists every bad record's index, so a sender drops them all in one retry (`error`
+ * still starts with "record N:", the first one, which older senders read).
+ */
 export function parsePayload(body, now = Date.now()) {
   if (!isObject(body) || !sameKeys(body, ["loads", "schema"])) return { error: "unexpected fields" };
   if (!SCHEMAS.includes(body.schema)) return { error: "unsupported schema" };
@@ -109,9 +113,16 @@ export function parsePayload(body, now = Date.now()) {
   if (!Array.isArray(body.loads) || body.loads.length === 0) return { error: "no records" };
   if (body.loads.length > MAX_LOADS) return { error: `more than ${MAX_LOADS} records` };
   const rows = [];
+  const bad = [];
+  let first = "";
   for (const [i, rec] of body.loads.entries()) {
     const err = recordError(rec, now, withSeq);
-    if (err) return { error: `record ${i}: ${err}` };
+    if (err) {
+      if (!bad.length) first = `record ${i}: ${err}`;
+      bad.push(i);
+      continue;
+    }
+    if (bad.length) continue;
     const v2 = rec.v >= 2;
     const v3 = rec.v >= 3;
     rows.push({
@@ -141,6 +152,7 @@ export function parsePayload(body, now = Date.now()) {
       vs_html_chars: v3 ? rec.vs_chars.html : null,
     });
   }
+  if (bad.length) return { error: bad.length > 1 ? `${first} (and ${bad.length - 1} more)` : first, bad };
   return { rows };
 }
 

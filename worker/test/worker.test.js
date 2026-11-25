@@ -167,6 +167,28 @@ test("a bad record stores nothing, not even the good ones", async () => {
   assert.equal(env.DB.db.prepare("SELECT COUNT(*) AS n FROM loads").get().n, 0);
 });
 
+test("every bad record is named at once, so a sender drops them all in one retry", async () => {
+  const env = { DB: fakeD1() };
+  const res = await post(payload(record({ tk: 1 }), record(), record({ title: "x" }), record({ lib_chars: -1 })), env);
+  assert.equal(res.status, 400);
+  const body = await res.json();
+  assert.deepEqual(body.bad, [0, 2, 3]);
+  assert.match(body.error, /^record 0: bad tk \(and 2 more\)$/); // older senders read the first index
+  assert.equal(env.DB.db.prepare("SELECT COUNT(*) AS n FROM loads").get().n, 0);
+});
+
+test("a resend of stored records takes no room under the day limit", async () => {
+  const env = { DB: fakeD1() };
+  const many = (from, n) => Array.from({ length: n }, (_, i) => record({ seq: from + i, chars: 100 + i, raw: 200 + i }));
+  await post(sent(...many(1, MAX_LOADS)), env);
+  await post(sent(...many(1 + MAX_LOADS, MAX_LOADS)), env);
+  await post(sent(...many(1 + 2 * MAX_LOADS, DAY_LOADS_MAX - 2 * MAX_LOADS - 1)), env); // one place left
+  // 150 stored records sent again, then one new one: the new one gets the last place
+  const res = await (await post(sent(...many(1, 150), ...many(DAY_LOADS_MAX, 1)), env)).json();
+  assert.deepEqual([res.ok, res.new, res.capped], [true, 1, 0]);
+  assert.equal(env.DB.db.prepare("SELECT COUNT(*) AS n FROM loads").get().n, DAY_LOADS_MAX);
+});
+
 test("wrong method, content type, JSON and size", async () => {
   const env = { DB: fakeD1() };
   let res = await worker.fetch(new Request("https://x.test/v1/usage"), env);

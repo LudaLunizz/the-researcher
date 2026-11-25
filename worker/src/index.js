@@ -12,10 +12,12 @@
 
 import { DAY_LOADS_MAX, MAX_BODY, parsePayload, rowHash } from "./validate.js";
 
+// ?23 = DAY_LOADS_MAX: the row goes in only while its install has fewer rows that day
 const INSERT =
   "INSERT OR IGNORE INTO loads (h, id, day, docs, pdf, html, md, txt, src_bytes, raw, chars, lib_docs, lib_chars, tk, " +
   "chat, pdf_chars, html_chars, md_chars, txt_chars, chat_chars, vs_pdf_chars, vs_html_chars) " +
-  "VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22)";
+  "SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22 " +
+  "WHERE (SELECT COUNT(*) FROM loads WHERE id = ?2 AND day = ?3) < ?23";
 // Reading the converted text instead of the original costs fewer tokens. Measured with
 // count_tokens on 85 reports (README, "What it saves"): raw HTML = 1.73x its converted text,
 // a PDF read as a document = 2.2x. So per converted character, HTML saves 0.73 and PDF 1.2.
@@ -82,6 +84,7 @@ export function short(n) {
   return String(v);
 }
 const CHUNK = 50; // statements per D1 batch
+const HASHES_PER_QUERY = 90; // D1 takes at most 100 bound parameters per query
 
 const HEADERS = { "x-content-type-options": "nosniff" };
 
@@ -131,42 +134,49 @@ async function receive(request, env) {
   } catch {
     return json({ ok: false, error: "not JSON" }, 400);
   }
-  const { rows, error } = parsePayload(body);
-  if (error) return json({ ok: false, error }, 400);
+  const { rows, error, bad } = parsePayload(body);
+  if (error) return json(bad ? { ok: false, error, bad } : { ok: false, error }, 400);
 
   // One install adds at most DAY_LOADS_MAX loads a day: anyone can post, so this keeps a forged id
   // from adding without limit. Records over the limit are dropped, not refused: a real user who
-  // sends a long queue never gets an error for it.
-  const room = new Map();
-  for (const r of rows) {
-    const key = `${r.id}|${r.day}`;
-    if (room.has(key)) continue;
-    const have = await env.DB.prepare("SELECT COUNT(*) AS n FROM loads WHERE id = ?1 AND day = ?2").bind(r.id, r.day).first();
-    room.set(key, Math.max(DAY_LOADS_MAX - (have?.n ?? 0), 0));
-  }
+  // sends a long queue never gets an error for it. The limit is checked by each insert itself, so
+  // a record sent again (already stored) takes no room, and two requests at once can not both
+  // fill the same room.
+  const hashes = [];
   const statements = [];
-  let capped = 0;
   for (const r of rows) {
-    const key = `${r.id}|${r.day}`;
-    if (room.get(key) <= 0) {
-      capped += 1;
-      continue;
-    }
-    room.set(key, room.get(key) - 1);
     const h = await rowHash(r);
+    hashes.push(h);
     statements.push(
       env.DB.prepare(INSERT).bind(
         h, r.id, r.day, r.docs, r.pdf, r.html, r.md, r.txt, r.src_bytes, r.raw, r.chars, r.lib_docs, r.lib_chars, r.tk,
         r.chat, r.pdf_chars, r.html_chars, r.md_chars, r.txt_chars, r.chat_chars, r.vs_pdf_chars, r.vs_html_chars,
+        DAY_LOADS_MAX,
       ),
     );
   }
+  const had = await stored(env, hashes);
   let added = 0;
   for (let i = 0; i < statements.length; i += CHUNK) {
     const results = await env.DB.batch(statements.slice(i, i + CHUNK));
     for (const res of results) added += res.meta?.changes ?? 0;
   }
+  const capped = Math.max(rows.length - added - had, 0);
   return json({ ok: true, received: rows.length, new: added, capped }, 200, { "cache-control": "no-store" });
+}
+
+/** How many of these row hashes are stored already (a resend). */
+async function stored(env, hashes) {
+  const unique = [...new Set(hashes)];
+  let n = 0;
+  for (let i = 0; i < unique.length; i += HASHES_PER_QUERY) {
+    const part = unique.slice(i, i + HASHES_PER_QUERY);
+    const marks = part.map((_, j) => `?${j + 1}`).join(", ");
+    const row = await env.DB.prepare(`SELECT COUNT(*) AS n FROM loads WHERE h IN (${marks})`).bind(...part).first();
+    n += row?.n ?? 0;
+  }
+  // a hash twice in one request is one row: the second copy is a resend too
+  return n + (hashes.length - unique.length);
 }
 
 async function totals(env) {

@@ -77,9 +77,10 @@ impl Band {
     }
 }
 
-/// Start of a local day (the earliest instant, so a DST change cannot skip it).
+/// Start of a local day (the earliest instant, so a DST change cannot skip it). Where the clocks
+/// go forward at midnight (Chile, Paraguay) the day starts at the first hour that exists.
 fn day_start<Tz: TimeZone>(tz: &Tz, day: chrono::NaiveDate) -> Option<DateTime<Tz>> {
-    tz.from_local_datetime(&day.and_time(NaiveTime::MIN)).earliest()
+    (0..=3).find_map(|h| tz.from_local_datetime(&day.and_time(NaiveTime::from_hms_opt(h, 0, 0)?)).earliest())
 }
 
 /// The heading a time sits under: Today and Yesterday follow local midnight, the rest the age

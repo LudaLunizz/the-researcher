@@ -85,7 +85,8 @@ impl Env {
             .env("XDG_CACHE_HOME", self.tmp.join("xdg-cache"))
             .env_remove("RESEARCHER_LIBRARY")
             .env_remove("CLAUDE_CODE_SESSION_ID") // the tests may run inside Claude Code
-            .env_remove("OPENCODE"); // or inside opencode
+            .env_remove("OPENCODE") // or inside opencode
+            .env("TZ", "UTC"); // times are shown in local time
         c
     }
 
