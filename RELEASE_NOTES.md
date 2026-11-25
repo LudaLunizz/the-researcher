@@ -1,18 +1,19 @@
-Mark a chat so you find it again.
+All your research in view when the window opens, and topics instead of dates.
 
-- **New: `/mark`.** In a chat you will come back to over several days, type `/mark` (or `/mark the long refactor`; the words are a note). In the `/load-context` window a new **Marked (N)** chip, next to Day | Week | Month | All, then shows only the marked chats, whatever their age, with the note beside the name. `/mark off` takes the mark away and `researcher --marked` lists them without a window. (#137)
-- **Mark from the list.** Every chat row in the window has a **mark** / **marked** button, so a chat that was never marked can be set apart later; it is saved when you press Load.
-- **Command line:** `researcher --mark [NOTE] [--chat ID]`, `--unmark`, `--marked`. Marks live in `marks.json` next to the config; your chat transcripts are never touched. In opencode the program cannot tell which chat it is in, so mark there with `--chat ID` or the window's button.
-- **New skill:** `skills/mark` (`cp -r skills/mark ~/.claude/skills/`); `install.ps1` copies it too.
-- **Nothing else changes:** same loading, files and exit codes as v0.7.8.
+- **Research opens on All.** The research tab always opens on **All**, grouped by folder, with the whole library unfolded, so you never have to look for the list. (#141)
+- **Topic chips.** In the research tab, one chip per set in your `config.toml` (with its count) replaces Day | Week | Month: a chip shows only that topic. A set's display name is used as its label. When a piece of research was written is not this window's job.
+- **Nothing pre-ticked.** Both the research and the chats window open with nothing ticked. **Back to saved preset** ticks your saved choice in one click, `--setup` still shows the saved ticks, and `--no-popup` still loads them. Remember starts off unless the set has no preset yet, so a one-off pick never replaces a saved one.
+- **Chats (`/load-context`).** Also opens on **All** with every chat in view; Day | Week | Month and Marked stay as chips, and the time/folder grouping is still remembered.
+- **Badges** in the README always show two decimals (1.06M, 72.34M). (#142)
+- **Nothing else changes:** same command line, files and exit codes as v0.7.9.
 
-Install (Linux): download `researcher-v0.7.9-x86_64-linux`, check it against `SHA256SUMS.txt`, and put it on your PATH as `researcher`:
+Install (Linux): download `researcher-v0.7.10-x86_64-linux`, check it against `SHA256SUMS.txt`, and put it on your PATH as `researcher`:
 
 ```bash
 sha256sum -c SHA256SUMS.txt
-install -m 755 researcher-v0.7.9-x86_64-linux ~/.local/bin/researcher
+install -m 755 researcher-v0.7.10-x86_64-linux ~/.local/bin/researcher
 ```
 
-Install (Windows): download `researcher-v0.7.9-x86_64-windows.exe` and `install.ps1`, then run `.\install.ps1` in PowerShell.
+Install (Windows): download `researcher-v0.7.10-x86_64-windows.exe` and `install.ps1`, then run `.\install.ps1` in PowerShell.
 
 Or build it yourself with `cargo install --locked --path .`. Then install the skills as described in the README.
