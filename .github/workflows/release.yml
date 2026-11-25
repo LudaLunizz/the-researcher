@@ -25,13 +25,16 @@ jobs:
           name="researcher-$GITHUB_REF_NAME-x86_64-linux"
           cp target/release/researcher "dist/$name"
           cd dist && sha256sum "$name" > SHA256SUMS.txt && cat SHA256SUMS.txt
-      - name: Create the release
+      # a draft until the Windows job has added its files: nobody downloads a half-made release
+      # (install.ps1 asks for the latest one, which a draft never is)
+      - name: Create the release (draft)
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" dist/* --title "The Researcher $GITHUB_REF_NAME" --notes-file RELEASE_NOTES.md
+          gh release create "$GITHUB_REF_NAME" dist/* --draft --title "The Researcher $GITHUB_REF_NAME" --notes-file RELEASE_NOTES.md
 
-  # The Windows .exe joins the release the Linux job made, and its line is added to SHA256SUMS.txt.
+  # The Windows .exe joins the draft the Linux job made, its line is added to SHA256SUMS.txt, and
+  # then the release is published.
   windows:
     needs: linux
     runs-on: windows-latest
@@ -60,3 +63,7 @@ jobs:
           sha256sum "$name" install.ps1 | sed "s/ \*/  /" >> SHA256SUMS.txt # Git Bash marks binary files with *
           cat SHA256SUMS.txt
           gh release upload "$GITHUB_REF_NAME" "$name" install.ps1 SHA256SUMS.txt --clobber
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release edit "$GITHUB_REF_NAME" --draft=false --latest

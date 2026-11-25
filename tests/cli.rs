@@ -326,6 +326,28 @@ fn usage_share_writes_one_line_and_keeps_the_rest() {
 }
 
 #[test]
+fn usage_settings_given_together_are_all_saved() {
+    let e = Env::new();
+    let (code, out) = e.run(&["--usage-share", "off", "--usage-before", "pdf"]);
+    assert_eq!(code, 0, "{out}");
+    assert!(out.contains("USAGE SHARING: off") && out.contains("USAGE BEFORE: pdf"), "{out}");
+    let body = read(&e.cfg);
+    assert!(body.contains("share = false") && body.contains("before = \"pdf\""), "{body}");
+    // the new setting counts for a send in the same command
+    e.run(&["--no-popup", "rust"]);
+    let (code, out) = e.run(&["--usage-share", "on", "--usage-send", "--dry-run"]);
+    assert_eq!(code, 0, "{out}");
+    assert!(out.contains("USAGE SHARING: on") && out.contains("(sharing: on)"), "{out}");
+}
+
+#[test]
+fn sync_does_not_mix_with_context_or_profile() {
+    let e = Env::new();
+    assert_eq!(e.run(&["--sync", "--context"]).0, 2);
+    assert_eq!(e.run(&["--sync", "--profile", "x"]).0, 2);
+}
+
+#[test]
 fn dry_run_prints_the_exact_request_and_sends_nothing() {
     let e = Env::new();
     e.run(&["--no-popup", "rust"]);
@@ -944,7 +966,8 @@ fn init() {
     let cfg: toml::Table = read(&e.cfg).parse().unwrap();
     assert_eq!(cfg["library"].as_str(), Some(lib.as_str()));
     let o = e.cmd().arg("--config").arg(&e.cfg).args(["--init", &lib]).output().unwrap();
-    assert_eq!(o.status.code(), Some(1)); // no overwrite
+    assert_eq!(o.status.code(), Some(6)); // no overwrite: a config problem
+    assert!(String::from_utf8_lossy(&o.stdout).starts_with("CONFIG ERROR: "));
 }
 
 fn repo() -> PathBuf {

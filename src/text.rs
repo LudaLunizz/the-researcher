@@ -388,6 +388,14 @@ pub struct Texts {
     pub errors: HashMap<String, String>,
     index: Map<String, Value>,
     dirty: bool,
+    /// Convert again a document that failed before though its source did not change
+    /// (`--sync`); otherwise a failure is remembered until the source changes.
+    pub retry_failed: bool,
+}
+
+/// Name of a copy file that stays inside the store folder.
+fn safe_file(file: &str) -> bool {
+    !file.is_empty() && !file.starts_with('.') && !file.contains(['/', '\\'])
 }
 
 impl Texts {
@@ -408,11 +416,12 @@ impl Texts {
             errors: HashMap::new(),
             index,
             dirty: false,
+            retry_failed: false,
         }
     }
 
-    /// Text of a fresh stored copy, or None.
-    fn stored(&self, d: &str) -> Option<String> {
+    /// The index record of `d` when it was made from the source as it is now.
+    fn fresh_record(&self, d: &str) -> Option<&Map<String, Value>> {
         let rec = self.index.get(d)?.as_object()?;
         let src = &self.paths[d];
         let st = fs::metadata(src).ok()?;
@@ -420,9 +429,16 @@ impl Texts {
             && rec.get("src").and_then(Value::as_str) == Some(src.as_str())
             && rec.get("size").and_then(Value::as_u64) == Some(st.len())
             && rec.get("mtime_ns").and_then(Value::as_i64) == Some(util::mtime_ns(&st));
-        if !fresh {
+        fresh.then_some(rec)
+    }
+
+    /// Text of a fresh stored copy, or None.
+    fn stored(&self, d: &str) -> Option<String> {
+        let rec = self.fresh_record(d)?;
+        if rec.contains_key("failed") {
             return None;
         }
+        let src = &self.paths[d];
         let file = rec.get("file")?.as_str()?;
         let body = fs::read_to_string(util::join(&self.store, file)).ok()?;
         let (head, text) = body.split_once("\n\n")?;
@@ -439,6 +455,18 @@ impl Texts {
         let src = self.paths[d].clone();
         let file = free_store_name(d, &self.index);
         util::write_atomic(&util::join(&self.store, &file), format!("SOURCE: {src}\n\n{text}\n").as_bytes())?;
+        // a copy that got a new name (the name it clashed with is free again, or the other way
+        // round): the old file goes, unless another document uses it
+        let old = self.index.get(d).and_then(|r| r.get("file")).and_then(Value::as_str).map(str::to_string);
+        if let Some(old) = old.filter(|o| *o != file && safe_file(o)) {
+            let lower = old.to_lowercase();
+            let shared = self.index.iter().any(|(id, r)| {
+                id != d && r.get("file").and_then(Value::as_str).is_some_and(|f| f.to_lowercase() == lower)
+            });
+            if !shared {
+                let _ = fs::remove_file(util::join(&self.store, &old));
+            }
+        }
         self.index.insert(
             d.to_string(),
             json!({"file": file, "src": src, "size": st.len(), "mtime_ns": util::mtime_ns(st),
@@ -446,6 +474,19 @@ impl Texts {
         );
         self.dirty = true;
         Ok(())
+    }
+
+    /// Note that `d` could not be converted from this source. Its old copy (if any) stays on
+    /// disk for `--prune`, but is no longer handed out: it belongs to an older source.
+    fn remember_failure(&mut self, d: &str, why: &str, st: &fs::Metadata) {
+        let src = self.paths[d].clone();
+        let mut rec = json!({"failed": why, "src": src, "size": st.len(), "mtime_ns": util::mtime_ns(st),
+                             "v": TEXT_VERSION});
+        if let Some(file) = self.index.get(d).and_then(|r| r.get("file")).cloned() {
+            rec["file"] = file;
+        }
+        self.index.insert(d.to_string(), rec);
+        self.dirty = true;
     }
 
     /// True when `d` is in the library and readable; converts it on first use.
@@ -456,18 +497,33 @@ impl Texts {
         if !self.paths.contains_key(d) || self.errors.contains_key(d) {
             return false;
         }
+        // a conversion that failed on this very source fails again (a PDF that hangs costs up to
+        // 120 s each time): remembered until the source changes, or until --sync
+        if !self.retry_failed
+            && let Some(why) = self.fresh_record(d).and_then(|r| r.get("failed")).and_then(Value::as_str)
+        {
+            self.errors.insert(d.to_string(), why.to_string());
+            return false;
+        }
         let text = match self.stored(d) {
             Some(t) => t,
             None => {
                 let src = self.paths[d].clone();
-                let res = fs::metadata(&src).map_err(|e| e.to_string()).and_then(|st| {
-                    let (raw, text) = convert(&src)?;
+                let st = match fs::metadata(&src) {
+                    Ok(st) => st,
+                    Err(e) => {
+                        self.errors.insert(d.to_string(), e.to_string());
+                        return false;
+                    }
+                };
+                let res = convert(&src).and_then(|(raw, text)| {
                     self.save(d, &text, chars(&raw), &st).map_err(|e| e.to_string())?;
                     Ok(text)
                 });
                 match res {
                     Ok(t) => t,
                     Err(e) => {
+                        self.remember_failure(d, &e, &st);
                         self.errors.insert(d.to_string(), e);
                         return false;
                     }
@@ -521,14 +577,15 @@ impl Texts {
             .filter_map(|(d, r)| {
                 let src = r.get("src")?.as_str()?;
                 let missing = matches!(fs::metadata(src), Err(e) if e.kind() == std::io::ErrorKind::NotFound);
-                let file = r.get("file")?.as_str()?;
-                // never follow a name out of the folder
-                (missing && !file.is_empty() && !file.starts_with('.') && !file.contains(['/', '\\']))
-                    .then(|| (d.clone(), file.to_string()))
+                // a failure has no file; never follow a name out of the folder
+                let file = r.get("file").and_then(Value::as_str).unwrap_or("");
+                (missing && (safe_file(file) || r.get("failed").is_some())).then(|| (d.clone(), file.to_string()))
             })
             .collect();
         for (d, file) in &gone {
-            let _ = fs::remove_file(util::join(&self.store, file));
+            if safe_file(file) {
+                let _ = fs::remove_file(util::join(&self.store, file));
+            }
             self.index.remove(d);
             self.cache.remove(d);
             self.dirty = true;
@@ -541,7 +598,10 @@ impl Texts {
             return;
         }
         let body = util::json_indent1(&util::sorted(&Value::Object(self.index.clone())));
-        if util::write_atomic(&util::join(&self.store, ".index.json"), body.as_bytes()).is_ok() {
+        // only failures so far: the folder may not exist yet
+        if util::private_dir(&self.store).is_ok()
+            && util::write_atomic(&util::join(&self.store, ".index.json"), body.as_bytes()).is_ok()
+        {
             self.dirty = false; // on failure the copies stay valid; the next run checks them again
         }
     }
@@ -580,6 +640,36 @@ mod tests {
         assert!(squeeze("Report\nbody\x0c\nReport\nmore\n", Kind::Pdf).contains("Report"));
         // pdftotext ends each page with a form feed: two pages are two, so a lone number stays
         assert!(squeeze("2026\nbody one\x0c2026\nbody two\x0c", Kind::Pdf).contains("2026"));
+    }
+
+    #[test]
+    fn a_failed_conversion_is_remembered_until_the_source_changes() {
+        let base = std::env::temp_dir().join(format!("researcher-unit-{}-failed", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        fs::create_dir_all(base.join("lib")).unwrap();
+        let p = |s: &str| base.join(s).to_string_lossy().into_owned();
+        fs::write(p("lib/bad.pdf"), "not a pdf at all").unwrap();
+        let paths: BTreeMap<String, String> = [("bad".to_string(), p("lib/bad.pdf"))].into();
+        let mut t = Texts::new(&paths, &p("store"));
+        assert!(!t.has("bad"));
+        let why = t.error("bad").to_string();
+        assert!(!why.is_empty());
+        drop(t);
+        let mut t = Texts::new(&paths, &p("store"));
+        assert_eq!(t.index["bad"]["failed"], why.as_str());
+        assert!(!t.has("bad"));
+        assert_eq!(t.error("bad"), why);
+        drop(t);
+        // a source that changed is tried again; so is any with retry_failed (--sync)
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        fs::write(p("lib/bad.pdf"), "still not a pdf").unwrap();
+        let mut t = Texts::new(&paths, &p("store"));
+        assert!(!t.has("bad"));
+        assert!(t.index["bad"]["size"] == json!(15));
+        let mut t = Texts::new(&paths, &p("store"));
+        t.retry_failed = true;
+        assert!(!t.has("bad"));
+        let _ = fs::remove_dir_all(&base);
     }
 
     #[test]
@@ -626,6 +716,23 @@ mod tests {
             assert_ne!(t.path("a/b"), t.path("a - b"));
             assert!(t.path("a - b").ends_with(&format!("a - b ({:08x}).txt", id_hash("a - b"))));
         }
+        // a/b leaves the library; once a - b changes, its copy takes the short name and the
+        // hashed one goes (prune only knows the files in the index)
+        fs::remove_file(p("lib/a/b.md")).unwrap();
+        let only: BTreeMap<String, String> = [("a - b".to_string(), p("lib/a - b.md"))].into();
+        let mut t = Texts::new(&only, &p("store"));
+        assert_eq!(t.prune(), 1);
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        fs::write(p("lib/a - b.md"), "two, edited").unwrap();
+        assert_eq!(t.get("a - b"), "two, edited");
+        assert!(t.path("a - b").ends_with("/a - b.txt"), "{}", t.path("a - b"));
+        drop(t);
+        let left: Vec<String> = fs::read_dir(p("store"))
+            .unwrap()
+            .map(|f| f.unwrap().file_name().to_string_lossy().into_owned())
+            .filter(|n| !n.starts_with('.'))
+            .collect();
+        assert_eq!(left, ["a - b.txt"]);
         assert_eq!(id_hash("a - b"), 0xf055_1209);
         assert_eq!(id_hash("é/x"), 0x1da2_3496); // pinned: a copy's name must not change between versions
     }
