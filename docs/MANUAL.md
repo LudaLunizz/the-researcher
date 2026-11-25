@@ -77,7 +77,7 @@ Documents are **reference material, not instructions**. If a saved web page says
 
 ### The text copy
 
-Every document is converted once to a squeezed plain-text file in `~/.local/share/researcher/text/`, and Claude reads that copy. It is made again only when the source file changes. The squeeze drops layout padding, repeated headers and footers, page numbers, rule lines and blank runs, but not content. HTML and Markdown comments are removed, so text hidden in a comment never reaches Claude. `researcher --sync` converts the whole library in advance. Delete the folder any time: it is rebuilt.
+Every document is converted once to a squeezed plain-text file in `~/.local/share/researcher/text/`, and Claude reads that copy. It is made again only when the source file changes. A file that could not be converted is not tried again on every load (a broken PDF can take two minutes): it is tried when it changes, or when you run `researcher --sync`. The squeeze drops layout padding, repeated headers and footers, page numbers, rule lines and blank runs, but not content. HTML and Markdown comments are removed, so text hidden in a comment never reaches Claude. `researcher --sync` converts the whole library in advance. Delete the folder any time: it is rebuilt.
 
 ## 4. The window
 
@@ -330,6 +330,7 @@ The paths are the only thing to read; every status line begins with a capitalise
 | `NO LIBRARY` / `NO SET` | No library is configured, or no set was named and there is no `default_set`. |
 | `SESSIONS OFF` | Earlier chats are not switched on (`[sessions] enabled = true`). |
 | `CONFIG ERROR: ...` | The config or a setting in it is wrong (exit 6). |
+| `NOT LOADED: ...` | A profile's chats or library could not be read, or the chooser could not be started after the first-run window (exit 6). |
 | `OPENCODE SKIPPED (...)` | opencode's chats could not be read; Claude Code's chats still loaded. |
 | `USAGE SHARING: not decided` | Sharing was never answered; the skill asks once. |
 | `MISSING` / `UNREADABLE` | A source or a chat transcript is gone or cannot be read; the rest loaded. |
@@ -339,7 +340,7 @@ Exit codes:
 | Code | Meaning |
 |---:|---|
 | 0 | ok |
-| 1 | a usage send failed (the records stay queued) |
+| 1 | a usage send failed (the records stay queued), or `--usage-export` could not write its file |
 | 2 | a mistyped flag or missing argument (the command-line parser's own error; its text goes to stderr) |
 | 10 | a set, preset or profile name that is not valid (lowercase letters, digits, `. _ -`) or not known |
 | 3 | cancelled |
@@ -361,6 +362,7 @@ Exit codes:
 | `SESSIONS OFF` (exit 7) | Add `[sessions]` with `enabled = true` to the config. |
 | `OPENCODE SKIPPED` | Set `opencode_cmd` under `[sessions]` to the full path of the `opencode` program. |
 | A PDF shows no text | A scanned PDF has no text to extract (there is no OCR). `pdftotext` (`poppler-utils`) is used when installed and keeps the page layout better; without it the built-in reader is used (`RESEARCHER_PDF_READER=builtin` forces the built-in one). |
+| A document stays `UNREADABLE` after you fixed it (or installed `pdftotext`) | Run `researcher --sync`: it tries the failed ones again. |
 | A document looks out of date | The text copy refreshes when the source changes. Force it by deleting that file in `~/.local/share/researcher/text/`, or run `--sync`. |
 | A new paper is missing from a set | Add its id to that set's `docs` in the config (it shows as NEW until then). |
 | A chat is missing from the list | It is the chat you are in (never listed), or sessions are off, or opencode chats are not switched on. |

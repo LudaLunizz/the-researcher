@@ -108,7 +108,7 @@ struct Args {
     #[arg(long)]
     library: Option<String>,
     /// make or refresh the plain-text copy of the whole library, load nothing
-    #[arg(long)]
+    #[arg(long, conflicts_with_all = ["context", "profile"])]
     sync: bool,
     /// with --sync: also remove the copies of documents whose source file is gone
     #[arg(long, requires = "sync")]
@@ -201,8 +201,8 @@ library = "{library}"
 
 fn init_config(path: &str, library: &str) -> i32 {
     if std::path::Path::new(path).exists() {
-        println!("{path} already exists; not overwriting");
-        return 1;
+        println!("CONFIG ERROR: {path} already exists; not overwriting");
+        return 6;
     }
     let escaped = library.replace('\\', "\\\\").replace('"', "\\\"");
     let res = util::make_parent(path)
@@ -256,8 +256,8 @@ fn first_use(cfg_path: &str) -> i32 {
             match status {
                 Ok(st) => st.code().unwrap_or(1),
                 Err(e) => {
-                    println!("could not start the chooser ({e}); run the same command again");
-                    0
+                    println!("NOT LOADED: could not start the chooser ({e}); run the same command again");
+                    6
                 }
             }
         }
@@ -421,9 +421,10 @@ fn run(args: Args) -> i32 {
                 return 6;
             }
         };
+        // every setting given is saved, in turn; then --usage-send sends (with the new setting)
         if let Some(answer) = &args.usage_share {
             let on = answer == "on";
-            return match set_share(&cfg_path, on) {
+            let code = match set_share(&cfg_path, on) {
                 Ok(()) if on => {
                     println!(
                         "USAGE SHARING: on (saved as `share = true` under [usage] in {cfg_path}); the anonymous \
@@ -443,9 +444,12 @@ fn run(args: Args) -> i32 {
                     6
                 }
             };
+            if code != 0 {
+                return code;
+            }
         }
         if let Some(form) = &args.usage_before {
-            return match set_before(&cfg_path, form) {
+            let code = match set_before(&cfg_path, form) {
                 Ok(()) if form == "none" => {
                     println!(
                         "USAGE BEFORE: none (saved as `before = \"none\"` under [usage] in {cfg_path}); each \
@@ -465,9 +469,27 @@ fn run(args: Args) -> i32 {
                     6
                 }
             };
+            if code != 0 {
+                return code;
+            }
         }
         if args.usage_send {
+            // read again: --usage-share on in the same command counts
+            let cfg = if args.usage_share.is_some() {
+                match library::load_config(&cfg_path) {
+                    Ok(c) => c,
+                    Err(e) => {
+                        println!("CONFIG ERROR: {e}");
+                        return 6;
+                    }
+                }
+            } else {
+                cfg
+            };
             return usage_send(&cfg, args.dry_run);
+        }
+        if args.usage_share.is_some() || args.usage_before.is_some() {
+            return 0;
         }
         println!("{}", usage::report(&usage::read()));
         println!("{}", usage::share_line(usage::share(&cfg), usage::pending().len()));
@@ -614,6 +636,7 @@ fn research_prep(args: &Args, cfg_path: &str, state_path: &str, secondary: bool)
 
     if args.sync && !secondary {
         let mut texts = Texts::new(&paths, &store);
+        texts.retry_failed = true; // --sync tries the ones that failed before again
         let ok: Vec<&String> = catalog.iter().filter(|d| texts.has(d)).collect();
         let pruned = if args.prune { Some(texts.prune()) } else { None };
         texts.flush();
