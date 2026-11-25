@@ -84,7 +84,7 @@ Every document is converted once to a squeezed plain-text file in `~/.local/shar
 The window opens on a **Research** tab (or **Chats** for `/load-context`).
 
 - **Tick boxes.** Tick the documents to load. Each row shows its size in tokens (estimated at 2.4 characters per token).
-- **Saved choice.** On the second use of a set, your last choice is pre-ticked. A document added to the library since is marked **NEW** and is never ticked on its own.
+- **Saved choice.** The research window always opens with nothing ticked; **Back to saved preset** ticks your saved choice for the set in one click (and `--no-popup` loads it). `--setup` shows the saved ticks so you can change them. A document added to the library since is marked **NEW** and is never ticked on its own.
 - **Remember.** Keeps the current ticks as the default for this set. It is pre-ticked the first time only, so a one-off pick does not overwrite a good default.
 - **Your library.** The rest of the library, below the set's own documents. It opens unfolded, so all research is in view; fold it with its heading.
 - **All | topics (research).** The research tab always opens on **All**, so the whole library is in view at once. Next to it is one chip per set in `config.toml` (`linux`, `macos`, `bananasplit`, ...), with its count: a chip shows only that set's documents. A set's display name (**rename**) is used as its chip label. When a piece of research was done is not shown here.

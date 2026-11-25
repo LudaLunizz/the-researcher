@@ -41,7 +41,7 @@ Run `researcher --usage` after a week. Look at the numbers. The tokens squeezed,
 
 ## How it looks
 
-The first picture is a set with a saved preset: the documents you ticked last time are ticked, a document added since is marked **NEW**, and the rest of your library follows below it, unfolded. The second is a set you have never used: your whole library, grouped by folder, with nothing ticked. Above the list are the topic chips: **All** (always on when the window opens) and one chip per set in your config; **rename** gives a document or a set a display name. **Cancel (load nothing)** always leaves without sending anything.
+The first picture is a set with a saved preset (a load window now opens with nothing ticked; **Back to saved preset** ticks them), a document added since is marked **NEW**, and the rest of your library follows below it, unfolded. The second is a set you have never used: your whole library, grouped by folder, with nothing ticked. Above the list are the topic chips: **All** (always on when the window opens) and one chip per set in your config; **rename** gives a document or a set a display name. **Cancel (load nothing)** always leaves without sending anything.
 
 ![Popup with a saved preset](docs/img/popup-saved-preset.png)
 
