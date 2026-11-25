@@ -70,13 +70,13 @@ export function badgeSvg(label, message, hex) {
   );
 }
 
-/** 1234 -> "1.2k", 2712345 -> "2.7M": short enough for a badge. */
+/** 1234 -> "1.23k", 1061213 -> "1.06M": always two decimals, short enough for a badge. */
 export function short(n) {
   const v = Math.round(n);
   for (const [d, unit] of [[1e9, "B"], [1e6, "M"], [1e3, "k"]]) {
-    if (v >= d - d / 2000) {
-      const x = Math.max(v / d, 1); // 999.5k rounds up: "1M", not "1000k"
-      return `${x >= 100 ? Math.round(x) : Number(x.toFixed(1))}${unit}`;
+    if (v >= d - d / 200_000) {
+      const x = Math.max(v / d, 1); // 999.995k rounds up: "1.00M", not "1000.00k"
+      return `${x.toFixed(2)}${unit}`;
     }
   }
   return String(v);
