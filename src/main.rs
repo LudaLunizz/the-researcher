@@ -368,6 +368,7 @@ fn usage_send(cfg: &toml::Table, dry_run: bool) -> i32 {
     }
     if recs.is_empty() {
         println!("NOTHING TO SEND: every usage record was sent already");
+        usage::mark_sent_now();
         return 0;
     }
     match usage::send(&url, &recs) {
@@ -378,6 +379,7 @@ fn usage_send(cfg: &toml::Table, dry_run: bool) -> i32 {
                 String::new()
             };
             println!("SENT: {} records to {url} ({} new there{refused})", d.sent, d.new);
+            usage::mark_sent_now();
             0
         }
         Err((d, why)) => {
@@ -492,7 +494,7 @@ fn run(args: Args) -> i32 {
             return 0;
         }
         println!("{}", usage::report(&usage::read()));
-        println!("{}", usage::share_line(usage::share(&cfg), usage::pending().len()));
+        println!("{}", usage::share_line(usage::share(&cfg), usage::every(&cfg), usage::pending().len()));
         return 0;
     }
     if let Some(dst) = &args.usage_export {
