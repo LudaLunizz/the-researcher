@@ -13,7 +13,7 @@ body:
       label: Which version
       options:
         - Rust binary (researcher)
-        - Python fallback (researcher.py)
+        - Built from source
     validations:
       required: true
   - type: input

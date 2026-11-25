@@ -8,19 +8,17 @@ commands.
 | Directory | What |
 |---|---|
 | `src/` | the Rust program `researcher` (popup in egui) |
-| `skills/researcher/` | the Claude Code skill, and `researcher.py`, the Python fallback |
+| `skills/researcher/` | the Claude Code skill |
 | `skills/load-context/` | the `/load-context` skill |
-| `tests/` | `cli.rs` (Rust, includes the parity test) and `test_researcher.py` |
+| `tests/` | `cli.rs`, the command-line tests |
 | `worker/` | the Cloudflare Worker that receives opt-in usage counts |
 | `examples/` | a made-up library and config to try things on |
 
-You need a stable Rust toolchain with `clippy` and `rustfmt`, Python 3.11 or
-newer, and for `worker/` Node 22.13 or newer. PDFs use `pdftotext` (poppler) when installed, otherwise the built-in reader; the Python version needs `pdftotext`.
+You need a stable Rust toolchain with `clippy` and `rustfmt`, and for `worker/` Node 22.13 or newer. PDFs use `pdftotext` (poppler) when installed, otherwise the built-in reader.
 
-The Rust and Python versions must stay in step: same command line, same files,
-same exit codes and byte-identical text copies. A change to one usually needs the
-same change in the other; `tests/cli.rs` checks the text copies byte for byte.
-If you change how text is made, bump `TEXT_VERSION` in **both** versions.
+The Rust program is the only version (the Python twin was retired after v0.7.6). If
+you change how text is made, bump `TEXT_VERSION` in `src/text.rs`: every stored
+copy is made again.
 
 ## Before you open a pull request
 
@@ -30,15 +28,14 @@ These are what CI runs (`.github/workflows/ci.yml`):
 cargo fmt --check
 cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
-python3 -I -m unittest discover -s tests -v
 (cd worker && npm test)              # only when worker/ changed
 cargo install cargo-audit --locked && cargo audit   # only when Cargo.lock changed (the Audit workflow)
 ```
 
 **Never open the popup from a test or script**: set `RESEARCHER_NO_POPUP=1`.
 To try the first-use window safely, give it an empty config folder:
-`XDG_CONFIG_HOME=$(mktemp -d) researcher rust`. The popup is not covered by CI,
-so say in the pull request on which desktop you tried it.
+`XDG_CONFIG_HOME=$(mktemp -d) researcher rust`. CI only tests the window
+headlessly, so say in the pull request on which desktop you tried it.
 
 ## Conventions
 

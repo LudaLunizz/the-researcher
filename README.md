@@ -143,7 +143,7 @@ The choices below are the reasons, and where they are open to doubt, so you can 
 - **A command-line program the agent runs, not an MCP server.** It needs no server process or registration, works the same in Claude Code and opencode, and the user (not the model) decides what is loaded. The cost: the agent cannot search the library by itself, and a document server could, which this tool does not do (see "Not done" below).
 - **It prints file paths instead of the text.** The agent reads the files with its own read tool, so the output stays small (long tool results get cut), the host's own limits and permissions apply, and a document can be read again later without running anything. Inlining the text would put every ticked document into one tool result.
 - **Characters divided by 2.4, no tokenizer.** Claude's tokenizer is not published; the only exact count is the `count_tokens` API call, which needs a key and sends your text away. The 2.4 was measured once with that call on 85 reports (see "What it saves") and is used for the window sizes and the usage numbers, so they are estimates.
-- **Two programs, Rust and Python.** The Python version was first. The Rust one exists for a native window and a single binary on Linux and Windows. The Python version is kept as the fallback for hosts without the binary, and a test checks that both write the same text byte for byte. It doubles the maintenance and its GTK window is untested; whether to retire it is not decided.
+- **One program, Rust.** The first version was a Python script. The Rust one gives a native window and a single binary for Linux and Windows. The Python version was kept for a while as a fallback and retired after v0.7.6: it doubled every change, and its GTK window was never tested. Old releases and the git history still have it.
 - **Usage sharing is a separate, optional part.** It measures what the tool saves across installs. It is off until you say yes, the receiver is a small Worker you can read in [`worker/`](worker/), and the numbers on the badges are estimates (see Sharing). Nothing in loading depends on it.
 
 ### Not done
@@ -155,9 +155,7 @@ No tokenizer, no MCP mode, no macOS release, no Office formats, no OCR (a scanne
 - Linux x86_64 with a desktop (Wayland or X11) for the popup, or Windows 10/11 x86_64. Without a display it uses your saved defaults.
 - For PDFs: nothing extra. When `pdftotext` (poppler, `poppler-utils`) is installed it is used, because it keeps the page layout; otherwise the built-in reader does the job. Either one runs as its own process with a time and size limit, so a broken PDF can't crash or hang the loader. `RESEARCHER_PDF_READER=builtin` always uses the built-in one.
 
-The program is written in Rust (`src/`) and the popup in egui, so nothing else is needed. macOS builds are checked in CI but not supported yet. On Windows and macOS the config and data folders are the native ones: on Windows `%APPDATA%\researcher` (config, text copy, usage log) and `%LOCALAPPDATA%\researcher` (cache). `researcher.py` on Windows uses the same folders; if you already have the old `~/.config/researcher`, `~/.local/share/researcher` or `~/.cache/researcher`, it keeps using them until the native folder exists. On Windows `XDG_CONFIG_HOME`, `XDG_DATA_HOME` and `XDG_CACHE_HOME` override the folders (handy for test runs).
-
-The original Python version, `skills/researcher/researcher.py`, still works and is kept as a fallback. It needs Python 3.11 or newer, and for its popup GTK 4 and PyGObject (`python3-gi`, `gir1.2-gtk-4.0` on Debian/Ubuntu). Both versions use the same files and write the same text copies (a test checks this byte for byte), so you can switch at any time.
+The program is written in Rust (`src/`) and the popup in egui, so nothing else is needed. macOS builds are checked in CI but not supported yet. On Windows and macOS the config and data folders are the native ones: on Windows `%APPDATA%\researcher` (config, text copy, usage log) and `%LOCALAPPDATA%\researcher` (cache). On Windows `XDG_CONFIG_HOME`, `XDG_DATA_HOME` and `XDG_CACHE_HOME` override the folders (handy for test runs).
 
 ## Install
 
@@ -183,7 +181,7 @@ The original Python version, `skills/researcher/researcher.py`, still works and 
    researcher --init ~/research                     # optional: writes ~/.config/researcher/config.toml
    ```
 
-The skill runs `researcher` when it is on your PATH, and `researcher.py` otherwise. You can skip `--init`: on the first load the Rust version asks for your research folder in a window and writes the config itself.
+The skill runs `researcher` from your PATH. You can skip `--init`: on the first load the program asks for your research folder in a window and writes the config itself.
 
 ### On Windows
 
@@ -347,11 +345,10 @@ Documents are loaded into Claude's context as text. Treat them like any untruste
 ## Tests
 
 ```bash
-python3 -I -m unittest discover -s tests -v
-cargo test                                  # the Rust version, plus the check that both write the same text (CI runs it on Linux and Windows)
+cargo test                                  # CI runs it on Linux and Windows
 ```
 
-The tests cover the library scan, set expansion, saved defaults, custom sets, and the command line. The egui popup is tested without a display (`egui_kittest` renders the real window headlessly, and CI runs it); the Python version's GTK window is not tested at all. The program only opens a window when it is run for a load or `--setup`; set `RESEARCHER_NO_POPUP=1` to make that impossible (scripts, CI). macOS is only linted (clippy) in CI, never run.
+The tests cover the library scan, set expansion, saved defaults, custom sets, and the command line. The egui popup is tested without a display (`egui_kittest` renders the real window headlessly, and CI runs it). The program only opens a window when it is run for a load or `--setup`; set `RESEARCHER_NO_POPUP=1` to make that impossible (scripts, CI). macOS is only linted (clippy) in CI, never run.
 
 ## License
 

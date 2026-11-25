@@ -10,7 +10,7 @@ Please include:
 
 - what happens and why you think it is a security problem,
 - the steps to reproduce it (a small example document or command helps),
-- the version (`researcher --version`), the operating system, and whether you used the Rust binary or `researcher.py`.
+- the version (`researcher --version`), the operating system, and whether you used a release binary or built it yourself.
 
 You will get an acknowledgement as soon as I see the report. For a verified problem I aim to have a fix released within about 90 days, and I will tell you if it will take longer. If you want to be credited in the release notes, say so.
 
@@ -20,7 +20,7 @@ Only the latest release gets security fixes. Please check that the problem is st
 
 ## What is in scope
 
-- the `researcher` binary and `researcher.py`: reading files from the library, converting them to text, the text copies and the cache, the first-use popup;
+- the `researcher` binary: reading files from the library, converting them to text, the text copies and the cache, the first-use popup;
 - the release workflow and the files attached to a release (the binaries, `SHA256SUMS.txt` and its minisign signature `SHA256SUMS.txt.minisig`; the public key is [`minisign.pub`](minisign.pub), and the README shows how to check it);
 - the usage Worker in `worker/` and the opt-in sending of anonymous usage counts.
 

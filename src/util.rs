@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 //! Small helpers that behave like the Python standard library calls the original script used,
-//! so both versions read and write the same files and produce the same text.
+//! so the files and text copies stay the same as that first version wrote them.
 
 use std::fs;
 use std::io::{self, Write};
