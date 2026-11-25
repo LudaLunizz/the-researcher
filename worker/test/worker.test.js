@@ -234,10 +234,10 @@ test("badges: shields.io endpoint JSON with the two token totals", async () => {
   assert.equal(res.status, 200);
   assert.equal(res.headers.get("cache-control"), "public, max-age=300"); // shields.io's minimum
   assert.deepEqual(await res.json(), {
-    schemaVersion: 1, label: "est. tokens squeezed", message: "1k", color: "brightgreen", cacheSeconds: 300,
+    schemaVersion: 1, label: "est. tokens squeezed", message: "1.00k", color: "brightgreen", cacheSeconds: 300,
   });
   res = await worker.fetch(new Request("https://x.test/v1/badge/not-loaded"), env);
-  assert.equal((await res.json()).message, "1M");
+  assert.equal((await res.json()).message, "1.00M");
   for (const p of ["/v1/badge/", "/v1/badge/toString", "/v1/badge/__proto__", "/v1/badge/squeezed/x"]) {
     assert.equal((await worker.fetch(new Request("https://x.test" + p), env)).status, 404, p);
   }
@@ -254,10 +254,10 @@ test("badges: SVG images drawn by the Worker itself", async () => {
   assert.equal(res.headers.get("cache-control"), "public, max-age=300");
   let svg = await res.text();
   assert.match(svg, /^<svg xmlns="http:\/\/www.w3.org\/2000\/svg" width="\d+" height="20"/);
-  assert.match(svg, /<title>est. tokens squeezed: 1k<\/title>/);
+  assert.match(svg, /<title>est. tokens squeezed: 1.00k<\/title>/);
   assert.match(svg, /fill="#4c1"/);
   svg = await (await worker.fetch(new Request("https://x.test/v1/badge/not-loaded.svg"), env)).text();
-  assert.match(svg, /<title>est. tokens not loaded: 1M<\/title>/);
+  assert.match(svg, /<title>est. tokens not loaded: 1.00M<\/title>/);
   for (const p of ["/v1/badge/.svg", "/v1/badge/toString.svg", "/v1/badge/squeezed.svg/x", "/v1/badge/squeezed.png"]) {
     assert.equal((await worker.fetch(new Request("https://x.test" + p), env)).status, 404, p);
   }
@@ -267,8 +267,8 @@ test("badges: SVG images drawn by the Worker itself", async () => {
 });
 
 test("short numbers for badges", () => {
-  assert.deepEqual([0, 999, 1000, 1234, 99_960, 123_456, 2_712_345, 3e9].map(short),
-    ["0", "999", "1k", "1.2k", "100k", "123k", "2.7M", "3B"]);
+  assert.deepEqual([0, 999, 1000, 1234, 99_960, 123_456, 1_061_213, 2_712_345, 72_342_900, 3e9].map(short),
+    ["0", "999", "1.00k", "1.23k", "99.96k", "123.46k", "1.06M", "2.71M", "72.34M", "3.00B"]);
 });
 
 test("nothing else is served", async () => {
@@ -388,10 +388,10 @@ test("the migration brings an old table to the new shape", () => {
 
 test("badge numbers that round up move to the next unit", () => {
   assert.equal(short(999), "999");
-  assert.equal(short(999_499), "999k");
-  assert.equal(short(999_500), "1M");
-  assert.equal(short(999_500_000), "1B");
-  assert.equal(short(2_712_345), "2.7M");
+  assert.equal(short(999_994), "999.99k");
+  assert.equal(short(999_995), "1.00M");
+  assert.equal(short(999_995_000), "1.00B");
+  assert.equal(short(2_712_345), "2.71M");
 });
 
 test("wrangler.toml binds the rate limiter the Worker asks for", async () => {
