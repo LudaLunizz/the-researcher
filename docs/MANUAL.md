@@ -88,7 +88,7 @@ The window opens on a **Research** tab (or **Chats** for `/load-context`).
 - **Remember.** Keeps the current ticks as the default for this set. It is pre-ticked the first time only, so a one-off pick does not overwrite a good default.
 - **Your library.** The rest of the library, below the set's own documents. It opens unfolded, so all research is in view; fold it with its heading.
 - **All | topics (research).** The research tab always opens on **All**, so the whole library is in view at once. Next to it is one chip per set in `config.toml` (`linux`, `macos`, `bananasplit`, ...), with its count: a chip shows only that set's documents. A set's display name (**rename**) is used as its chip label. When a piece of research was done is not shown here.
-- **Day | Week | Month | All (chats).** Chips that show only chats active in the last 24 hours, 7 days or 30 days. A ticked row that a chip hides is still loaded, and stays in view; the line above the buttons says how many.
+- **Day | Week | Month | All (chats).** The chats tab always opens on **All** with nothing ticked. Chips that show only chats active in the last 24 hours, 7 days or 30 days. A ticked row that a chip hides is still loaded, and stays in view; the line above the buttons says how many.
 - **Group by: time | folder (chats).** Time puts rows under Today, Yesterday, Earlier this week and so on. Folder groups by project folder. Research is always grouped by folder.
 - **Filter box.** Finds by words in the name, the id or the folder.
 - **rename.** Next to a row (or double-click it) gives a document, a set or a chat a display name. Enter keeps it, Esc undoes it. Your files are never touched; names are kept in `names.json`. For a chat, an empty name gives its first prompt back.
@@ -147,7 +147,7 @@ enabled = true
 
 **Use it.** Type `/load-context` (or `researcher --context`). The window opens on **Chats** and lists every chat from every project folder, newest first. Each row shows the first prompt (or the name you gave it), its size in tokens and the day it was last active. Tick chats and press **Load**. The chat you type the command in is never listed.
 
-**Presets.** `/load-context noname` is a preset named `noname`. The first time everything is unticked; tick what belongs there and keep **Remember** ticked, and next time those chats are pre-ticked. A chat started since shows NEW and is never ticked on its own. With no name the preset is `default`. A preset name uses lowercase letters, digits, `.`, `_` and `-`. The name field next to **Remember** renames a preset and moves its ticks.
+**Presets.** `/load-context noname` is a preset named `noname`. The first time everything is unticked; tick what belongs there and keep **Remember** ticked. The window always opens on **All** with nothing ticked and every chat in view; **Back to saved preset** ticks the preset's chats in one click, `--context --setup NAME` shows them ticked, and `--no-popup` loads them. A chat started since shows NEW and is never ticked on its own. With no name the preset is `default`. A preset name uses lowercase letters, digits, `.`, `_` and `-`. The name field next to **Remember** renames a preset and moves its ticks.
 
 **What is loaded.** Prompts and replies only, no tool calls or their output. A chat longer than 200,000 characters keeps its start and its end. The text goes to `~/.cache/researcher/`.
 
@@ -242,7 +242,7 @@ All JSON files are written through a temporary file and a rename, so a crash nev
 | `contexts.json` | Chat presets: `{PRESET: {"selected": [chat id, ...], "known": [chat id, ...]}}`. |
 | `profiles.json` | `{PROFILE: {"presets": {PRESET: {"code": [file id, ...], "chats": [chat id, ...], "research": [doc id, ...]}}}}`. |
 | `names.json` | Display names: `{"docs": {doc id: name}, "sets": {set name: name}}`. An empty name removes it. |
-| `ui.json` | `{"research" or "chats": {"chip": "day"\|"week"\|"month"\|"all", "group": "time"\|"folder"}}`: what the window opened on last (chats; the research tab always opens on All, by folder). |
+| `ui.json` | `{"research" or "chats": {"chip": "day"\|"week"\|"month"\|"all", "group": "time"\|"folder"}}`: the grouping of the chats tab is kept; both tabs always open on All (research by folder). |
 | `sessions.json` | `{"version": 1, "sessions": {chat id: {"name", "name_source", "registered", "file", "mtime", "project", "cwd", "started", "last", "first", "chars"}}}`: the registry of earlier chats. `name_source` says whether `name` is the automatic one or one you set. |
 | `text/.index.json` | `{doc id: {"file", "src", "size", "mtime_ns", "raw", "v"}}`: which source each text copy came from, the source's size and modified time, the characters before squeezing, and the converter version `v` (a copy is made again when any of them changes). |
 | `usage.jsonl` | One JSON object per line, one line per load: `v` (record version, now 3), `day`, `id` (install id), `docs`, `fmt` and `fmt_chars` (documents and characters per format `pdf`, `html`, `md`, `txt`, `chat`), `vs_chars` (the same characters counted against the format you read before), `src_bytes`, `raw`, `chars`, `lib_docs`, `lib_chars`, `tk` (characters per 1000 tokens, 2400). Lines that are not this schema are skipped. |

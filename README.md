@@ -51,7 +51,7 @@ The first time you load research, before a library is set, a smaller window asks
 
 ![First use: choose the research folder](docs/img/first-use.png)
 
-`/load-context` (earlier chats as context, see [below](#earlier-chats-as-context-load-context)) opens the same window on its **Chats** tab; the **Research** tab next to it loads only when you click it (see [One window, two tabs](#one-window-two-tabs)). The first picture is a saved preset on the Week chip, grouped by time: the chats ticked last time are ticked, the rest are folded under "Add other chats", and chats started since are counted as newer and marked **NEW** once you unfold it. The second is a preset you have never used: the chats of this week under Today, Yesterday and Earlier this week, nothing ticked, with the preset's name field next to Remember.
+`/load-context` (earlier chats as context, see [below](#earlier-chats-as-context-load-context)) opens the same window on its **Chats** tab; the **Research** tab next to it loads only when you click it (see [One window, two tabs](#one-window-two-tabs)). The first picture is a saved preset on the Week chip, grouped by time (the window now always opens on **All** with nothing ticked and every chat in view; **Back to saved preset** ticks the preset), and chats started since are marked **NEW**. The second is a preset you have never used: the chats of this week under Today, Yesterday and Earlier this week, nothing ticked, with the preset's name field next to Remember.
 
 ![Chat window with a saved preset](docs/img/context-saved-preset.png)
 
@@ -343,7 +343,7 @@ When sessions are switched on, every load opens one window with two tabs: **Chat
 
 **Topic chips (research).** The research tab always opens on **All**, grouped by folder, so all research is in view without looking for it. Next to All is one chip per set in `config.toml`, each with its count; a chip shows only that topic. When a document was written is left out of this window.
 
-**Time chips (chats).** Above the chat list: **Day | Week | Month | All** (the last 24 hours, 7 days, 30 days), each with its count, by when a chat was last active. **Group by: time** puts the rows under Today, Yesterday, Earlier this week, Earlier this month and Older, newest first, with the project folder as a small label on each chat; **folder** is the old view. A ticked row the chip hides keeps its tick and is still loaded; the line above the buttons says how many. The window remembers the chip and the grouping per tab in `ui.json` (first time: chats on Week by time; research always opens on All by folder).
+**Time chips (chats).** Above the chat list: **Day | Week | Month | All** (the last 24 hours, 7 days, 30 days), each with its count, by when a chat was last active. **Group by: time** puts the rows under Today, Yesterday, Earlier this week, Earlier this month and Older, newest first, with the project folder as a small label on each chat; **folder** is the old view. A ticked row the chip hides keeps its tick and is still loaded; the line above the buttons says how many. The window always opens on **All** with nothing ticked; it remembers the chats grouping in `ui.json` (first time by time; research always by folder).
 
 **Names.** **rename** next to a row (or a double-click on it) renames it in place; Enter keeps the name, Esc undoes it.
 - A chat's name goes into `sessions.json`, the same as `--rename`; an empty name gives it its first prompt back.
