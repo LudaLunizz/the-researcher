@@ -86,9 +86,10 @@ The window opens on a **Research** tab (or **Chats** for `/load-context`).
 - **Tick boxes.** Tick the documents to load. Each row shows its size in tokens (estimated at 2.4 characters per token).
 - **Saved choice.** On the second use of a set, your last choice is pre-ticked. A document added to the library since is marked **NEW** and is never ticked on its own.
 - **Remember.** Keeps the current ticks as the default for this set. It is pre-ticked the first time only, so a one-off pick does not overwrite a good default.
-- **Add other research.** The rest of the library, folded away. Unfold it to add a document from outside the set.
-- **Day | Week | Month | All.** Chips that show only documents (or chats) changed in the last 24 hours, 7 days or 30 days. A ticked row that a chip hides is still loaded; the line above the buttons says how many.
-- **Group by: time | folder.** Time puts rows under Today, Yesterday, Earlier this week and so on. Folder groups by directory.
+- **Your library.** The rest of the library, below the set's own documents. It opens unfolded, so all research is in view; fold it with its heading.
+- **All | topics (research).** The research tab always opens on **All**, so the whole library is in view at once. Next to it is one chip per set in `config.toml` (`linux`, `macos`, `bananasplit`, ...), with its count: a chip shows only that set's documents. A set's display name (**rename**) is used as its chip label. When a piece of research was done is not shown here.
+- **Day | Week | Month | All (chats).** Chips that show only chats active in the last 24 hours, 7 days or 30 days. A ticked row that a chip hides is still loaded, and stays in view; the line above the buttons says how many.
+- **Group by: time | folder (chats).** Time puts rows under Today, Yesterday, Earlier this week and so on. Folder groups by project folder. Research is always grouped by folder.
 - **Filter box.** Finds by words in the name, the id or the folder.
 - **rename.** Next to a row (or double-click it) gives a document, a set or a chat a display name. Enter keeps it, Esc undoes it. Your files are never touched; names are kept in `names.json`. For a chat, an empty name gives its first prompt back.
 - **Load.** Loads what is ticked, in all tabs. The button says what it will load, for example "Load 3 chats + 5 docs".
@@ -241,7 +242,7 @@ All JSON files are written through a temporary file and a rename, so a crash nev
 | `contexts.json` | Chat presets: `{PRESET: {"selected": [chat id, ...], "known": [chat id, ...]}}`. |
 | `profiles.json` | `{PROFILE: {"presets": {PRESET: {"code": [file id, ...], "chats": [chat id, ...], "research": [doc id, ...]}}}}`. |
 | `names.json` | Display names: `{"docs": {doc id: name}, "sets": {set name: name}}`. An empty name removes it. |
-| `ui.json` | `{"research" or "chats": {"chip": "day"\|"week"\|"month"\|"all", "group": "time"\|"folder"}}`: what the window opened on last. |
+| `ui.json` | `{"research" or "chats": {"chip": "day"\|"week"\|"month"\|"all", "group": "time"\|"folder"}}`: what the window opened on last (chats; the research tab always opens on All, by folder). |
 | `sessions.json` | `{"version": 1, "sessions": {chat id: {"name", "name_source", "registered", "file", "mtime", "project", "cwd", "started", "last", "first", "chars"}}}`: the registry of earlier chats. `name_source` says whether `name` is the automatic one or one you set. |
 | `text/.index.json` | `{doc id: {"file", "src", "size", "mtime_ns", "raw", "v"}}`: which source each text copy came from, the source's size and modified time, the characters before squeezing, and the converter version `v` (a copy is made again when any of them changes). |
 | `usage.jsonl` | One JSON object per line, one line per load: `v` (record version, now 3), `day`, `id` (install id), `docs`, `fmt` and `fmt_chars` (documents and characters per format `pdf`, `html`, `md`, `txt`, `chat`), `vs_chars` (the same characters counted against the format you read before), `src_bytes`, `raw`, `chars`, `lib_docs`, `lib_chars`, `tk` (characters per 1000 tokens, 2400). Lines that are not this schema are skipped. |

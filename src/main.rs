@@ -30,6 +30,7 @@ use std::sync::{Arc, Mutex};
 use clap::Parser;
 use serde_json::{Value, json};
 
+use bands::Chip;
 use library::{ConfigError, SetKind};
 use popup::{FirstUse, Outcome, POPUP_TIMEOUT, TabPick};
 use text::Texts;
@@ -701,11 +702,24 @@ fn research_prep(args: &Args, cfg_path: &str, state_path: &str, secondary: bool)
 }
 
 /// The popup tab of the research.
-fn research_tab(r: &mut Research, names_path: &str, ui_path: &str) -> popup::Tab {
-    let (chip, by_time) = state::ui(ui_path, false);
-    let mut look = popup::Look { chip, by_time, ..popup::Look::default() };
+fn research_tab(r: &mut Research, names_path: &str) -> popup::Tab {
+    // always opens on All, grouped by folder: all research in view at once; the configured
+    // sets are offered as topic chips instead of Day | Week | Month
+    let mut look = popup::Look { chip: Chip::All, by_time: false, ..popup::Look::default() };
     look.labels = state::names(names_path, "docs");
     look.titles = state::names(names_path, "sets");
+    let library: BTreeSet<&String> = r.sets.docs["all"].iter().collect();
+    look.topics = r
+        .sets
+        .order
+        .iter()
+        .filter(|n| r.sets.kinds[*n] == SetKind::Set)
+        .map(|n| {
+            let ids: BTreeSet<String> = r.sets.docs[n].iter().filter(|d| library.contains(d)).cloned().collect();
+            (look.titles.get(n).cloned().unwrap_or_else(|| n.clone()), ids)
+        })
+        .filter(|(_, ids)| !ids.is_empty())
+        .collect();
     let mut sizes = BTreeMap::new();
     for s in &r.secs {
         for d in s.main.iter().chain(&s.other) {
@@ -920,14 +934,13 @@ fn load_both(args: &Args, cfg_path: &str, state_path: &str) -> i32 {
             tabs.push(popup::TabSlot::Later { chats: true, code: false, load: Box::new(load) });
         }
         if let Some(r) = research.as_mut() {
-            tabs.push(popup::TabSlot::Ready(Box::new(research_tab(r, &names_path, &ui_path))));
+            tabs.push(popup::TabSlot::Ready(Box::new(research_tab(r, &names_path))));
         } else if other_research {
             let got = Arc::clone(&later_research);
-            let (a, cp, sp, np, ui) =
-                (args.clone(), cfg_path.to_string(), state_path.to_string(), names_path.clone(), ui_path.clone());
+            let (a, cp, sp, np) = (args.clone(), cfg_path.to_string(), state_path.to_string(), names_path.clone());
             let load = move || {
                 let mut r = research_prep(&a, &cp, &sp, true).ok()?;
-                let tab = research_tab(&mut r, &np, &ui);
+                let tab = research_tab(&mut r, &np);
                 *got.lock().ok()? = Some(r);
                 Some(tab)
             };
@@ -1213,17 +1226,16 @@ fn load_profile(args: &Args, name: &str, cfg_path: &str, state_path: &str) -> i3
         }
         if has_library {
             let got = Arc::clone(&later_research);
-            let (a, cp, sp, np, ui, title) = (
+            let (a, cp, sp, np, title) = (
                 args.clone(),
                 cfg_path.to_string(),
                 state_path.to_string(),
                 names_path.clone(),
-                ui_path.clone(),
                 format!("research for {name}"),
             );
             let load = move || {
                 let mut r = profile_research(&a, &cp, &sp)?;
-                let mut tab = research_tab(&mut r, &np, &ui);
+                let mut tab = research_tab(&mut r, &np);
                 tab.look.no_remember = true;
                 tab.look.titles.entry("all".into()).or_insert(title);
                 *got.lock().ok()? = Some(r);
