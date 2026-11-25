@@ -11,6 +11,7 @@ commands.
 | `skills/researcher/` | the Claude Code skill |
 | `skills/load-context/` | the `/load-context` skill |
 | `tests/` | `cli.rs`, the command-line tests |
+| `tools/` | `screenshots.sh` (README pictures), `sign-release.sh` (release signing), `measure-tokens.sh` (token counts with `count_tokens`) |
 | `worker/` | the Cloudflare Worker that receives opt-in usage counts |
 | `examples/` | a made-up library and config to try things on |
 

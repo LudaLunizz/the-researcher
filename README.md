@@ -129,6 +129,17 @@ Measured with Anthropic's `count_tokens` endpoint (model `claude-sonnet-5-5`, 16
 - The researcher still reads every ticked document in full. The larger saving is what you leave unticked, which costs nothing. It also replaces the search-and-read turns of "read my notes on X" with one call.
 - The converted text came to **2.4 characters per token** over the 85 documents (2.0 to 3.0 per document, token-weighted 2.42), and the popup sizes and the usage log assume **2.4**. An earlier flat 4 characters per token understated the real cost by roughly 1.7x. The ratio varies with the content: code, tables and non-English text tokenize denser than prose (the nine Dutch documents averaged 2.05, the others 2.5), so treat popup sizes as close, not exact.
 
+### Measure it yourself
+
+`tools/measure-tokens.sh LIBRARY` repeats this measurement on any folder: it converts the library with the researcher (using a throwaway config, so your own settings are untouched), then counts every original and every converted copy with `count_tokens` and prints a table per document, the totals, the ratio and the characters per token. A PDF is sent as a document, like an agent would read it, and a PDF that sits next to its HTML or Markdown original is counted too. Try it on the made-up [examples/library](examples/library):
+
+```bash
+export ANTHROPIC_API_KEY=...        # counting tokens generates nothing, but it needs a key
+tools/measure-tokens.sh examples/library
+```
+
+Needs `curl`, `jq` and the `researcher` program. `--model ID` picks the tokenizer (default `claude-sonnet-5-5`, the one the table above used; counts are model-specific) and `--limit N` stops after N documents. **The text of every counted document is sent to the Anthropic API**, so use a library you are fine sending there. The table above was counted on 85 reports from one private library that is not in this repository, so your numbers on other documents will differ; the example library is made up and small, so it shows the method, not the ratios. The script was tested against a local stand-in for the endpoint, not yet against the live one.
+
 ### Keep research out of `MEMORY.md`
 
 Claude Code loads `MEMORY.md` (and `CLAUDE.md`) in full at the start of every session. If it lists a pointer to every research document you own, you pay for all of those lines in every session, including the ones that never touch the topic. Do not do that. Keep at most one line in `MEMORY.md` that says research lives in the library and is loaded with `/researcher SET`, and let the window pick what a session needs. The pointers then cost nothing until you load them.
