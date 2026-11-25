@@ -80,6 +80,9 @@ pub struct Look {
     pub no_remember: bool,
     pub chip: Chip,
     pub by_time: bool,
+    /// Research: topic chips (label, document ids) shown instead of the time chips; the window
+    /// always opens on All.
+    pub topics: Vec<(String, BTreeSet<String>)>,
 }
 
 impl Default for Look {
@@ -98,6 +101,7 @@ impl Default for Look {
             no_remember: false,
             chip: Chip::All,
             by_time: false,
+            topics: Vec::new(),
         }
     }
 }
@@ -293,6 +297,10 @@ struct TabState {
     by_time: bool,
     /// Some row has a time: the chips show.
     timed: bool,
+    /// Research topics (label, ids); when there are any they replace the time chips.
+    topics: Vec<(String, BTreeSet<String>)>,
+    /// The topic chip that is on (None = All).
+    topic: Option<usize>,
     renames: BTreeMap<String, String>,
     /// Marks placed or taken off in this window (applied when it closes with Load).
     marks: BTreeMap<String, bool>,
@@ -324,6 +332,17 @@ impl TabState {
         let docs: BTreeMap<&String, Option<i64>> =
             self.sections.iter().flat_map(SectionState::rows).map(|r| (&r.doc, r.when)).collect();
         docs.values().filter(|w| chip == Chip::All || w.is_some_and(|w| chip.holds(now, &bands::local(w)))).count()
+    }
+
+    /// Rows inside a topic, or in the whole tab for None (each id once).
+    fn topic_count(&self, topic: Option<usize>) -> usize {
+        self.sections
+            .iter()
+            .flat_map(SectionState::rows)
+            .map(|r| &r.doc)
+            .filter(|d| topic.is_none_or(|i| self.topics[i].1.contains(*d)))
+            .collect::<BTreeSet<_>>()
+            .len()
     }
 
     /// Chats with a mark (each id once).
@@ -458,6 +477,7 @@ struct Asked {
 struct View<'a> {
     filter: &'a str,
     chip: Chip,
+    topic: Option<&'a BTreeSet<String>>,
     by_time: bool,
     chats: bool,
     code: bool,
@@ -469,7 +489,7 @@ struct View<'a> {
 
 impl View<'_> {
     fn visible(&self, r: &Row, short: bool) -> bool {
-        if !chip_shows(self.chip, self.now, r) {
+        if !chip_shows(self.chip, self.now, r) || !topic_shows(self.topic, r) {
             return false;
         }
         if self.filter.is_empty() {
@@ -486,6 +506,11 @@ fn chip_shows(chip: Chip, now: &DateTime<Local>, r: &Row) -> bool {
         || r.kept
         || (chip == Chip::Marked && r.marked)
         || r.when.is_some_and(|w| chip.holds(now, &bands::local(w)))
+}
+
+/// A row shows under a topic chip when it belongs to the topic, or when it is kept (ticked).
+fn topic_shows(topic: Option<&BTreeSet<String>>, r: &Row) -> bool {
+    topic.is_none_or(|t| r.kept || t.contains(&r.doc))
 }
 
 fn draw_rows(ui: &mut egui::Ui, rows: &mut [Row], v: &mut View, indent: f32) -> Asked {
@@ -806,7 +831,21 @@ impl eframe::App for App {
                 ui.label(RichText::new(format!("Asked by: {}", self.command)).small().monospace());
             }
             ui.add_space(4.0);
-            if tab.timed {
+            if !tab.topics.is_empty() {
+                // research: the topics, not the time (when research was done is not this window's job)
+                ui.horizontal_wrapped(|ui| {
+                    let text = format!("{} ({})", Chip::All.label(), tab.topic_count(None));
+                    if ui.selectable_label(tab.topic.is_none(), text).clicked() {
+                        tab.topic = None;
+                    }
+                    for i in 0..tab.topics.len() {
+                        let text = format!("{} ({})", tab.topics[i].0, tab.topic_count(Some(i)));
+                        if ui.selectable_label(tab.topic == Some(i), text).clicked() {
+                            tab.topic = Some(i);
+                        }
+                    }
+                });
+            } else if tab.timed {
                 ui.horizontal(|ui| {
                     for chip in Chip::EVERY {
                         let text = format!("{} ({})", chip.label(), tab.chip_count(chip, &now));
@@ -905,7 +944,8 @@ impl eframe::App for App {
                 let filter = tab.filter.trim().to_lowercase();
                 let (chip, by_time, chats, code, no_remember) =
                     (tab.chip, tab.by_time, tab.chats, tab.code, tab.no_remember);
-                let narrowed = !filter.is_empty() || chip != Chip::All;
+                let topic: Option<BTreeSet<String>> = tab.topic.map(|i| tab.topics[i].1.clone());
+                let narrowed = !filter.is_empty() || chip != Chip::All || topic.is_some();
                 for (si, sec) in tab.sections.iter_mut().enumerate() {
                     let mut editing = self.edit.as_mut().filter(|e| e.tab == active && e.sec == si);
                     ui.add_space(12.0);
@@ -942,6 +982,7 @@ impl eframe::App for App {
                     ui.label(RichText::new(&sec.sub).small());
                     let in_view = |r: &Row| {
                         chip_shows(chip, &now, r)
+                            && topic_shows(topic.as_ref(), r)
                             && (filter.is_empty()
                                 || format!("{} {} {}", r.shown(&tab.renames, false), r.folder, r.doc)
                                     .to_lowercase()
@@ -969,6 +1010,7 @@ impl eframe::App for App {
                     let mut view = View {
                         filter: &filter,
                         chip,
+                        topic: topic.as_ref(),
                         by_time,
                         chats,
                         code,
@@ -1067,7 +1109,8 @@ fn tab_state(t: &Tab) -> TabState {
         .sections
         .iter()
         .map(|sec| {
-            let other_open = sec.main.is_empty();
+            // research opens with the whole library in view (topic chips narrow it, not a fold)
+            let other_open = sec.main.is_empty() || !look.topics.is_empty();
             SectionState {
                 name: sec.name.clone(),
                 title: look.titles.get(&sec.name).cloned().unwrap_or_default(),
@@ -1110,6 +1153,8 @@ fn tab_state(t: &Tab) -> TabState {
         chip: look.chip,
         by_time: look.by_time,
         timed: !look.times.is_empty(),
+        topics: look.topics.clone(),
+        topic: None,
         renames: BTreeMap::new(),
         marks: BTreeMap::new(),
         titles0: look.titles.clone(),
@@ -1215,6 +1260,8 @@ mod tab_tests {
             sizes: Sizes::new(),
             filter: String::new(),
             chip,
+            topics: Vec::new(),
+            topic: None,
             by_time: true,
             timed: true,
             renames: BTreeMap::new(),
@@ -1222,6 +1269,26 @@ mod tab_tests {
             titles0: BTreeMap::new(),
             taken: ["b".to_string()].into(),
         }
+    }
+
+    #[test]
+    fn topic_chips_count_and_filter_and_ticked_rows_stay_in_view() {
+        let mut t = tab(&[("linux/a", None, false), ("linux/b", None, false), ("web/c", None, true)], Chip::All);
+        t.topics = vec![
+            ("linux".into(), ["linux/a".to_string(), "linux/b".to_string()].into()),
+            ("web".into(), ["web/c".to_string()].into()),
+        ];
+        assert_eq!((t.topic_count(None), t.topic_count(Some(0)), t.topic_count(Some(1))), (3, 2, 1));
+        let shows = |t: &TabState, i: Option<usize>| -> Vec<String> {
+            let topic = i.map(|i| &t.topics[i].1);
+            t.sections[0].rows().filter(|r| topic_shows(topic, r)).map(|r| r.doc.clone()).collect()
+        };
+        assert_eq!(shows(&t, None).len(), 3);
+        // the ticked web row stays in view under linux: what will load can always be seen
+        assert_eq!(shows(&t, Some(0)), ["linux/a", "linux/b", "web/c"]);
+        t.sections[0].main[2].kept = false;
+        assert_eq!(shows(&t, Some(0)), ["linux/a", "linux/b"]);
+        assert_eq!(shows(&t, Some(1)), ["web/c"]);
     }
 
     #[test]
