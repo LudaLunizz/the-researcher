@@ -31,13 +31,6 @@ fn toml_path(path: &Path) -> String {
     serde_json::to_string(&path.display().to_string()).unwrap()
 }
 
-/// A working Python 3 interpreter on this platform (`python3` on Unix, `python` on Windows).
-fn python_cmd() -> Option<&'static str> {
-    ["python3", "python"]
-        .into_iter()
-        .find(|bin| Command::new(bin).arg("--version").output().is_ok_and(|o| o.status.success()))
-}
-
 struct Env {
     tmp: PathBuf,
     lib: PathBuf,
@@ -1428,18 +1421,13 @@ fn profile_list_unknown_preset_and_no_window() {
     assert_eq!(s.e.run(&["--profile", "gone", "--list"]).0, 6);
 }
 
-// ---------------------------------------------------------------- parity with the Python version
+// ---------------------------------------------------------------- text copies of tricky input
 
-/// Both versions share the text copy (same TEXT_VERSION), so they must write the same text.
+/// Entities, table cells, comments (also unclosed ones) and rule lines: the copy is pinned, so a
+/// change to the converter is a visible decision (and a TEXT_VERSION bump).
 #[test]
-fn same_text_copies_as_python() {
-    let py = repo().join("skills/researcher/researcher.py");
-    let Some(python) = python_cmd() else {
-        eprintln!("python3 not found: parity check skipped");
-        return;
-    };
+fn text_copies_of_tricky_html_and_markdown() {
     let e = Env::new();
-    let lib = repo().join("examples/library");
     write(
         &e.lib.join("extra/entities.html"),
         "<p>caf&eacute; &amp; &#8211; &nbsp;x</p><table><tr><td>a</td><td>b</td></tr></table><!-- hidden > tail --><p>y</p><!-->z<!-- never closed <p>w</p>",
@@ -1448,143 +1436,10 @@ fn same_text_copies_as_python() {
         &e.lib.join("extra/rules.md"),
         "Title\r\n=====\r\n\r\n\r\n- a\n    - b\n\u{200b}----------\n<!-- hidden > tail -->after\n<!--\nmulti\nline\n-->end\n",
     );
-    for (name, l) in [("rs", lib.as_path()), ("rs2", e.lib.as_path())] {
-        let rs_out = e.tmp.join(name);
-        let py_out = e.tmp.join(format!("{name}-py"));
-        let o = e
-            .cmd()
-            .args(["--library", l.to_str().unwrap(), "--out", rs_out.to_str().unwrap(), "--sync"])
-            .output()
-            .unwrap();
-        assert!(o.status.success());
-        let o = Command::new(python)
-            .arg("-I")
-            .arg(&py)
-            .args(["--library", l.to_str().unwrap(), "--out", py_out.to_str().unwrap(), "--sync"])
-            .env("RESEARCHER_NO_POPUP", "1")
-            .env("XDG_DATA_HOME", &e.data)
-            .env("XDG_CONFIG_HOME", e.tmp.join("xdg-config"))
-            .output()
-            .unwrap();
-        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
-        let mut files: Vec<String> = fs::read_dir(&py_out)
-            .unwrap()
-            .flatten()
-            .map(|x| x.file_name().to_string_lossy().into_owned())
-            .filter(|f| f.ends_with(".txt"))
-            .collect();
-        files.sort();
-        assert!(!files.is_empty());
-        for f in files {
-            assert_eq!(read(&rs_out.join(&f)), read(&py_out.join(&f)), "{f} differs");
-        }
-        let rs_idx: Value = serde_json::from_str(&read(&rs_out.join(".index.json"))).unwrap();
-        let py_idx: Value = serde_json::from_str(&read(&py_out.join(".index.json"))).unwrap();
-        assert_eq!(rs_idx, py_idx, "the indexes differ");
-    }
-}
-
-/// `--usage-share` edits the user's config by hand-written text rules: both versions must
-/// write the same file, and the same dry-run request.
-#[test]
-fn same_config_edits_and_requests_as_python() {
-    let py = repo().join("skills/researcher/researcher.py");
-    let Some(python) = python_cmd() else {
-        eprintln!("python3 not found: parity check skipped");
-        return;
-    };
-    let e = Env::new();
-    let cases = [
-        "",
-        "library = \"/r\"",
-        "library = \"/r\"\n",
-        "library = \"/r\"\n[usage]",
-        "[usage] # mine\r\nlog = true\r\n[sets.a]\r\ndocs = [\"x\"]\r\n",
-        "# [usage]\n# share = true\n[aliases]\na = \"b\"\n",
-        "[usage]\nshare = false # old\nurl = \"http://x\"\n\n[sets.share]\ndocs = []\n",
-    ];
-    for (i, case) in cases.iter().enumerate() {
-        for answer in ["on", "off"] {
-            let (rs, pyc) = (e.tmp.join(format!("rs{i}{answer}.toml")), e.tmp.join(format!("py{i}{answer}.toml")));
-            write(&rs, case);
-            write(&pyc, case);
-            let a = e.cmd().arg("--config").arg(&rs).args(["--usage-share", answer]).output().unwrap();
-            let b = Command::new(python)
-                .arg("-I")
-                .arg(&py)
-                .arg("--config")
-                .arg(&pyc)
-                .args(["--usage-share", answer])
-                .env("XDG_DATA_HOME", &e.data)
-                .output()
-                .unwrap();
-            assert_eq!(a.status.code(), Some(0), "case {i}: {}", String::from_utf8_lossy(&a.stdout));
-            assert_eq!(b.status.code(), Some(0), "case {i}: {}", String::from_utf8_lossy(&b.stdout));
-            assert_eq!(read(&rs), read(&pyc), "case {i} {answer}: the configs differ");
-        }
-    }
-
-    write(&e.usage_file(), &format!("{REC}\nnot json\n{REC}\n"));
-    let a = e.run(&["--usage-send", "--dry-run"]).1;
-    let b = Command::new(python)
-        .arg("-I")
-        .arg(&py)
-        .arg("--config")
-        .arg(&e.cfg)
-        .args(["--usage-send", "--dry-run"])
-        .env("XDG_DATA_HOME", &e.data)
-        .output()
-        .unwrap();
-    assert_eq!(a, String::from_utf8_lossy(&b.stdout).replace("\r\n", "\n"), "the dry runs differ");
-}
-
-/// The same load gives the same record in both versions (only the random install id differs),
-/// the same `--usage` report, and a chat load too.
-#[test]
-fn same_usage_records_as_python() {
-    let py = repo().join("skills/researcher/researcher.py");
-    let Some(python) = python_cmd() else {
-        eprintln!("python3 not found: parity check skipped");
-        return;
-    };
-    let (s, presets) = context_env();
-    save_preset(&presets, "work", &[SID2, SID4]);
-    let py_data = s.e.tmp.join("py-data");
-    let py_run = |args: &[&str]| {
-        let o = Command::new(python)
-            .arg("-I")
-            .arg(&py)
-            .arg("--config")
-            .arg(&s.e.cfg)
-            .arg("--out")
-            .arg(s.e.tmp.join("py-out"))
-            .args(args)
-            .env("RESEARCHER_NO_POPUP", "1")
-            .env("XDG_DATA_HOME", &py_data)
-            .env("XDG_CACHE_HOME", s.e.tmp.join("py-cache"))
-            .env_remove("CLAUDE_CODE_SESSION_ID")
-            .output()
-            .unwrap();
-        String::from_utf8_lossy(&o.stdout).into_owned()
-    };
-    for args in [&["--no-popup", "rust"][..], &["--no-popup", "app"], &["--context", "work"], &["--sessions"]] {
-        s.e.run(args);
-        py_run(args);
-    }
-    s.e.run(&["--session-load", &SID1[..6]]);
-    py_run(&["--session-load", &SID1[..6]]);
-    let rs: Vec<Value> = s.e.records();
-    let pyr: Vec<Value> =
-        read(&py_data.join("researcher/usage.jsonl")).lines().map(|l| serde_json::from_str(l).unwrap()).collect();
-    assert_eq!(rs.len(), 4, "rust: {rs:?}"); // 2 library loads, a context load, a session load
-    let strip = |v: &Value| {
-        let mut v = v.clone();
-        v["id"] = Value::Null;
-        v
-    };
-    assert_eq!(rs.iter().map(strip).collect::<Vec<_>>(), pyr.iter().map(strip).collect::<Vec<_>>());
-    let report = |o: String| o.lines().filter(|l| !l.starts_with("usage log:")).collect::<Vec<_>>().join("\n");
-    assert_eq!(report(s.e.run(&["--usage"]).1), report(py_run(&["--usage"])));
+    assert_eq!(e.run(&["--sync"]).0, 0);
+    let body = |f: &str| read(&e.out.join(f)).split_once("\n\n").unwrap().1.to_string();
+    assert_eq!(body("extra - entities.txt"), "caf\u{e9} & \u{2013} x\n| a | b\n\ny\nz\n");
+    assert_eq!(body("extra - rules.txt"), "Title\n\n- a\n    - b\n\n after\n end\n");
 }
 
 // ---------------------------------------------------------------- first use

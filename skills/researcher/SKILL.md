@@ -4,7 +4,7 @@ description: Load saved research documents into context in one step, per set (pr
 argument-hint: "[chats|research] [set or preset ...] (default: research, the config's default_set; --list shows all sets)"
 ---
 
-Load research sets from the user's library (a folder of .html, .md, .txt and .pdf files). The loader is the `researcher` program (the Rust version, on PATH). If `command -v researcher` finds nothing, use the Python version next to this SKILL.md instead: replace `researcher` with `python3 -I <folder of this SKILL.md>/researcher.py` in every command below (on Windows `python -I` or `py -3 -I`). Both take the same arguments and print the same lines.
+Load research sets from the user's library (a folder of .html, .md, .txt and .pdf files). The loader is the `researcher` program (the Rust version, on PATH). If `command -v researcher` finds nothing, the program is not installed: tell the user to install it from the latest release (see the README) and stop.
 
 1. Pick the set(s) from the user's words, then run it **in the foreground with the shell tool's timeout set to 600000 ms** (it opens a popup and waits for the user; no tokens are spent while it is open):
    ```bash
@@ -20,7 +20,7 @@ Load research sets from the user's library (a folder of .html, .md, .txt and .pd
    - "change the setup / defaults for X" → `researcher --setup X` (popup, saves the defaults, loads nothing).
    - `researcher --list` shows the sets, their size and saved defaults. Run it when the user's wording does not match a set name.
    - `CANCELLED` or `TIMEOUT` in the output → nothing was loaded; say so in one line and stop (don't re-run unasked).
-   - `NO POPUP` (no display, or for the Python version no GTK 4) → it loaded the saved defaults; mention it. `--no-popup` does the same on purpose (only when the user asks not to be asked).
+   - `NO POPUP` (no display) → it loaded the saved defaults; mention it. `--no-popup` does the same on purpose (only when the user asks not to be asked).
    - First use (no library set yet): a window asks for the research folder first. `LIBRARY SET: PATH` → the user chose it and it is saved in the config; the chooser follows in the same run, handle its output as usual.
    - `EMPTY LIBRARY` → the folder has no documents yet; tell the user to save or copy research (.html, .md, .txt, .pdf) into it, and stop.
    - `NO LIBRARY` or `CONFIG ERROR` → say what the message says; the fix is in `~/.config/researcher/config.toml` (`researcher --init PATH` writes a starter).

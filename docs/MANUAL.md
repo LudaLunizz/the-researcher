@@ -284,8 +284,6 @@ researcher --usage-send [--dry-run]     send the usage records not sent yet
 researcher --version                    version
 ```
 
-The original Python version (`skills/researcher/researcher.py`, Python 3.11 or newer, GTK 4 for its window) takes the same arguments, uses the same files and prints the same lines. The skill falls back to it when `researcher` is not on your PATH.
-
 ## 11. Output lines and exit codes
 
 The program prints one line per event; the skill reads them for Claude. There is no JSON mode; the lines have this shape:

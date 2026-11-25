@@ -13,7 +13,6 @@ use serde_json::{Map, Value, json};
 use crate::util::{self, chars, py_rstrip, py_splitlines, py_strip};
 
 /// Bump when `html_text`, `drop_comments`, `free_store_name`, `convert` or `squeeze` changes: every stored copy is made again.
-/// Shared with the Python version, which writes the same copies.
 pub const TEXT_VERSION: i64 = 5;
 
 fn re(p: &str) -> Regex {
@@ -339,7 +338,7 @@ pub fn store_name(d: &str) -> String {
     format!("{}.txt", d.replace('/', " - "))
 }
 
-/// FNV-1a (32 bit) of the id's UTF-8 bytes; the same number in the Python version.
+/// FNV-1a (32 bit) of the id's UTF-8 bytes.
 fn id_hash(d: &str) -> u32 {
     d.bytes().fold(0x811c_9dc5u32, |h, b| (h ^ u32::from(b)).wrapping_mul(0x0100_0193))
 }
@@ -361,7 +360,7 @@ fn free_store_name(d: &str, index: &Map<String, Value>) -> String {
     format!("{} ({:08x}).txt", &stem[..cut], id_hash(d))
 }
 
-/// Longest copy name in bytes; the Python version uses the same.
+/// Longest copy name in bytes.
 const LONGEST_NAME: usize = 200;
 
 /// Lazy {doc id: plain text}, kept as a persistent copy in the researcher's own folder.
@@ -606,7 +605,7 @@ mod tests {
             assert!(t.path("a - b").ends_with(&format!("a - b ({:08x}).txt", id_hash("a - b"))));
         }
         assert_eq!(id_hash("a - b"), 0xf055_1209);
-        assert_eq!(id_hash("é/x"), 0x1da2_3496); // pinned: the Python version must agree
+        assert_eq!(id_hash("é/x"), 0x1da2_3496); // pinned: a copy's name must not change between versions
     }
 
     #[test]

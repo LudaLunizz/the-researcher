@@ -10,7 +10,6 @@
 //! source changes; PDF and HTML are squeezed for tokens) and their paths are printed, so the
 //! skill can Read them in full. Nothing in the library is ever changed or moved.
 //!
-//! Same command line, files and exit codes as `skills/researcher/researcher.py`.
 
 mod bands;
 mod code;
