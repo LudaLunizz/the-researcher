@@ -15,6 +15,7 @@ use serde_json::{Map, Value, json};
 use std::collections::BTreeSet;
 
 use crate::library::{self, Choices, Config, ConfigError, Section, SetKind};
+use crate::marks;
 use crate::popup;
 use crate::usage::CHARS_PER_K;
 use crate::util::{self, chars, py_strip};
@@ -572,10 +573,28 @@ fn write_outputs(out_dir: &str, docs: &[(String, String, String)]) -> std::io::R
 }
 
 pub enum Action {
-    List { limit: usize },
-    Rename { id: String, name: String },
-    Resume { id: String },
-    Load { id: String },
+    List {
+        limit: usize,
+    },
+    Rename {
+        id: String,
+        name: String,
+    },
+    Resume {
+        id: String,
+    },
+    Load {
+        id: String,
+    },
+    /// Set a chat apart: `id` None = the chat that runs this.
+    Mark {
+        id: Option<String>,
+        note: String,
+    },
+    Unmark {
+        id: Option<String>,
+    },
+    Marked,
 }
 
 pub fn main(action: Action, cfg: &Config, cfg_path: &str, reg_path: &str, out_dir: &str) -> i32 {
@@ -637,6 +656,71 @@ pub fn main(action: Action, cfg: &Config, cfg_path: &str, reg_path: &str, out_di
                 }
                 return Ok(Some(0));
             }
+            Action::Mark { id, note } => {
+                let _ = save_registry(reg_path, &reg);
+                let (sid, open) = chat_to_mark(&reg, id.as_deref())?;
+                let path = marks::path_near(reg_path);
+                let again = marks::mark(&path, &sid, note).map_err(io)?;
+                let what = match sessions(&reg).get(&sid) {
+                    Some(rec) => chat_label(&sid, rec),
+                    None if open => format!("this chat ({sid})"),
+                    None => format!("({sid})"),
+                };
+                let note = marks::clean_note(note);
+                println!(
+                    "{} {what}{}",
+                    match (again, note.is_empty()) {
+                        (false, _) => "MARKED",
+                        (true, false) => "MARK UPDATED",
+                        (true, true) => "ALREADY MARKED",
+                    },
+                    if note.is_empty() { String::new() } else { format!(": {note}") }
+                );
+                println!("find it again: the Marked chip in /load-context, or `researcher --marked`");
+                return Ok(Some(0));
+            }
+            Action::Unmark { id } => {
+                let _ = save_registry(reg_path, &reg);
+                let (sid, open) = chat_to_mark(&reg, id.as_deref())?;
+                let what = match sessions(&reg).get(&sid) {
+                    Some(rec) => chat_label(&sid, rec),
+                    None if open => format!("this chat ({sid})"),
+                    None => format!("({sid})"),
+                };
+                if marks::unmark(&marks::path_near(reg_path), &sid).map_err(io)? {
+                    println!("UNMARKED {what}");
+                } else {
+                    println!("NOT MARKED {what}");
+                }
+                return Ok(Some(0));
+            }
+            Action::Marked => {
+                let _ = save_registry(reg_path, &reg);
+                let all = marks::load(&marks::path_near(reg_path));
+                if all.is_empty() {
+                    println!("no marked chats yet (in a chat: `researcher --mark \"note\"`)");
+                    return Ok(Some(0));
+                }
+                let mut items: Vec<(&String, &marks::Mark)> = all.iter().collect();
+                items.sort_by(|a, b| b.1.at.cmp(&a.1.at).then_with(|| a.0.cmp(b.0)));
+                println!("{} marked chats; newest mark first", items.len());
+                for (sid, m) in items {
+                    let note = if m.note.is_empty() { String::new() } else { format!("  [{}]", m.note) };
+                    match sessions(&reg).get(sid) {
+                        Some(rec) => println!(
+                            "{sid}  marked {:16}  active {:16}  {}{note}",
+                            m.at,
+                            when(rec),
+                            chat_label_short(rec)
+                        ),
+                        None => println!(
+                            "{sid}  marked {:16}  (not in the chat list: still open, or its transcript is gone){note}",
+                            m.at
+                        ),
+                    }
+                }
+                return Ok(Some(0));
+            }
             Action::List { .. } => {
                 let _ = save_registry(reg_path, &reg);
             }
@@ -689,6 +773,28 @@ fn shown_name(rec: &Value) -> String {
         Some(f) if rec.get("name_source").and_then(Value::as_str) != Some("manual") => f.to_string(),
         _ => rec_name(rec).to_string(),
     }
+}
+
+/// The chat a mark goes on: the one named (a full id or a prefix), else the chat that runs this
+/// (Claude Code tells its id; inside opencode it must be named). The bool: it is the running chat.
+fn chat_to_mark(reg: &Map<String, Value>, ident: Option<&str>) -> Result<(String, bool), ConfigError> {
+    if let Some(i) = ident.filter(|i| !py_strip(i).is_empty()) {
+        return find_session(reg, i).map(|s| (s, false));
+    }
+    let me = std::env::var("CLAUDE_CODE_SESSION_ID").unwrap_or_default().to_lowercase();
+    if me.is_empty() {
+        return Err(ConfigError(
+            "this chat's id is not known here (only Claude Code tells it); name the chat with --chat ID \
+             (`researcher --sessions` lists the ids)"
+                .into(),
+        ));
+    }
+    Ok((me, true))
+}
+
+/// A chat's name for the list of marks (what the picker shows).
+fn chat_label_short(rec: &Value) -> String {
+    format!("\"{}\"", shown_name(rec))
 }
 
 fn chat_label(sid: &str, rec: &Value) -> String {
@@ -892,6 +998,7 @@ pub fn tab(c: &Chats, ui_path: &str) -> popup::Tab {
     look.taken = c.presets.keys().cloned().collect();
     let map = sessions(&c.reg);
     let mut sizes = popup::Sizes::new();
+    let all_marks = marks::load(&marks::path_near(ui_path));
     for sid in &c.catalog {
         let rec = &map[sid];
         look.labels.insert(sid.clone(), shown_name(rec));
@@ -899,6 +1006,9 @@ pub fn tab(c: &Chats, ui_path: &str) -> popup::Tab {
             look.defaults.insert(sid.clone(), first.to_string());
         }
         look.groups.insert(sid.clone(), chat_folder(rec));
+        if let Some(m) = all_marks.get(sid) {
+            look.marks.insert(sid.clone(), m.note.clone());
+        }
         let when = crate::bands::parse_iso(&last_of(rec))
             .or_else(|| rec.get("mtime").and_then(Value::as_f64).map(|m| m as i64));
         if let Some(w) = when {
@@ -992,6 +1102,18 @@ pub fn finish(c: Chats, cfg: &Config, a: &ContextArgs, picks: Option<popup::TabP
         Some(t) => {
             if let Err(e) = crate::state::save_ui(a.ui_path, true, t.chip, t.by_time) {
                 println!("could not save the window settings to {}: {e}", a.ui_path);
+            }
+            if !t.marks.is_empty() {
+                match marks::apply(&marks::path_near(a.reg_path), &t.marks) {
+                    Ok(()) => {
+                        for (sid, on) in &t.marks {
+                            let what =
+                                sessions(&reg).get(sid).map_or_else(|| format!("({sid})"), |r| chat_label(sid, r));
+                            println!("{} {what}", if *on { "MARKED" } else { "UNMARKED" });
+                        }
+                    }
+                    Err(e) => println!("could not save the marks to {}: {e}", marks::path_near(a.reg_path)),
+                }
             }
             if !t.renames.is_empty() {
                 // renamed in the file as it is now: a rename another run saved meanwhile stays

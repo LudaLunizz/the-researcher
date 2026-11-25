@@ -14,6 +14,7 @@
 mod bands;
 mod code;
 mod library;
+mod marks;
 mod popup;
 mod sessions;
 mod state;
@@ -81,6 +82,18 @@ struct Args {
     /// a project profile: code, chats and research in one window, with presets; SET = the preset
     #[arg(long, value_name = "NAME")]
     profile: Option<String>,
+    /// set this chat apart ("marked"): it gets a Marked chip in the chat window; NOTE is optional
+    #[arg(long, value_name = "NOTE", num_args = 0..=1, default_missing_value = "")]
+    mark: Option<String>,
+    /// take the mark off this chat (or the one named by --chat)
+    #[arg(long)]
+    unmark: bool,
+    /// list the marked chats
+    #[arg(long)]
+    marked: bool,
+    /// with --mark / --unmark: the chat to use instead of the one running this (an id or a prefix)
+    #[arg(long, value_name = "ID")]
+    chat: Option<String>,
     /// sessions shown by --sessions
     #[arg(long, default_value_t = 30)]
     limit: usize,
@@ -487,6 +500,12 @@ fn run(args: Args) -> i32 {
         Some(sessions::Action::Resume { id: id.clone() })
     } else if let Some(id) = &args.session_load {
         Some(sessions::Action::Load { id: id.clone() })
+    } else if let Some(note) = &args.mark {
+        Some(sessions::Action::Mark { id: args.chat.clone(), note: note.clone() })
+    } else if args.unmark {
+        Some(sessions::Action::Unmark { id: args.chat.clone() })
+    } else if args.marked {
+        Some(sessions::Action::Marked)
     } else if args.sessions {
         Some(sessions::Action::List { limit: args.limit })
     } else {
@@ -1020,7 +1039,7 @@ fn profile_pick(name: &str, ticked: BTreeSet<String>, ui_path: &str, chats: bool
     let pick = popup::Pick { name: name.into(), ticked, remember: false, save_as: name.into(), title: None };
     // the window settings as saved: finishing the load saves them back unchanged
     let (chip, by_time) = state::ui(ui_path, chats);
-    TabPick { picks: vec![pick], renames: BTreeMap::new(), chip, by_time }
+    TabPick { picks: vec![pick], renames: BTreeMap::new(), marks: BTreeMap::new(), chip, by_time }
 }
 
 /// Research of a profile: the whole library in one section, nothing saved as a set default.

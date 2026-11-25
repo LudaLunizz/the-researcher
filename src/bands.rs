@@ -11,6 +11,8 @@ pub enum Chip {
     Week,
     Month,
     All,
+    /// Not a time: the chats the user marked (chats tab only).
+    Marked,
 }
 
 impl Chip {
@@ -22,6 +24,7 @@ impl Chip {
             Chip::Week => "Week",
             Chip::Month => "Month",
             Chip::All => "All",
+            Chip::Marked => "Marked",
         }
     }
 
@@ -32,11 +35,12 @@ impl Chip {
             Chip::Week => "week",
             Chip::Month => "month",
             Chip::All => "all",
+            Chip::Marked => "marked",
         }
     }
 
     pub fn from_key(k: &str) -> Option<Chip> {
-        Chip::EVERY.into_iter().find(|c| c.key() == k)
+        Chip::EVERY.into_iter().chain([Chip::Marked]).find(|c| c.key() == k)
     }
 
     /// True when `t` falls inside the chip: the last 24 hours, 7 days or 30 days (or always).
@@ -47,6 +51,7 @@ impl Chip {
             Chip::Week => age < TimeDelta::days(7),
             Chip::Month => age < TimeDelta::days(30),
             Chip::All => true,
+            Chip::Marked => false, // decided by the row's mark, not its time
         }
     }
 }
@@ -153,6 +158,8 @@ mod tests {
         assert!(!Chip::Month.holds(&now, &t("2026-10-20T10:00:00+01:00")));
         assert!(Chip::All.holds(&now, &t("2000-01-01T00:00:00Z")));
         assert_eq!(Chip::from_key("week"), Some(Chip::Week));
+        assert_eq!(Chip::from_key("marked"), Some(Chip::Marked));
+        assert!(!Chip::Marked.holds(&now, &t("2026-11-19T09:00:00+01:00"))); // a mark, not a time
         assert_eq!(Chip::from_key("x"), None);
         assert_eq!(parse_iso("2026-11-16T10:00:00Z"), Some(1_794_823_200));
         assert_eq!(parse_iso("nope"), None);

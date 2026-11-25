@@ -35,6 +35,8 @@ pub struct TabPick {
     pub picks: Vec<Pick>,
     /// Row id → new name ("" = back to the automatic name).
     pub renames: BTreeMap<String, String>,
+    /// Row id → marked (true) or unmarked (false) in this window (chats).
+    pub marks: BTreeMap<String, bool>,
     pub chip: Chip,
     pub by_time: bool,
 }
@@ -68,6 +70,8 @@ pub struct Look {
     pub titles: BTreeMap<String, String>,
     /// Preset names in use (a preset cannot be renamed onto one).
     pub taken: BTreeSet<String>,
+    /// Marked chats: row id → the note placed with the mark (may be empty).
+    pub marks: BTreeMap<String, String>,
     /// Chats instead of research documents.
     pub chats: bool,
     /// Source files of a project profile (no renaming, no Remember).
@@ -88,6 +92,7 @@ impl Default for Look {
             times: BTreeMap::new(),
             titles: BTreeMap::new(),
             taken: BTreeSet::new(),
+            marks: BTreeMap::new(),
             chats: false,
             code: false,
             no_remember: false,
@@ -233,6 +238,9 @@ struct Row {
     kept: bool,
     readable: bool,
     new: bool,
+    /// Set apart by the user (chats): found under the Marked chip.
+    marked: bool,
+    mark_note: String,
 }
 
 impl Row {
@@ -286,6 +294,8 @@ struct TabState {
     /// Some row has a time: the chips show.
     timed: bool,
     renames: BTreeMap<String, String>,
+    /// Marks placed or taken off in this window (applied when it closes with Load).
+    marks: BTreeMap<String, bool>,
     titles0: BTreeMap<String, String>,
     taken: BTreeSet<String>,
 }
@@ -314,6 +324,30 @@ impl TabState {
         let docs: BTreeMap<&String, Option<i64>> =
             self.sections.iter().flat_map(SectionState::rows).map(|r| (&r.doc, r.when)).collect();
         docs.values().filter(|w| chip == Chip::All || w.is_some_and(|w| chip.holds(now, &bands::local(w)))).count()
+    }
+
+    /// Chats with a mark (each id once).
+    fn marked_count(&self) -> usize {
+        self.sections
+            .iter()
+            .flat_map(SectionState::rows)
+            .filter(|r| r.marked)
+            .map(|r| &r.doc)
+            .collect::<BTreeSet<_>>()
+            .len()
+    }
+
+    /// Place or take off the mark of one chat in every section that lists it.
+    fn set_mark(&mut self, doc: &str, on: bool) {
+        for s in &mut self.sections {
+            for r in s.rows_mut().filter(|r| r.doc == doc) {
+                r.marked = on;
+                if !on {
+                    r.mark_note.clear();
+                }
+            }
+        }
+        self.marks.insert(doc.to_string(), on);
     }
 
     /// A chat preset name that cannot be saved, with the reason.
@@ -395,6 +429,8 @@ fn rows(docs: &[String], sec: &Section, sizes: &Sizes, look: &Look) -> Vec<Row> 
                 kept: readable && sec.ticked.contains(d),
                 readable,
                 new: sec.new.contains(d),
+                marked: look.marks.contains_key(d),
+                mark_note: look.marks.get(d).cloned().unwrap_or_default(),
             }
         })
         .collect()
@@ -414,6 +450,8 @@ struct Edit {
 struct Asked {
     start: Option<(String, String)>,
     commit: Option<(String, String)>,
+    /// A row's mark was clicked: its id and whether it is now marked.
+    mark: Option<(String, bool)>,
 }
 
 /// Everything a list of rows is drawn with.
@@ -444,7 +482,10 @@ impl View<'_> {
 /// A row shows under the time chip when its time falls in it, or when it is kept (ticked in
 /// this window): a ticked row the chip hid would still load, with no way to untick it.
 fn chip_shows(chip: Chip, now: &DateTime<Local>, r: &Row) -> bool {
-    chip == Chip::All || r.kept || r.when.is_some_and(|w| chip.holds(now, &bands::local(w)))
+    chip == Chip::All
+        || r.kept
+        || (chip == Chip::Marked && r.marked)
+        || r.when.is_some_and(|w| chip.holds(now, &bands::local(w)))
 }
 
 fn draw_rows(ui: &mut egui::Ui, rows: &mut [Row], v: &mut View, indent: f32) -> Asked {
@@ -503,8 +544,26 @@ fn draw_rows(ui: &mut egui::Ui, rows: &mut [Row], v: &mut View, indent: f32) -> 
                         asked.start = Some((r.doc.clone(), shown.clone()));
                     }
                 }
+                if v.chats {
+                    let star = if r.marked { "marked" } else { "mark" };
+                    let tip = if r.marked {
+                        "Take the mark off: this chat goes back among the others"
+                    } else {
+                        "Set this chat apart: it is found again under the Marked chip"
+                    };
+                    if ui.small_button(star).on_hover_text(tip).clicked() {
+                        asked.mark = Some((r.doc.clone(), !r.marked));
+                    }
+                }
                 let k = v.sizes.get(&r.doc).copied().unwrap_or(0) as f64 / CHARS_PER_K as f64;
                 ui.label(RichText::new(format!("~{k:.0}k")).small());
+                if r.marked && !r.mark_note.is_empty() {
+                    ui.label(
+                        RichText::new(format!("\"{}\"", r.mark_note))
+                            .small()
+                            .color(Color32::from_rgb(0xff, 0xcc, 0x33)),
+                    );
+                }
                 if !r.note.is_empty() {
                     ui.label(RichText::new(&r.note).small().weak());
                 }
@@ -577,6 +636,7 @@ impl App {
                         })
                         .collect(),
                     renames: t.renames.clone(),
+                    marks: t.marks.clone(),
                     chip: t.chip,
                     by_time: t.by_time,
                 })
@@ -754,6 +814,12 @@ impl eframe::App for App {
                             tab.chip = chip;
                         }
                     }
+                    if tab.chats {
+                        let text = format!("{} ({})", Chip::Marked.label(), tab.marked_count());
+                        if ui.selectable_label(tab.chip == Chip::Marked, text).clicked() {
+                            tab.chip = Chip::Marked;
+                        }
+                    }
                     ui.add_space(16.0);
                     ui.label("Group by:");
                     if ui.selectable_label(tab.by_time, "time").clicked() {
@@ -814,6 +880,7 @@ impl eframe::App for App {
         let setup = self.setup;
         let mut start: Option<(usize, String, String)> = None;
         let mut commit: Option<(usize, String, String)> = None;
+        let mut toggled: Option<(String, bool)> = None;
         egui::CentralPanel::default().frame(margin).show(ui, |ui| {
             let slot = &mut self.tabs[active];
             let Some(tab) = slot.state.as_mut() else {
@@ -931,6 +998,9 @@ impl eframe::App for App {
                         if let Some((doc, name)) = a.commit {
                             commit = Some((si, doc, name));
                         }
+                        if a.mark.is_some() {
+                            toggled = a.mark;
+                        }
                     }
                     if no_remember {
                         continue;
@@ -957,6 +1027,11 @@ impl eframe::App for App {
 
         if let Some((si, doc, buf)) = start {
             self.edit = Some(Edit { tab: active, sec: si, doc, buf, focus: true });
+        }
+        if let Some((doc, on)) = toggled
+            && let Some(t) = self.tabs[active].state.as_mut()
+        {
+            t.set_mark(&doc, on);
         }
         if let Some((_, doc, name)) = commit {
             if !doc.is_empty()
@@ -1036,6 +1111,7 @@ fn tab_state(t: &Tab) -> TabState {
         by_time: look.by_time,
         timed: !look.times.is_empty(),
         renames: BTreeMap::new(),
+        marks: BTreeMap::new(),
         titles0: look.titles.clone(),
         taken: look.taken.clone(),
     }
@@ -1116,6 +1192,8 @@ mod tab_tests {
             kept: *on,
             readable: true,
             new: false,
+            marked: false,
+            mark_note: String::new(),
         };
         TabState {
             chats: true,
@@ -1140,6 +1218,7 @@ mod tab_tests {
             by_time: true,
             timed: true,
             renames: BTreeMap::new(),
+            marks: BTreeMap::new(),
             titles0: BTreeMap::new(),
             taken: ["b".to_string()].into(),
         }
@@ -1331,6 +1410,54 @@ mod tab_tests {
         assert!(h.query_by_label("The sysmon thing").is_some(), "the unticked chat vanished");
     }
 
+    /// The Marked chip shows the set-apart chats whatever their age, a click on mark / marked
+    /// places or takes the mark off, and the changes come back with the picks.
+    #[test]
+    fn the_marked_chip_finds_marked_chats_and_marks_come_back() {
+        use egui_kittest::kittest::Queryable;
+        let old = Local::now().timestamp() - 3 * 86400;
+        let mut look = Look { chats: true, chip: Chip::Day, by_time: true, ..Look::default() };
+        look.labels.insert("chat-1".into(), "The long refactor".into());
+        look.labels.insert("chat-2".into(), "Some other chat".into());
+        look.times.insert("chat-1".into(), old);
+        look.times.insert("chat-2".into(), old);
+        look.marks.insert("chat-1".into(), "days of work".into());
+        let sizes = [("chat-1".to_string(), 2400), ("chat-2".to_string(), 2400)].into();
+        let chats = Tab { sections: vec![section("default", &["chat-1", "chat-2"], &[])], sizes, look };
+        let result = Arc::new(Mutex::new(None));
+        let app =
+            new_app(vec![TabSlot::Ready(Box::new(chats))], 0, false, "researcher --context", None, result.clone());
+        let mut h = egui_kittest::Harness::builder().with_size([900.0, 800.0]).build_eframe(|_| app);
+        h.run_steps(5);
+        // the Day chip hides both 3-day-old chats; Marked finds the marked one
+        assert!(h.query_by_label_contains("The long refactor").is_none());
+        h.get_by_label("Marked (1)").click();
+        h.run_steps(3);
+        assert!(h.query_by_label_contains("The long refactor").is_some(), "the marked chat did not show");
+        assert!(h.query_by_label_contains("days of work").is_some(), "its note did not show");
+        assert!(h.query_by_label_contains("Some other chat").is_none(), "an unmarked chat showed");
+        // take the mark off, then (under All) place one on the other chat and tick it
+        h.get_by_label("marked").click();
+        h.run_steps(3);
+        assert!(h.query_by_label("Marked (0)").is_some());
+        h.get_by_label("All (2)").click();
+        h.run_steps(3);
+        h.get_all_by_label("mark").last().expect("a mark button").click(); // the second row
+        h.run_steps(3);
+        assert!(h.query_by_label("Marked (1)").is_some());
+        h.get_by_label("Some other chat").click();
+        h.run_steps(3);
+        h.get_by_label("Load 1 chats").click();
+        h.run_steps(3);
+        match result.lock().unwrap().take() {
+            Some(Outcome::Picked(tabs, _)) => {
+                let t = tabs.into_iter().next().unwrap().unwrap();
+                assert_eq!(t.marks, BTreeMap::from([("chat-1".to_string(), false), ("chat-2".to_string(), true)]));
+            }
+            _ => panic!("the window did not load"),
+        }
+    }
+
     /// A profile preset ticks every tab at once and loads the waiting Chats tab it needs.
     #[test]
     fn a_profile_preset_ticks_all_tabs_and_loads_what_it_needs() {
@@ -1408,6 +1535,8 @@ mod tab_tests {
             kept: false,
             readable: true,
             new: false,
+            marked: false,
+            mark_note: String::new(),
         };
         assert_eq!(r.shown(&renames, true), "Saved");
         renames.insert("rust/linux".to_string(), "New".to_string());

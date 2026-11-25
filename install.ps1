@@ -8,7 +8,7 @@
 #    (or uses the .exe lying next to this script) and checks the SHA-256.
 # 2. Puts it in %LOCALAPPDATA%\Programs\researcher\researcher.exe and adds that folder to your
 #    user PATH (no admin rights needed).
-# 3. Copies the Claude Code skills (researcher, load-context) of the same version into
+# 3. Copies the Claude Code skills (researcher, load-context, mark) of the same version into
 #    %USERPROFILE%\.claude\skills. -NoSkills skips this. Your config and research are not touched.
 [CmdletBinding()]
 param(
@@ -89,7 +89,7 @@ try {
         $Root = Get-ChildItem -LiteralPath $Src -Directory | Select-Object -First 1
         $Skills = Join-Path $env:USERPROFILE ".claude\skills"
         New-Item -ItemType Directory -Force -Path $Skills | Out-Null
-        foreach ($s in "researcher", "load-context") {
+        foreach ($s in "researcher", "load-context", "mark") {
             $from = Join-Path $Root.FullName "skills\$s"
             $to = Join-Path $Skills $s
             if (Test-Path -LiteralPath $to) {
