@@ -92,6 +92,10 @@ try {
         foreach ($s in "researcher", "load-context", "mark") {
             $from = Join-Path $Root.FullName "skills\$s"
             $to = Join-Path $Skills $s
+            if (-not (Test-Path -LiteralPath $from)) {
+                # an older release without this skill: keep what is installed
+                continue
+            }
             if (Test-Path -LiteralPath $to) {
                 $item = Get-Item -LiteralPath $to -Force
                 if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) {

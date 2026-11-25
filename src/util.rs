@@ -193,6 +193,8 @@ pub fn write_atomic(path: &str, data: &[u8]) -> io::Result<()> {
         if let Some(p) = perms {
             let _ = f.set_permissions(p);
         }
+        // on disk before the rename, so a crash can not leave an empty file behind (XFS, exFAT)
+        let _ = f.sync_all();
     }
     fs::rename(&tmp, path).inspect_err(|_| {
         let _ = fs::remove_file(&tmp);

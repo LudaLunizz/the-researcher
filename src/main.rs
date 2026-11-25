@@ -1091,7 +1091,12 @@ fn load_profile(args: &Args, name: &str, cfg_path: &str, state_path: &str) -> i3
             return 6;
         }
     };
-    let pcfg = cfg.get("profiles").and_then(|p| p.get(&name)).and_then(toml::Value::as_table);
+    // the name is lowercased; the config may spell it [profiles.MyApp]
+    let pcfg = cfg
+        .get("profiles")
+        .and_then(toml::Value::as_table)
+        .and_then(|t| t.get(&name).or_else(|| t.iter().find(|(k, _)| k.to_lowercase() == name).map(|(_, v)| v)))
+        .and_then(toml::Value::as_table);
     let root = match pcfg.and_then(|p| p.get("root")) {
         None => None,
         Some(toml::Value::String(r)) => Some(util::user_path(r)),
@@ -1322,14 +1327,26 @@ fn load_profile(args: &Args, name: &str, cfg_path: &str, state_path: &str) -> i3
                 _ => 0,
             },
             "chats" => match (chats.take(), chat_pick.take()) {
-                (Some(c), Some(p)) if p.picks.iter().any(|p| !p.ticked.is_empty()) => {
+                // marks and names changed with nothing ticked are saved too (finish loads nothing then)
+                (Some(c), Some(p))
+                    if p.picks.iter().any(|p| !p.ticked.is_empty()) || !p.marks.is_empty() || !p.renames.is_empty() =>
+                {
                     sessions::finish(c, &cfg, &cargs, Some(p))
+                }
+                // chats were picked but could not be read: say so, do not report success
+                (None, Some(p)) if p.picks.iter().any(|p| !p.ticked.is_empty()) => {
+                    println!("NOT LOADED: profile {name}: the chats could not be read");
+                    6
                 }
                 _ => 0,
             },
             _ => match (research.take(), research_pick.take()) {
                 (Some(r), Some(p)) if p.picks.iter().any(|p| !p.ticked.is_empty()) => {
                     research_finish(r, Some(p), false, cfg_path, state_path, &names_path, &ui_path)
+                }
+                (None, Some(p)) if p.picks.iter().any(|p| !p.ticked.is_empty()) => {
+                    println!("NOT LOADED: profile {name}: the research library could not be read");
+                    6
                 }
                 _ => 0,
             },

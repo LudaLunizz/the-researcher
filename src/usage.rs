@@ -83,13 +83,26 @@ pub fn rotate_if_big(sharing_on: bool) {
         if fs::metadata(usage_file())?.len() <= LOG_MAX_BYTES {
             return Ok(());
         }
-        let lines = fs::read_to_string(usage_file())?.lines().count();
-        let sent = fs::read_to_string(sent_file()).ok().and_then(|s| util::py_strip(&s).parse::<usize>().ok());
-        if sharing_on && sent.unwrap_or(0) < base() + lines {
-            return Ok(());
+        if sharing_on {
+            // the last record that can be sent: a cut-off or unknown last line is never sent, so
+            // it must not keep the log from rotating
+            let text = fs::read_to_string(usage_file())?;
+            let last = text
+                .lines()
+                .enumerate()
+                .filter(|(_, l)| serde_json::from_str::<Value>(l).is_ok_and(|r| known_version(&r)))
+                .last()
+                .map_or(0, |(i, _)| i + 1);
+            let sent = fs::read_to_string(sent_file()).ok().and_then(|s| util::py_strip(&s).parse::<usize>().ok());
+            if sent.unwrap_or(0) < base() + last {
+                return Ok(());
+            }
         }
+        let base_now = base();
         fs::rename(usage_file(), old_log_file())?;
-        util::write_atomic(&base_file(), format!("{}\n", base() + lines).as_bytes())
+        // counted after the move: a load that wrote a line meanwhile is in the moved file too
+        let lines = fs::read_to_string(old_log_file())?.lines().count();
+        util::write_atomic(&base_file(), format!("{}\n", base_now + lines).as_bytes())
     })();
 }
 
@@ -188,8 +201,21 @@ fn install_id() -> std::io::Result<String> {
     getrandom::fill(&mut bytes).map_err(|e| std::io::Error::other(e.to_string()))?;
     let val: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
     util::private_dir(&data_home())?;
-    util::write_atomic(&path, format!("{val}\n").as_bytes())?;
-    Ok(val)
+    // made only if no other load made it first (two loads at once on first use): then use theirs
+    let tmp = format!("{path}.{}.tmp", std::process::id());
+    fs::write(&tmp, format!("{val}\n"))?;
+    let made = fs::hard_link(&tmp, &path);
+    let _ = fs::remove_file(&tmp);
+    match made {
+        Ok(()) => Ok(val),
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => match fs::read_to_string(&path) {
+            Ok(s) if util::py_strip(&s).len() == 16 => Ok(util::py_strip(&s).to_string()),
+            // a broken id file: replace it
+            _ => util::write_atomic(&path, format!("{val}\n").as_bytes()).map(|()| val),
+        },
+        // no hard links here (some network or FAT drives): write it as before
+        Err(_) => util::write_atomic(&path, format!("{val}\n").as_bytes()).map(|()| val),
+    }
 }
 
 fn format_of(path: &str) -> &'static str {
@@ -473,18 +499,30 @@ pub fn send(url: &str, recs: &[Value]) -> Result<Sent, (Sent, String)> {
                 break;
             }
             let err = reply.get("error").and_then(Value::as_str).unwrap_or("").to_string();
-            // "record N: ..." names the one record the receiver refused: skip it, send the rest
-            let bad = err
-                .strip_prefix("record ")
-                .and_then(|r| r.split(':').next())
-                .and_then(|n| n.parse::<usize>().ok())
-                .filter(|n| status == 400 && *n < left.len());
-            match bad {
-                Some(n) => {
-                    left.remove(n);
-                    done.refused += 1;
+            // `bad` lists every record the receiver refused (an older receiver only names the
+            // first, "record N: ..."): skip those, send the rest
+            let mut bad: Vec<usize> = reply
+                .get("bad")
+                .and_then(Value::as_array)
+                .map(|a| a.iter().filter_map(Value::as_u64).filter_map(|n| usize::try_from(n).ok()).collect())
+                .unwrap_or_default();
+            if bad.is_empty()
+                && let Some(n) =
+                    err.strip_prefix("record ").and_then(|r| r.split(':').next()).and_then(|n| n.parse::<usize>().ok())
+            {
+                bad.push(n);
+            }
+            bad.sort_unstable();
+            bad.dedup();
+            bad.retain(|n| *n < left.len());
+            match status {
+                400 if !bad.is_empty() => {
+                    for n in bad.iter().rev() {
+                        left.remove(*n);
+                    }
+                    done.refused += bad.len();
                 }
-                None => {
+                _ => {
                     let why = if err.is_empty() { util::py_strip(&text).chars().take(200).collect() } else { err };
                     return Err((done, format!("HTTP {status}: {why}")));
                 }

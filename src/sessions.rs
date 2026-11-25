@@ -120,6 +120,13 @@ fn message_text(e: &Map<String, Value>) -> String {
 }
 
 static PASTE_TAG: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"</?pasted_content[^>]*>").unwrap());
+/// The tags Claude Code wraps its own text in when it stores it as a user turn (slash commands,
+/// `!` shell lines and their output, background-task notices). A prompt that only starts with
+/// `<` (pasted HTML or XML, a log line) is the user's own and stays.
+static TOOL_TEXT: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"^<(command-|local-command-|bash-|task-notification|system-reminder|user-memory-input|user-prompt-submit-hook)")
+        .unwrap()
+});
 
 /// The user's own prompt of an entry, or "" (tool results, meta and system text, commands).
 fn real_prompt(e: &Map<String, Value>) -> String {
@@ -131,7 +138,7 @@ fn real_prompt(e: &Map<String, Value>) -> String {
     // a large paste is the user's own prompt, wrapped in <pasted_content id="..."> tags
     let text = PASTE_TAG.replace_all(&message_text(e), "").into_owned();
     let text = py_strip(&text);
-    if text.is_empty() || text.starts_with('<') { String::new() } else { text.to_string() }
+    if text.is_empty() || TOOL_TEXT.is_match(text) { String::new() } else { text.to_string() }
 }
 
 #[derive(Default)]
@@ -512,7 +519,16 @@ fn when(rec: &Value) -> String {
         .filter_map(|k| rec.get(*k).and_then(Value::as_str))
         .find(|t| !t.is_empty())
         .unwrap_or("");
-    util::take_chars(t, 16).replace('T', " ")
+    local_time(t)
+}
+
+/// A stored UTC time as local `YYYY-MM-DD HH:MM` (as the marks and the window show it); a time
+/// that does not parse is shown as it is.
+fn local_time(t: &str) -> String {
+    match crate::bands::parse_iso(t) {
+        Some(secs) => crate::bands::local(secs).format("%Y-%m-%d %H:%M").to_string(),
+        None => util::take_chars(t, 16).replace('T', " "),
+    }
 }
 
 fn session_text(sid: &str, rec: &Value, entries: &[Map<String, Value>]) -> String {
@@ -522,7 +538,7 @@ fn session_text(sid: &str, rec: &Value, entries: &[Map<String, Value>]) -> Strin
         format!("SESSION: {}", rec_name(rec)),
         format!("SESSION ID: {sid}"),
         format!("PROJECT FOLDER: {folder}"),
-        format!("LAST ACTIVE: {}", util::take_chars(&get("last"), 16).replace('T', " ")),
+        format!("LAST ACTIVE: {}", local_time(&get("last"))),
         String::new(),
     ];
     for e in entries {
@@ -622,7 +638,7 @@ pub fn main(action: Action, cfg: &Config, cfg_path: &str, reg_path: &str, out_di
                 let sid = find_session(&reg, id)?;
                 let rec = &sessions(&reg)[&sid];
                 println!("SESSION {}", label(&sid, rec));
-                let cmd = if s(rec.as_object().expect("record"), "source") == Some("opencode") {
+                let cmd = if rec.get("source").and_then(Value::as_str) == Some("opencode") {
                     format!("opencode -s {sid}")
                 } else {
                     format!("claude --resume {sid}")
@@ -1057,16 +1073,31 @@ fn set_name(reg: &mut Map<String, Value>, sid: &str, name: &str) {
 }
 
 /// Put the remembered picks into the presets (a new name moves the ticks: the old name goes).
-/// Returns true when something changed.
-fn save_presets(presets: &mut Choices, picks: &[popup::Pick], catalog: &[String], setup: bool) -> bool {
+/// `away`: a saved chat the window could not show (its drive is not mounted, or it is the running
+/// chat); it keeps its tick, as the user could not untick it. Returns true when something changed.
+fn save_presets(
+    presets: &mut Choices,
+    picks: &[popup::Pick],
+    catalog: &[String],
+    setup: bool,
+    away: &dyn Fn(&String) -> bool,
+) -> bool {
     let mut saved_any = false;
+    let in_view: BTreeSet<&String> = catalog.iter().collect();
     for p in picks.iter().filter(|p| p.remember || setup) {
-        let selected: Vec<&String> = catalog.iter().filter(|d| p.ticked.contains(*d)).collect();
+        let old = presets.get(&p.name);
+        let kept = |key: &str| -> Vec<String> {
+            str_set(old, key).into_iter().filter(|d| !in_view.contains(d) && away(d)).collect()
+        };
+        let mut selected: Vec<String> = catalog.iter().filter(|d| p.ticked.contains(*d)).cloned().collect();
+        selected.extend(kept("selected"));
+        let mut known: Vec<String> = catalog.to_vec();
+        known.extend(kept("known"));
         let to = if p.save_as.is_empty() { p.name.clone() } else { p.save_as.clone() };
         if to != p.name && presets.remove(&p.name).is_some() {
             println!("RENAMED context preset {} to {to}", p.name);
         }
-        presets.insert(to.clone(), json!({"selected": selected, "known": catalog}));
+        presets.insert(to.clone(), json!({"selected": selected, "known": known}));
         println!("SAVED context preset {to}: {} of {} chats", p.ticked.len(), catalog.len());
         saved_any = true;
     }
@@ -1077,6 +1108,10 @@ fn save_presets(presets: &mut Choices, picks: &[popup::Pick], catalog: &[String]
 /// code.
 pub fn finish(c: Chats, cfg: &Config, a: &ContextArgs, picks: Option<popup::TabPick>) -> i32 {
     let Chats { mut presets, names, mut reg, catalog, secs, secondary } = c;
+    // marks or names changed in a tab where no chat was ticked: save those, load nothing
+    let edits_only = picks
+        .as_ref()
+        .is_some_and(|t| (!t.marks.is_empty() || !t.renames.is_empty()) && t.picks.iter().all(|p| p.ticked.is_empty()));
     let unsaved: Vec<&str> = names.iter().filter(|n| !presets.contains_key(*n)).map(String::as_str).collect();
     if picks.is_none() && !unsaved.is_empty() {
         if !secondary {
@@ -1103,7 +1138,9 @@ pub fn finish(c: Chats, cfg: &Config, a: &ContextArgs, picks: Option<popup::TabP
     let gone = library::dedupe(saved.into_iter().filter(|d| !all.contains(d) && !on_disk(d)));
     let picks = match picks {
         Some(t) => {
-            if let Err(e) = crate::state::save_ui(a.ui_path, true, t.chip, t.by_time) {
+            // a load window always opens on All: only the setup window changes the saved chip
+            let chip = if a.setup { t.chip } else { crate::state::ui(a.ui_path, true).0 };
+            if let Err(e) = crate::state::save_ui(a.ui_path, true, chip, t.by_time) {
                 println!("could not save the window settings to {}: {e}", a.ui_path);
             }
             if !t.marks.is_empty() {
@@ -1143,14 +1180,22 @@ pub fn finish(c: Chats, cfg: &Config, a: &ContextArgs, picks: Option<popup::TabP
             })
             .collect(),
     };
-    if secondary && picks.iter().all(|p| p.ticked.is_empty()) {
+    if (secondary || edits_only) && picks.iter().all(|p| p.ticked.is_empty()) {
         return 0; // the other tab, left alone
     }
 
     if picks.iter().any(|p| p.remember || a.setup) {
         presets = library::load_choices(a.presets_path); // a preset another run saved meanwhile stays
     }
-    let saved_any = save_presets(&mut presets, &picks, &catalog, a.setup);
+    // a chat whose folder is not there (an unmounted drive) or whose file still is (the running
+    // chat) is away, not deleted
+    let away = |d: &String| {
+        sessions(&reg).get(d).and_then(|r| r.get("file")).and_then(Value::as_str).is_some_and(|f| {
+            let f = std::path::Path::new(f);
+            f.is_file() || f.parent().is_some_and(|dir| !dir.is_dir())
+        })
+    };
+    let saved_any = save_presets(&mut presets, &picks, &catalog, a.setup, &away);
     if saved_any && let Err(e) = library::save_choices(a.presets_path, &presets) {
         println!("could not save the presets to {}: {e}", a.presets_path);
     }
@@ -1212,6 +1257,13 @@ mod tests {
         let summary = e(json!({"type": "user", "isCompactSummary": true, "message": {"content": "This session is"}}));
         assert_eq!(real_prompt(&summary), "");
         assert_eq!(real_prompt(&e(json!({"type": "user", "message": {"content": "<command-name>x"}}))), "");
+        let tool = |t: &str| real_prompt(&e(json!({"type": "user", "message": {"content": t}})));
+        for t in ["<task-notification>done", "<local-command-stdout>ok", "<bash-input>ls", "<system-reminder>x"] {
+            assert_eq!(tool(t), "", "{t}");
+        }
+        // the user's own pasted HTML or log line is a prompt
+        assert_eq!(tool("<!DOCTYPE html><p>fix this page"), "<!DOCTYPE html><p>fix this page");
+        assert_eq!(tool("<error> disk full, why?"), "<error> disk full, why?");
     }
 
     #[test]
@@ -1235,13 +1287,33 @@ mod tests {
             title: None,
         };
         let catalog = ["a".to_string(), "b".to_string()];
-        assert!(!save_presets(&mut presets, &[pick("old", "new", false)], &catalog, false)); // not remembered
+        let none = |_: &String| false;
+        assert!(!save_presets(&mut presets, &[pick("old", "new", false)], &catalog, false, &none)); // not remembered
         assert!(presets.contains_key("old"));
-        assert!(save_presets(&mut presets, &[pick("old", "new", true)], &catalog, false));
+        assert!(save_presets(&mut presets, &[pick("old", "new", true)], &catalog, false, &none));
         assert!(!presets.contains_key("old"));
         assert_eq!(presets["new"]["selected"], serde_json::json!(["b"]));
         assert!(presets.contains_key("keep"));
-        assert!(save_presets(&mut presets, &[pick("fresh", "fresh", true)], &catalog, false));
+        assert!(save_presets(&mut presets, &[pick("fresh", "fresh", true)], &catalog, false, &none));
         assert_eq!(presets["fresh"]["known"], serde_json::json!(["a", "b"]));
+    }
+
+    #[test]
+    fn a_chat_out_of_view_keeps_its_tick() {
+        let mut presets: Choices =
+            serde_json::from_str(r#"{"p": {"selected": ["a", "far", "gone"], "known": ["a", "far", "gone"]}}"#)
+                .unwrap();
+        let pick = popup::Pick {
+            name: "p".into(),
+            ticked: ["b".to_string()].into(),
+            remember: true,
+            save_as: "p".into(),
+            title: None,
+        };
+        let catalog = ["a".to_string(), "b".to_string()];
+        let away = |d: &String| d == "far"; // on a drive that is not mounted; "gone" was deleted
+        assert!(save_presets(&mut presets, &[pick], &catalog, false, &away));
+        assert_eq!(presets["p"]["selected"], serde_json::json!(["b", "far"]));
+        assert_eq!(presets["p"]["known"], serde_json::json!(["a", "b", "far"]));
     }
 }

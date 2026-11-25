@@ -308,6 +308,8 @@ struct TabState {
     renames: BTreeMap<String, String>,
     /// Marks placed or taken off in this window (applied when it closes with Load).
     marks: BTreeMap<String, bool>,
+    /// The chats that were marked when the window opened (a mark put back as it was is no change).
+    marked0: BTreeSet<String>,
     titles0: BTreeMap<String, String>,
     taken: BTreeSet<String>,
 }
@@ -370,7 +372,11 @@ impl TabState {
                 }
             }
         }
-        self.marks.insert(doc.to_string(), on);
+        if self.marked0.contains(doc) == on {
+            self.marks.remove(doc); // back as it was when the window opened
+        } else {
+            self.marks.insert(doc.to_string(), on);
+        }
     }
 
     /// A chat preset name that cannot be saved, with the reason.
@@ -1162,6 +1168,7 @@ fn tab_state(t: &Tab) -> TabState {
         topic: None,
         renames: BTreeMap::new(),
         marks: BTreeMap::new(),
+        marked0: look.marks.keys().cloned().collect(),
         titles0: look.titles.clone(),
         taken: look.taken.clone(),
     }
@@ -1271,6 +1278,7 @@ mod tab_tests {
             timed: true,
             renames: BTreeMap::new(),
             marks: BTreeMap::new(),
+            marked0: BTreeSet::new(),
             titles0: BTreeMap::new(),
             taken: ["b".to_string()].into(),
         }
