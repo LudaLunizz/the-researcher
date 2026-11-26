@@ -5,7 +5,7 @@ use super::{
     find_session, load_registry, read_transcript, rec_name, save_registry, scan_sessions, session_text, sessions,
     set_name, settings, write_outputs,
 };
-use crate::kinds::Role;
+use crate::kinds::{Mode, Role};
 use crate::library::{self, Choices, Config, ConfigError, Section, SetKind};
 use crate::marks;
 use crate::popup;
@@ -125,7 +125,8 @@ pub(super) fn str_set(rec: Option<&Value>, key: &str) -> BTreeSet<String> {
 /// since the preset was saved show NEW but are never ticked on their own, and Remember is only
 /// pre-ticked on first use (new chats come all the time; a one-off load must not replace the
 /// preset).
-pub(super) fn chat_sections(names: &[String], catalog: &[String], presets: &Choices, setup: bool) -> Vec<Section> {
+pub(super) fn chat_sections(names: &[String], catalog: &[String], presets: &Choices, mode: Mode) -> Vec<Section> {
+    let setup = mode.is_setup();
     names
         .iter()
         .map(|n| {
@@ -155,7 +156,7 @@ pub(super) fn chat_sections(names: &[String], catalog: &[String], presets: &Choi
 
 pub(crate) struct ContextArgs<'a> {
     pub names: &'a [String],
-    pub setup: bool,
+    pub mode: Mode,
     pub list: bool,
     pub reg_path: &'a Path,
     pub presets_path: &'a Path,
@@ -252,7 +253,7 @@ pub(crate) fn prep(cfg: &Config, a: &ContextArgs, role: Role) -> Result<Chats, u
         }
         return Err(util::Exit(0));
     }
-    let mut secs = chat_sections(&names, &catalog, &presets, a.setup);
+    let mut secs = chat_sections(&names, &catalog, &presets, a.mode);
     if secondary {
         for s in &mut secs {
             s.remember = false; // a second tab never saves a preset unless the user asks
@@ -264,7 +265,8 @@ pub(crate) fn prep(cfg: &Config, a: &ContextArgs, role: Role) -> Result<Chats, u
 /// The popup tab of the chats.
 /// `setup`: the preset window, which shows the saved ticks; a load window always opens on All
 /// with nothing ticked and every chat in view (the grouping is remembered).
-pub(crate) fn tab(c: &Chats, ui_path: &Path, setup: bool) -> popup::Tab {
+pub(crate) fn tab(c: &Chats, ui_path: &Path, mode: Mode) -> popup::Tab {
+    let setup = mode.is_setup();
     let (chip, by_time) = crate::state::ui(ui_path, true);
     let chip = if setup { chip } else { crate::bands::Chip::All };
     let mut look = popup::Look { chats: true, chip, by_time, start_empty: !setup, ..popup::Look::default() };
@@ -362,7 +364,7 @@ pub(crate) fn finish(c: Chats, cfg: &Config, a: &ContextArgs, picks: Option<popu
     let picks = match picks {
         Some(t) => {
             // a load window always opens on All: only the setup window changes the saved chip
-            let chip = if a.setup { t.chip } else { crate::state::ui(a.ui_path, true).0 };
+            let chip = if a.mode.is_setup() { t.chip } else { crate::state::ui(a.ui_path, true).0 };
             if let Err(e) = crate::state::save_ui(a.ui_path, true, chip, t.by_time) {
                 println!("could not save the window settings to {}: {e}", a.ui_path.display());
             }
@@ -407,7 +409,7 @@ pub(crate) fn finish(c: Chats, cfg: &Config, a: &ContextArgs, picks: Option<popu
         return 0; // the other tab, left alone
     }
 
-    if picks.iter().any(|p| p.remember || a.setup) {
+    if picks.iter().any(|p| p.remember || a.mode.is_setup()) {
         presets = library::load_choices(a.presets_path); // a preset another run saved meanwhile stays
     }
     // a chat whose folder is not there (an unmounted drive) or whose file still is (the running
@@ -418,11 +420,11 @@ pub(crate) fn finish(c: Chats, cfg: &Config, a: &ContextArgs, picks: Option<popu
             f.is_file() || f.parent().is_some_and(|dir| !dir.is_dir())
         })
     };
-    let saved_any = save_presets(&mut presets, &picks, &catalog, a.setup, &away);
+    let saved_any = save_presets(&mut presets, &picks, &catalog, a.mode.is_setup(), &away);
     if saved_any && let Err(e) = library::save_choices(a.presets_path, &presets) {
         println!("could not save the presets to {}: {e}", a.presets_path.display());
     }
-    if a.setup {
+    if a.mode.is_setup() {
         println!("setup only: nothing loaded");
         return 0;
     }

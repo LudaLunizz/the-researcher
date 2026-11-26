@@ -30,6 +30,7 @@ mod tab_tests {
     use std::time::{Duration, Instant};
 
     use crate::bands::Chip;
+    use crate::kinds::Mode;
     use crate::library::{Section, SetKind};
 
     use super::app::new_app;
@@ -237,7 +238,7 @@ mod tab_tests {
         };
         let tabs = vec![TabSlot::Later { chats: true, code: false, load }, TabSlot::Ready(Box::new(research))];
         let result = Arc::new(Mutex::new(None));
-        let app = new_app(tabs, 1, false, "researcher rust", None, Arc::clone(&result));
+        let app = new_app(tabs, 1, Mode::Load, "researcher rust", None, Arc::clone(&result));
         let mut h = egui_kittest::Harness::builder().with_size([760.0, 800.0]).build_eframe(|_| app);
         h.run_steps(10);
         // opened on Research: its row shows, the Chats tab waits and its loader has not run
@@ -279,7 +280,7 @@ mod tab_tests {
         let sizes = [("chat-1".to_string(), 2400), ("chat-2".to_string(), 2400)].into(); // a size = readable
         let chats = Tab { sections: vec![sec], sizes, look };
         let result = Arc::new(Mutex::new(None));
-        let app = new_app(vec![TabSlot::Ready(Box::new(chats))], 0, false, "researcher --context", None, result);
+        let app = new_app(vec![TabSlot::Ready(Box::new(chats))], 0, Mode::Load, "researcher --context", None, result);
         let mut h = egui_kittest::Harness::builder().with_size([760.0, 800.0]).build_eframe(|_| app);
         h.run_steps(5);
         h.get_by_label("Select shown").click();
@@ -304,7 +305,7 @@ mod tab_tests {
         let sizes = [("chat-1".to_string(), 2400), ("chat-2".to_string(), 2400)].into();
         let chats = Tab { sections: vec![sec], sizes, look };
         let result = Arc::new(Mutex::new(None));
-        let app = new_app(vec![TabSlot::Ready(Box::new(chats))], 0, false, "researcher --context", None, result);
+        let app = new_app(vec![TabSlot::Ready(Box::new(chats))], 0, Mode::Load, "researcher --context", None, result);
         let mut h = egui_kittest::Harness::builder().with_size([760.0, 800.0]).build_eframe(|_| app);
         h.run_steps(5);
         assert!(h.query_by_label("Load 1 chats").is_some());
@@ -331,7 +332,7 @@ mod tab_tests {
         let chats = Tab { sections: vec![section("default", &["chat-1", "chat-2"], &[])], sizes, look };
         let result = Arc::new(Mutex::new(None));
         let app =
-            new_app(vec![TabSlot::Ready(Box::new(chats))], 0, false, "researcher --context", None, result.clone());
+            new_app(vec![TabSlot::Ready(Box::new(chats))], 0, Mode::Load, "researcher --context", None, result.clone());
         let mut h = egui_kittest::Harness::builder().with_size([900.0, 800.0]).build_eframe(|_| app);
         h.run_steps(5);
         // the Day chip hides both 3-day-old chats; Marked finds the marked one
@@ -393,7 +394,7 @@ mod tab_tests {
         };
         let tabs = vec![TabSlot::Ready(Box::new(code)), TabSlot::Later { chats: true, code: false, load }];
         let result = Arc::new(Mutex::new(None));
-        let app = new_app(tabs, 0, false, "researcher --profile app", Some(profile), Arc::clone(&result));
+        let app = new_app(tabs, 0, Mode::Load, "researcher --profile app", Some(profile), Arc::clone(&result));
         let mut h = egui_kittest::Harness::builder().with_size([760.0, 800.0]).build_eframe(|_| app);
         h.run_steps(5);
         assert!(h.query_by_label("Code (0 ticked)").is_some());
