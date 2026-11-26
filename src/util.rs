@@ -191,6 +191,9 @@ pub(crate) fn split_ext(name: &str) -> (&str, &str) {
 
 /// Write a file through a temporary name and a rename, so a reader never sees half of it. The
 /// temporary name holds the process id: two runs at once never write into the same one.
+///
+/// # Errors
+/// The I/O error from writing the temporary file or renaming it over `path`.
 pub(crate) fn write_atomic(path: &str, data: &[u8]) -> io::Result<()> {
     // a symlinked file (dotfiles) stays a link: write where it points, and keep its permissions
     let path = &fs::canonicalize(path).map_or_else(|_| path.to_string(), |p| p.to_string_lossy().into_owned());
@@ -224,6 +227,9 @@ pub(crate) fn set_aside(path: &str) {
 
 /// A folder only this user can open (0700 on Unix), made with its missing parents. A folder that
 /// already exists keeps its permissions: it may be one the user picked (`--out`, `text_dir`).
+///
+/// # Errors
+/// The I/O error when the folder can not be made or its mode can not be set.
 pub(crate) fn private_dir(path: &str) -> io::Result<()> {
     #[cfg(unix)]
     {
@@ -261,6 +267,9 @@ pub(crate) fn inside(path: &str, root: &Path) -> bool {
 }
 
 /// `os.makedirs(dirname(path), exist_ok=True)`.
+///
+/// # Errors
+/// The I/O error when the parent folder can not be made.
 pub(crate) fn make_parent(path: &str) -> io::Result<()> {
     let d = dirname(path);
     if d.is_empty() { Ok(()) } else { fs::create_dir_all(d) }

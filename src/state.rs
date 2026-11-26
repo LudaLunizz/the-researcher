@@ -19,6 +19,9 @@ pub(crate) fn names(path: &str, key: &str) -> BTreeMap<String, String> {
 }
 
 /// Apply renames under `key` ("" removes the name) and save.
+///
+/// # Errors
+/// The I/O error when the names file can not be written.
 #[expect(clippy::expect_used, reason = "the entry was just made an object")]
 pub(crate) fn rename(path: &str, key: &str, changes: &BTreeMap<String, String>) -> std::io::Result<()> {
     if changes.is_empty() {
@@ -50,6 +53,10 @@ pub(crate) fn ui(path: &str, chats: bool) -> (Chip, bool) {
     (chip.unwrap_or(if chats { Chip::Week } else { Chip::All }), by_time.unwrap_or(chats))
 }
 
+/// Save the window look (chip, grouping) for the chats or research tab.
+///
+/// # Errors
+/// The I/O error when the file can not be written.
 pub(crate) fn save_ui(path: &str, chats: bool, chip: Chip, by_time: bool) -> std::io::Result<()> {
     let mut all = library::load_choices(path);
     all.insert(
@@ -85,6 +92,9 @@ pub(crate) fn profile_presets(path: &str, profile: &str) -> Vec<(String, BTreeMa
 }
 
 /// Save (or replace) one preset of a profile.
+///
+/// # Errors
+/// The I/O error when the presets file can not be written.
 pub(crate) fn save_profile_preset(
     path: &str,
     profile: &str,

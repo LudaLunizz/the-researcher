@@ -317,6 +317,9 @@ fn build(
 }
 
 /// The record of one library load; `before` = `[usage] before` (see `before`).
+///
+/// # Errors
+/// The I/O error when the record can not be serialised for the log.
 pub(crate) fn record(
     docs: &[String],
     texts: &mut Texts,
@@ -342,6 +345,9 @@ pub(crate) fn record(
 /// The record of earlier Claude Code chats loaded as context: `chats` = (characters, transcript
 /// bytes) of each chat loaded; `lib` = (chats, characters) of every chat up to the newest one picked.
 /// A chat is read as it is written, so nothing is squeezed (raw = chars).
+///
+/// # Errors
+/// The I/O error when the record can not be serialised for the log.
 pub(crate) fn chat_record(chats: &[(usize, u64)], lib: (usize, usize)) -> std::io::Result<Value> {
     let total: usize = chats.iter().map(|c| c.0).sum();
     let counts = BTreeMap::from([("chat", (chats.len(), total))]);
@@ -662,6 +668,9 @@ pub(crate) fn share_line(share: Share, every: Every, waiting: usize) -> String {
 }
 
 /// Write the records as one JSON file to look at. Returns how many.
+///
+/// # Errors
+/// The I/O error when the file can not be read or written.
 pub(crate) fn export(path: &str) -> std::io::Result<usize> {
     let recs = read();
     let body = util::json_indent1(&util::sorted(&json!({"schema": EXPORT_SCHEMA, "loads": recs})));
