@@ -3,7 +3,7 @@
 
 use super::{Look, Sizes};
 use crate::bands::{self, Chip};
-use crate::kinds::{Grouping, TabKind};
+use crate::kinds::{Grouping, Naming, TabKind};
 use crate::library::{Section, SetKind};
 use crate::usage::CHARS_PER_K;
 use crate::util;
@@ -36,9 +36,12 @@ pub(super) struct Row {
 
 impl Row {
     /// The name shown: a rename made in this window, else the saved label, else from the id
-    /// (`short`: only its last part, when it sits under its folder heading).
-    pub(super) fn shown(&self, renames: &BTreeMap<String, String>, short: bool) -> String {
-        let from_id = || if short { self.doc.rsplit('/').next().unwrap_or(&self.doc) } else { &self.doc }.to_string();
+    /// (`Naming::Short`: only its last part, when it sits under its folder heading).
+    pub(super) fn shown(&self, renames: &BTreeMap<String, String>, naming: Naming) -> String {
+        let from_id = || {
+            if naming == Naming::Short { self.doc.rsplit('/').next().unwrap_or(&self.doc) } else { &self.doc }
+                .to_string()
+        };
         match renames.get(&self.doc).map(String::as_str) {
             Some("") => self.default.clone().unwrap_or_else(from_id),
             Some(n) => n.to_string(),
@@ -162,14 +165,14 @@ pub(super) struct View<'a> {
 }
 
 impl View<'_> {
-    pub(super) fn visible(&self, r: &Row, short: bool) -> bool {
+    pub(super) fn visible(&self, r: &Row, naming: Naming) -> bool {
         if !chip_shows(self.chip, self.now, r) || !topic_shows(self.topic, r) {
             return false;
         }
         if self.filter.is_empty() {
             return true;
         }
-        format!("{} {} {}", r.shown(self.renames, short), r.folder, r.doc).to_lowercase().contains(self.filter)
+        format!("{} {} {}", r.shown(self.renames, naming), r.folder, r.doc).to_lowercase().contains(self.filter)
     }
 }
 
@@ -191,7 +194,7 @@ pub(super) fn draw_rows(ui: &mut egui::Ui, rows: &mut [Row], v: &mut View, inden
     let mut asked = Asked::default();
     let folders: HashSet<&str> = rows.iter().map(|r| r.folder.as_str()).collect();
     let folder_heads = !v.group.is_time() && (v.kind.is_chats() || folders.len() > 1);
-    let short = folder_heads && !v.kind.is_chats();
+    let naming = if folder_heads && !v.kind.is_chats() { Naming::Short } else { Naming::Full };
     let mut order: Vec<usize> = (0..rows.len()).collect();
     if v.group.is_time() {
         order.sort_by_key(|&i| std::cmp::Reverse(rows[i].when.unwrap_or(i64::MIN))); // stable
@@ -200,7 +203,7 @@ pub(super) fn draw_rows(ui: &mut egui::Ui, rows: &mut [Row], v: &mut View, inden
     let pad = if folder_heads || v.group.is_time() { indent + 12.0 } else { indent };
     for i in order {
         let r = &mut rows[i];
-        if !v.visible(r, short) {
+        if !v.visible(r, naming) {
             continue;
         }
         let head = if v.group.is_time() {
@@ -218,7 +221,7 @@ pub(super) fn draw_rows(ui: &mut egui::Ui, rows: &mut [Row], v: &mut View, inden
             });
             last = head;
         }
-        let shown = r.shown(v.renames, short);
+        let shown = r.shown(v.renames, naming);
         ui.horizontal(|ui| {
             ui.add_space(pad);
             if let Some(e) = v.editing.as_deref_mut().filter(|e| e.doc == r.doc) {
