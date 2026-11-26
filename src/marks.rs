@@ -14,19 +14,19 @@ use crate::util;
 
 /// One mark: when it was placed and the note that went with it (may be empty).
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Mark {
+pub(crate) struct Mark {
     pub at: String,
     pub note: String,
 }
 
 /// The marks file that sits in the same folder as `any_config_file` (config.toml, sessions.json).
-pub fn path_near(any_config_file: &str) -> String {
+pub(crate) fn path_near(any_config_file: &str) -> String {
     util::join(&util::dirname(any_config_file), "marks.json")
 }
 
 /// {chat id: mark}. A missing or unreadable file is an empty list (an unreadable one is set
 /// aside, like the other state files).
-pub fn load(path: &str) -> BTreeMap<String, Mark> {
+pub(crate) fn load(path: &str) -> BTreeMap<String, Mark> {
     library::load_choices(path)
         .into_iter()
         .map(|(id, v)| {
@@ -42,13 +42,13 @@ fn save(path: &str, marks: &BTreeMap<String, Mark>) -> std::io::Result<()> {
 }
 
 /// A note kept to one short line.
-pub fn clean_note(note: &str) -> String {
+pub(crate) fn clean_note(note: &str) -> String {
     let one: String = note.split_whitespace().collect::<Vec<_>>().join(" ");
     if one.chars().count() > 120 { format!("{}…", one.chars().take(119).collect::<String>()) } else { one }
 }
 
 /// Place (or update) the mark of `id`. Returns true when the chat was already marked.
-pub fn mark(path: &str, id: &str, note: &str) -> std::io::Result<bool> {
+pub(crate) fn mark(path: &str, id: &str, note: &str) -> std::io::Result<bool> {
     let mut all = load(path);
     let note = clean_note(note);
     let at = Local::now().format("%Y-%m-%d %H:%M").to_string();
@@ -64,7 +64,7 @@ pub fn mark(path: &str, id: &str, note: &str) -> std::io::Result<bool> {
 }
 
 /// Take the mark of `id` away. Returns true when there was one.
-pub fn unmark(path: &str, id: &str) -> std::io::Result<bool> {
+pub(crate) fn unmark(path: &str, id: &str) -> std::io::Result<bool> {
     let mut all = load(path);
     if all.remove(id).is_none() {
         return Ok(false);
@@ -75,7 +75,7 @@ pub fn unmark(path: &str, id: &str) -> std::io::Result<bool> {
 
 /// Apply the changes made in the window (id → marked or not) in one write. A chat that is
 /// already marked keeps its note and day.
-pub fn apply(path: &str, changes: &BTreeMap<String, bool>) -> std::io::Result<()> {
+pub(crate) fn apply(path: &str, changes: &BTreeMap<String, bool>) -> std::io::Result<()> {
     if changes.is_empty() {
         return Ok(());
     }

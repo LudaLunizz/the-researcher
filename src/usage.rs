@@ -8,6 +8,7 @@
 //! day by default, after every load with `[usage] every = "change"`.
 
 use std::collections::BTreeMap;
+use std::fmt::Write as _;
 use std::fs;
 use std::io::Write;
 use std::time::Duration;
@@ -18,7 +19,7 @@ use crate::text::Texts;
 use crate::util;
 
 /// The file `--usage-export` writes is request schema 1; each record inside has its own version.
-pub const EXPORT_SCHEMA: i64 = 1;
+pub(crate) const EXPORT_SCHEMA: i64 = 1;
 /// Record versions: 1 had counts per format (pdf, html, md, txt); 2 adds chats loaded as context
 /// to `fmt` and `fmt_chars`, the loaded characters per format; 3 adds `vs_chars`, the same
 /// characters per format the user would otherwise have read (see `before`). All are read and sent.
@@ -27,31 +28,31 @@ fn known_version(r: &Value) -> bool {
     r.is_object() && matches!(r.get("v").and_then(Value::as_i64), Some(1..=3))
 }
 /// Reading the converted text instead of the original costs fewer tokens: measured with
-/// count_tokens on 85 reports (README, "What it saves"), raw HTML = 1.73x its text and a PDF
+/// `count_tokens` on 85 reports (README, "What it saves"), raw HTML = 1.73x its text and a PDF
 /// read as a document = 2.2x. So per converted character HTML saves 0.73 and PDF 1.2 (markdown,
-/// text and chats are read as they are). Keep these equal to SAVED_PER_CHAR in worker/src/index.js.
+/// text and chats are read as they are). Keep these equal to `SAVED_PER_CHAR` in worker/src/index.js.
 const SAVED_PER_CHAR: [(&str, f64); 2] = [("html", 0.73), ("pdf", 1.2)];
 /// The request shape `--usage-send` posts: the records plus `seq`, their line number in the log.
-pub const SEND_SCHEMA: i64 = 2;
+pub(crate) const SEND_SCHEMA: i64 = 2;
 /// The project's receiver (worker/ in the repo); `[usage] url` points elsewhere.
-pub const DEFAULT_URL: &str = "https://the-researcher-usage.ludalunizz.workers.dev/v1/usage";
+pub(crate) const DEFAULT_URL: &str = "https://the-researcher-usage.ludalunizz.workers.dev/v1/usage";
 /// Records per request (the receiver takes up to 200).
 const SEND_BATCH: usize = 200;
 const SEND_TIMEOUT: Duration = Duration::from_secs(15);
 const USAGE_KINDS: [&str; 4] = ["pdf", "html", "md", "txt"];
 /// What a record counts per format: the four file formats and chats loaded as context.
 const FORMS: [&str; 5] = ["pdf", "html", "md", "txt", "chat"];
-/// ~2.4 characters per token, measured with count_tokens (see README).
-pub const CHARS_PER_K: usize = 2400;
+/// ~2.4 characters per token, measured with `count_tokens` (see README).
+pub(crate) const CHARS_PER_K: usize = 2400;
 
-pub fn data_home() -> String {
+pub(crate) fn data_home() -> String {
     let base = util::xdg_override("XDG_DATA_HOME")
         .or_else(|| dirs::data_dir().map(|p| p.to_string_lossy().into_owned()))
         .unwrap_or_else(|| util::expanduser("~/.local/share"));
     util::join(&base, crate::APP)
 }
 
-pub fn usage_file() -> String {
+pub(crate) fn usage_file() -> String {
     util::join(&data_home(), "usage.jsonl")
 }
 
@@ -65,7 +66,7 @@ fn last_send_file() -> String {
 }
 
 /// How often a load sends in the background (`--usage-send` always sends at once).
-pub const SEND_EVERY_SECS: u64 = 24 * 3600;
+pub(crate) const SEND_EVERY_SECS: u64 = 24 * 3600;
 
 /// The log is rotated once it is bigger than this (about 4,000 loads): the file becomes
 /// `usage.jsonl.1`, the one generation before it is dropped.
@@ -87,7 +88,7 @@ fn base() -> usize {
 
 /// Start a new log when this one is big. With sharing on, only when every record in it was sent
 /// (the sender then starts from the next one); otherwise nothing leaves the log unsent.
-pub fn rotate_if_big(sharing_on: bool) {
+pub(crate) fn rotate_if_big(sharing_on: bool) {
     let _ = (|| -> std::io::Result<()> {
         if fs::metadata(usage_file())?.len() <= LOG_MAX_BYTES {
             return Ok(());
@@ -120,20 +121,20 @@ fn usage_table(cfg: &toml::Table) -> Option<&toml::Table> {
 }
 
 /// False only with `[usage] log = false` in the config.
-pub fn enabled(cfg: &toml::Table) -> bool {
+pub(crate) fn enabled(cfg: &toml::Table) -> bool {
     usage_table(cfg).and_then(|t| t.get("log")) != Some(&toml::Value::Boolean(false))
 }
 
 /// The user's answer to "share the anonymous usage counts?": `[usage] share = true/false`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Share {
+pub(crate) enum Share {
     On,
     Off,
     Undecided,
 }
 
 impl Share {
-    pub fn label(self) -> &'static str {
+    pub(crate) fn label(self) -> &'static str {
         match self {
             Share::On => "on",
             Share::Off => "off",
@@ -142,7 +143,7 @@ impl Share {
     }
 }
 
-pub fn share(cfg: &toml::Table) -> Share {
+pub(crate) fn share(cfg: &toml::Table) -> Share {
     match usage_table(cfg).and_then(|t| t.get("share")) {
         Some(toml::Value::Boolean(true)) => Share::On,
         Some(toml::Value::Boolean(false)) => Share::Off,
@@ -153,12 +154,12 @@ pub fn share(cfg: &toml::Table) -> Share {
 /// How often the background send runs: `[usage] every = "day"` (the default, at most once in
 /// 24 hours; the records wait in the log until then) or `"change"` (after every load).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Every {
+pub(crate) enum Every {
     Day,
     Change,
 }
 
-pub fn every(cfg: &toml::Table) -> Every {
+pub(crate) fn every(cfg: &toml::Table) -> Every {
     match usage_table(cfg).and_then(|t| t.get("every")).and_then(toml::Value::as_str) {
         Some("change") => Every::Change,
         _ => Every::Day,
@@ -166,12 +167,12 @@ pub fn every(cfg: &toml::Table) -> Every {
 }
 
 fn now_secs() -> u64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
 }
 
 /// Is a background send due? Always with `every = "change"`; once a day otherwise (a missing or
 /// unreadable clock, or one in the future, counts as due).
-pub fn send_due(cfg: &toml::Table) -> bool {
+pub(crate) fn send_due(cfg: &toml::Table) -> bool {
     if every(cfg) == Every::Change {
         return true;
     }
@@ -186,15 +187,15 @@ pub fn send_due(cfg: &toml::Table) -> bool {
 }
 
 /// Start the once-a-day clock again: called after a send that went through.
-pub fn mark_sent_now() {
+pub(crate) fn mark_sent_now() {
     let _ = util::private_dir(&data_home())
-        .and_then(|_| util::write_atomic(&last_send_file(), format!("{}\n", now_secs()).as_bytes()));
+        .and_then(|()| util::write_atomic(&last_send_file(), format!("{}\n", now_secs()).as_bytes()));
 }
 
 /// How the user read research before the researcher: `[usage] before = "pdf"` or `"html"`.
 /// A document that exists in that format is counted against it; any other document (and every
 /// document when `before` is not set) against the format of the file loaded, the one copy kept.
-pub fn before(cfg: &toml::Table) -> Option<&'static str> {
+pub(crate) fn before(cfg: &toml::Table) -> Option<&'static str> {
     match usage_table(cfg).and_then(|t| t.get("before")).and_then(toml::Value::as_str) {
         Some("pdf") => Some("pdf"),
         Some("html") => Some("html"),
@@ -229,7 +230,7 @@ fn counted_as(path: &str, before: Option<&str>) -> &'static str {
 }
 
 /// Where records are sent: `[usage] url`, or the project's receiver.
-pub fn url(cfg: &toml::Table) -> String {
+pub(crate) fn url(cfg: &toml::Table) -> String {
     usage_table(cfg)
         .and_then(|t| t.get("url"))
         .and_then(toml::Value::as_str)
@@ -249,7 +250,10 @@ fn install_id() -> std::io::Result<String> {
     }
     let mut bytes = [0u8; 8];
     getrandom::fill(&mut bytes).map_err(|e| std::io::Error::other(e.to_string()))?;
-    let val: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+    let val = bytes.iter().fold(String::new(), |mut acc, b| {
+        let _ = write!(acc, "{b:02x}");
+        acc
+    });
     util::private_dir(&data_home())?;
     // made only if no other load made it first (two loads at once on first use): then use theirs
     let tmp = format!("{path}.{}.tmp", std::process::id());
@@ -311,7 +315,7 @@ fn build(
 }
 
 /// The record of one library load; `before` = `[usage] before` (see `before`).
-pub fn record(
+pub(crate) fn record(
     docs: &[String],
     texts: &mut Texts,
     paths: &BTreeMap<String, String>,
@@ -336,15 +340,15 @@ pub fn record(
 /// The record of earlier Claude Code chats loaded as context: `chats` = (characters, transcript
 /// bytes) of each chat loaded; `lib` = (chats, characters) of every chat up to the newest one picked.
 /// A chat is read as it is written, so nothing is squeezed (raw = chars).
-pub fn chat_record(chats: &[(usize, u64)], lib: (usize, usize)) -> std::io::Result<Value> {
-    let chars: usize = chats.iter().map(|c| c.0).sum();
-    let counts = BTreeMap::from([("chat", (chats.len(), chars))]);
-    build(&counts, None, chats.iter().map(|c| c.1).sum(), chars, lib)
+pub(crate) fn chat_record(chats: &[(usize, u64)], lib: (usize, usize)) -> std::io::Result<Value> {
+    let total: usize = chats.iter().map(|c| c.0).sum();
+    let counts = BTreeMap::from([("chat", (chats.len(), total))]);
+    build(&counts, None, chats.iter().map(|c| c.1).sum(), total, lib)
 }
 
 /// Log the record of a finished load and, when the user said yes, send it in the background.
 /// Returns the one line to print when sharing is not decided yet. Never breaks a load.
-pub fn finish(cfg: &toml::Table, cfg_path: &str, rec: &Value) -> Option<&'static str> {
+pub(crate) fn finish(cfg: &toml::Table, cfg_path: &str, rec: &Value) -> Option<&'static str> {
     rotate_if_big(matches!(share(cfg), Share::On));
     log(rec);
     match share(cfg) {
@@ -360,7 +364,7 @@ pub fn finish(cfg: &toml::Table, cfg_path: &str, rec: &Value) -> Option<&'static
 }
 
 /// Append one record. A failure here must never break a load.
-pub fn log(rec: &Value) {
+pub(crate) fn log(rec: &Value) {
     let _ = (|| -> std::io::Result<()> {
         util::private_dir(&data_home())?;
         let mut f = fs::OpenOptions::new().create(true).append(true).open(usage_file())?;
@@ -371,7 +375,7 @@ pub fn log(rec: &Value) {
 
 /// Records from the log (and the one rotated log before it); lines that are not this schema are
 /// skipped.
-pub fn read() -> Vec<Value> {
+pub(crate) fn read() -> Vec<Value> {
     let mut text = fs::read_to_string(old_log_file()).unwrap_or_default();
     if !text.is_empty() && !text.ends_with('\n') {
         text.push('\n');
@@ -386,7 +390,7 @@ fn num(r: &Value, k: &str) -> f64 {
 }
 
 #[derive(Debug, Default)]
-pub struct Summary {
+pub(crate) struct Summary {
     pub loads: usize,
     pub docs: f64,
     pub raw: f64,
@@ -403,10 +407,10 @@ pub struct Summary {
 }
 
 /// Totals over records. Characters are summed; tokens use each record's own ratio.
-pub fn summary(recs: &[Value]) -> Summary {
+pub(crate) fn summary(recs: &[Value]) -> Summary {
     let tok = |chars: f64, r: &Value| {
         let tk = num(r, "tk");
-        chars / if tk != 0.0 { tk } else { CHARS_PER_K as f64 } * 1000.0
+        chars / if tk == 0.0 { CHARS_PER_K as f64 } else { tk } * 1000.0
     };
     let mut t = Summary { loads: recs.len(), ..Summary::default() };
     for r in recs {
@@ -431,7 +435,7 @@ pub fn summary(recs: &[Value]) -> Summary {
     t
 }
 
-pub fn report(recs: &[Value]) -> String {
+pub(crate) fn report(recs: &[Value]) -> String {
     if recs.is_empty() {
         return "no usage recorded yet (a log line is written after every load)".into();
     }
@@ -440,7 +444,7 @@ pub fn report(recs: &[Value]) -> String {
     let mut days: Vec<&str> = recs.iter().map(|r| r.get("day").and_then(Value::as_str).unwrap_or("")).collect();
     days.sort_unstable();
     days.dedup();
-    let pct = if t.raw != 0.0 { (100.0 * t.squeezed / t.raw).floor() } else { 0.0 };
+    let pct = if t.raw == 0.0 { 0.0 } else { (100.0 * t.squeezed / t.raw).floor() };
     [
         format!("usage log: {}", usage_file()),
         format!(
@@ -482,7 +486,7 @@ pub fn report(recs: &[Value]) -> String {
 /// The records not sent yet, oldest first, each with `seq` = its line number in the log. The
 /// line number is what tells two identical loads on one day apart, and it stays the same when a
 /// record is sent again, so a resend is stored once.
-pub fn pending() -> Vec<Value> {
+pub(crate) fn pending() -> Vec<Value> {
     let Ok(text) = fs::read_to_string(usage_file()) else { return Vec::new() };
     let lines: Vec<&str> = text.lines().collect();
     let base = base();
@@ -506,14 +510,14 @@ pub fn pending() -> Vec<Value> {
 }
 
 /// The body `--usage-send` posts for these records.
-pub fn payload(recs: &[Value]) -> Value {
+pub(crate) fn payload(recs: &[Value]) -> Value {
     util::sorted(&json!({"schema": SEND_SCHEMA, "loads": recs}))
 }
 
 #[derive(Debug, Default, PartialEq, Eq)]
-pub struct Sent {
+pub(crate) struct Sent {
     /// records the receiver took (new or already there)
-    pub sent: usize,
+    pub taken: usize,
     /// of those, rows it did not have yet
     pub new: u64,
     /// records it refused (they are skipped, so one bad line can never block the rest)
@@ -536,7 +540,7 @@ fn post(url: &str, body: &str) -> Result<(u16, String), String> {
 
 /// Send the records in batches. After each batch the sent marker moves on, so a failure later
 /// on never sends the earlier batches twice (and if it did, the receiver stores them once).
-pub fn send(url: &str, recs: &[Value]) -> Result<Sent, (Sent, String)> {
+pub(crate) fn send(url: &str, recs: &[Value]) -> Result<Sent, (Sent, String)> {
     let mut done = Sent::default();
     for batch in recs.chunks(SEND_BATCH) {
         let mut left: Vec<&Value> = batch.iter().collect();
@@ -546,7 +550,7 @@ pub fn send(url: &str, recs: &[Value]) -> Result<Sent, (Sent, String)> {
             let (status, text) = post(url, &body).map_err(|e| (std::mem::take(&mut done), e))?;
             let reply: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
             if status == 200 && reply.get("ok") == Some(&Value::Bool(true)) {
-                done.sent += left.len();
+                done.taken += left.len();
                 done.new += reply.get("new").and_then(Value::as_u64).unwrap_or(0);
                 break;
             }
@@ -582,7 +586,7 @@ pub fn send(url: &str, recs: &[Value]) -> Result<Sent, (Sent, String)> {
         }
         if let Some(last) = batch.last().and_then(|r| r.get("seq")).and_then(Value::as_u64) {
             let _ = util::private_dir(&data_home())
-                .and_then(|_| util::write_atomic(&sent_file(), format!("{last}\n").as_bytes()));
+                .and_then(|()| util::write_atomic(&sent_file(), format!("{last}\n").as_bytes()));
         }
     }
     Ok(done)
@@ -590,7 +594,7 @@ pub fn send(url: &str, recs: &[Value]) -> Result<Sent, (Sent, String)> {
 
 /// Start `researcher --usage-send` on its own and return at once: a load never waits on the
 /// network, and the sender outlives the load (its own process group on Unix).
-pub fn send_in_background(cfg_path: &str) {
+pub(crate) fn send_in_background(cfg_path: &str) {
     let Ok(exe) = std::env::current_exe() else { return };
     let mut cmd = std::process::Command::new(exe);
     cmd.args(["--usage-send", "--config", cfg_path])
@@ -613,7 +617,7 @@ pub fn send_in_background(cfg_path: &str) {
 }
 
 /// The last line of `--usage`: is anything sent, and how much is waiting.
-pub fn share_line(share: Share, every: Every, waiting: usize) -> String {
+pub(crate) fn share_line(share: Share, every: Every, waiting: usize) -> String {
     match share {
         Share::On => {
             let when = match every {
@@ -630,7 +634,7 @@ pub fn share_line(share: Share, every: Every, waiting: usize) -> String {
 }
 
 /// Write the records as one JSON file to look at. Returns how many.
-pub fn export(path: &str) -> std::io::Result<usize> {
+pub(crate) fn export(path: &str) -> std::io::Result<usize> {
     let recs = read();
     let body = util::json_indent1(&util::sorted(&json!({"schema": EXPORT_SCHEMA, "loads": recs})));
     fs::write(path, format!("{body}\n"))?;

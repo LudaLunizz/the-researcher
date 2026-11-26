@@ -6,7 +6,7 @@
 use chrono::{DateTime, Local, NaiveTime, TimeDelta, TimeZone};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Chip {
+pub(crate) enum Chip {
     Day,
     Week,
     Month,
@@ -16,9 +16,9 @@ pub enum Chip {
 }
 
 impl Chip {
-    pub const EVERY: [Chip; 4] = [Chip::Day, Chip::Week, Chip::Month, Chip::All];
+    pub(crate) const EVERY: [Chip; 4] = [Chip::Day, Chip::Week, Chip::Month, Chip::All];
 
-    pub fn label(self) -> &'static str {
+    pub(crate) fn label(self) -> &'static str {
         match self {
             Chip::Day => "Day",
             Chip::Week => "Week",
@@ -29,7 +29,7 @@ impl Chip {
     }
 
     /// The word kept in ui.json.
-    pub fn key(self) -> &'static str {
+    pub(crate) fn key(self) -> &'static str {
         match self {
             Chip::Day => "day",
             Chip::Week => "week",
@@ -39,12 +39,12 @@ impl Chip {
         }
     }
 
-    pub fn from_key(k: &str) -> Option<Chip> {
+    pub(crate) fn from_key(k: &str) -> Option<Chip> {
         Chip::EVERY.into_iter().chain([Chip::Marked]).find(|c| c.key() == k)
     }
 
     /// True when `t` falls inside the chip: the last 24 hours, 7 days or 30 days (or always).
-    pub fn holds<Tz: TimeZone>(self, now: &DateTime<Tz>, t: &DateTime<Tz>) -> bool {
+    pub(crate) fn holds<Tz: TimeZone>(self, now: &DateTime<Tz>, t: &DateTime<Tz>) -> bool {
         let age = now.clone().signed_duration_since(t.clone());
         match self {
             Chip::Day => age < TimeDelta::hours(24),
@@ -57,7 +57,7 @@ impl Chip {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
-pub enum Band {
+pub(crate) enum Band {
     Today,
     Yesterday,
     Week,
@@ -66,7 +66,7 @@ pub enum Band {
 }
 
 impl Band {
-    pub fn label(self) -> &'static str {
+    pub(crate) fn label(self) -> &'static str {
         match self {
             Band::Today => "Today",
             Band::Yesterday => "Yesterday",
@@ -85,7 +85,7 @@ fn day_start<Tz: TimeZone>(tz: &Tz, day: chrono::NaiveDate) -> Option<DateTime<T
 
 /// The heading a time sits under: Today and Yesterday follow local midnight, the rest the age
 /// (7 and 30 days). A time in the future counts as Today.
-pub fn band<Tz: TimeZone>(now: &DateTime<Tz>, t: &DateTime<Tz>) -> Band {
+pub(crate) fn band<Tz: TimeZone>(now: &DateTime<Tz>, t: &DateTime<Tz>) -> Band {
     let tz = now.timezone();
     let today = now.date_naive();
     if day_start(&tz, today).is_none_or(|m| *t >= m) {
@@ -105,12 +105,12 @@ pub fn band<Tz: TimeZone>(now: &DateTime<Tz>, t: &DateTime<Tz>) -> Band {
 }
 
 /// Seconds since the epoch of an ISO time (`2026-11-16T10:00:00Z`), or None.
-pub fn parse_iso(t: &str) -> Option<i64> {
+pub(crate) fn parse_iso(t: &str) -> Option<i64> {
     DateTime::parse_from_rfc3339(t).ok().map(|d| d.timestamp())
 }
 
 /// Seconds since the epoch as local time.
-pub fn local(secs: i64) -> DateTime<Local> {
+pub(crate) fn local(secs: i64) -> DateTime<Local> {
     Local.timestamp_opt(secs, 0).earliest().unwrap_or_else(Local::now)
 }
 

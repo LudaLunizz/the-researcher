@@ -14,7 +14,7 @@ const SKIP_DIRS: [&str; 6] = ["target", "node_modules", "__pycache__", "dist", "
 /// Bigger files are left out: generated or data, not source to read.
 const MAX_BYTES: u64 = 1_000_000;
 
-pub struct File {
+pub(crate) struct File {
     pub path: String,
     pub bytes: u64,
     pub mtime: i64,
@@ -22,7 +22,7 @@ pub struct File {
 
 /// Text files under `root` whose path (relative, `/`-separated) matches one of `globs`, by
 /// relative path. Hidden files and folders, symlinks, binaries and files over 1 MB are left out.
-pub fn scan(root: &str, globs: &[String]) -> BTreeMap<String, File> {
+pub(crate) fn scan(root: &str, globs: &[String]) -> BTreeMap<String, File> {
     let globs: Vec<Glob> = globs.iter().map(|g| Glob::new(g)).collect();
     let mut out = BTreeMap::new();
     let mut stack = vec![(root.to_string(), String::new())];

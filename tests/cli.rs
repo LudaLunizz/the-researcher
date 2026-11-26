@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: MIT
-//! End-to-end tests of the `researcher` binary, ported from tests/test_researcher.py.
+//! End-to-end tests of the `researcher` binary, ported from `tests/test_researcher.py`.
 //!
-//! Every run sets RESEARCHER_NO_POPUP=1 (tests must never open a window) and points all XDG
+//! Every run sets `RESEARCHER_NO_POPUP=1` (tests must never open a window) and points all XDG
 //! folders into a temporary directory (the usage log must never reach a real home).
+
+#![allow(clippy::unwrap_used, clippy::expect_used, reason = "test code: a failed unwrap is a failed test")]
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -116,7 +118,7 @@ impl Env {
             .unwrap()
             .flatten()
             .map(|e| e.file_name().to_string_lossy().into_owned())
-            .filter(|f| f.ends_with(".txt"))
+            .filter(|f| Path::new(f).extension().is_some_and(|e| e.eq_ignore_ascii_case("txt")))
             .collect();
         v.sort();
         v
@@ -669,7 +671,7 @@ fn pdf_text_flag_reports_errors() {
     assert!(String::from_utf8_lossy(&o.stdout).contains("Hello PDF"));
     let o = e.cmd().arg("--pdf-text").arg(e.tmp.join("missing.pdf")).output().unwrap();
     assert_eq!(o.status.code(), Some(1));
-    assert!(!o.stderr.is_empty());
+    assert_ne!(o.stderr, [] as [u8; 0]);
 }
 
 #[test]
@@ -1456,7 +1458,7 @@ fn a_display_name_shows_before_the_path() {
     assert_eq!(code, 0, "{out}");
     let lines: Vec<&str> = out.lines().collect();
     let i = lines.iter().position(|l| *l == "DOC \"Memory, part A\" (rust/memory-a)").expect("DOC line");
-    assert!(lines[i + 1].contains("chars  ") && lines[i + 1].ends_with(".txt"), "{out}");
+    assert!(lines[i + 1].contains("chars  ") && lines[i + 1].to_lowercase().ends_with(".txt"), "{out}");
     assert!(!s.e.lib.join("rust/memory-a.md").to_string_lossy().is_empty());
     assert_eq!(read(&s.e.lib.join("rust/memory-a.md")), "# A"); // the library is never touched
 }
@@ -1556,7 +1558,7 @@ fn profile_list_unknown_preset_and_no_window() {
 // ---------------------------------------------------------------- text copies of tricky input
 
 /// Entities, table cells, comments (also unclosed ones) and rule lines: the copy is pinned, so a
-/// change to the converter is a visible decision (and a TEXT_VERSION bump).
+/// change to the converter is a visible decision (and a `TEXT_VERSION` bump).
 #[test]
 fn text_copies_of_tricky_html_and_markdown() {
     let e = Env::new();
