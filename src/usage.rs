@@ -89,6 +89,7 @@ fn base() -> usize {
 /// Start a new log when this one is big. With sharing on, only when every record in it was sent
 /// (the sender then starts from the next one); otherwise nothing leaves the log unsent.
 pub(crate) fn rotate_if_big(sharing_on: bool) {
+    // best effort: a log that can't be rotated now is tried again on the next load
     let _ = (|| -> std::io::Result<()> {
         if fs::metadata(usage_file())?.len() <= LOG_MAX_BYTES {
             return Ok(());
@@ -188,6 +189,7 @@ pub(crate) fn send_due(cfg: &toml::Table) -> bool {
 
 /// Start the once-a-day clock again: called after a send that went through.
 pub(crate) fn mark_sent_now() {
+    // best effort: if the clock can't be written, the next load just sends once more
     let _ = util::private_dir(&data_home())
         .and_then(|()| util::write_atomic(&last_send_file(), format!("{}\n", now_secs()).as_bytes()));
 }
@@ -609,6 +611,8 @@ pub(crate) fn send(url: &str, recs: &[Value]) -> Result<Sent, SendError> {
             }
         }
         if let Some(last) = batch.last().and_then(|r| r.get("seq")).and_then(Value::as_u64) {
+            // best effort by design: if the marker can't be written the batch is sent again next
+            // time, and the receiver stores a record once
             let _ = util::private_dir(&data_home())
                 .and_then(|()| util::write_atomic(&sent_file(), format!("{last}\n").as_bytes()));
         }
@@ -637,7 +641,7 @@ pub(crate) fn send_in_background(cfg_path: &str) {
         // DETACHED_PROCESS alone: no console is made, and CREATE_NO_WINDOW is ignored beside it
         cmd.creation_flags(DETACHED_PROCESS);
     }
-    let _ = cmd.spawn();
+    let _ = cmd.spawn(); // a sender that can't start leaves the records queued for the next load
 }
 
 /// The last line of `--usage`: is anything sent, and how much is waiting.

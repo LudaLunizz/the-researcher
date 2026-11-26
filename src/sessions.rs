@@ -193,6 +193,14 @@ fn load_registry(path: &str) -> Map<String, Value> {
     fresh
 }
 
+/// Save the refreshed chat list before a command that only reads it. A failed write does not
+/// stop the command (the list is rebuilt from the transcripts next time) but is not silent.
+fn save_registry_noted(path: &str, reg: &Map<String, Value>) {
+    if let Err(e) = save_registry(path, reg) {
+        eprintln!("NOTE: could not save the chat list {path}: {e}");
+    }
+}
+
 fn save_registry(path: &str, reg: &Map<String, Value>) -> std::io::Result<()> {
     util::make_parent(path)?;
     util::write_atomic(path, util::json_indent1(&Value::Object(reg.clone())).as_bytes())
@@ -657,7 +665,7 @@ pub(crate) fn main(action: &Action, cfg: &Config, cfg_path: &str, reg_path: &str
                 return Ok(Some(0));
             }
             Action::Resume { id } => {
-                let _ = save_registry(reg_path, &reg);
+                save_registry_noted(reg_path, &reg);
                 let sid = find_session(&reg, id)?;
                 let rec = &sessions(&reg)[&sid];
                 println!("SESSION {}", label(&sid, rec));
@@ -673,7 +681,7 @@ pub(crate) fn main(action: &Action, cfg: &Config, cfg_path: &str, reg_path: &str
                 return Ok(Some(0));
             }
             Action::Load { id } => {
-                let _ = save_registry(reg_path, &reg);
+                save_registry_noted(reg_path, &reg);
                 let sid = find_session(&reg, id)?;
                 let rec = sessions(&reg)[&sid].clone();
                 let file = rec.get("file").and_then(Value::as_str).unwrap_or("").to_string();
@@ -696,7 +704,7 @@ pub(crate) fn main(action: &Action, cfg: &Config, cfg_path: &str, reg_path: &str
                 return Ok(Some(0));
             }
             Action::Mark { id, note } => {
-                let _ = save_registry(reg_path, &reg);
+                save_registry_noted(reg_path, &reg);
                 let (sid, open) = chat_to_mark(&reg, id.as_deref())?;
                 let path = marks::path_near(reg_path);
                 let again = marks::mark(&path, &sid, note).map_err(io)?;
@@ -719,7 +727,7 @@ pub(crate) fn main(action: &Action, cfg: &Config, cfg_path: &str, reg_path: &str
                 return Ok(Some(0));
             }
             Action::Unmark { id } => {
-                let _ = save_registry(reg_path, &reg);
+                save_registry_noted(reg_path, &reg);
                 let (sid, open) = chat_to_mark(&reg, id.as_deref())?;
                 let what = match sessions(&reg).get(&sid) {
                     Some(rec) => chat_label(&sid, rec),
@@ -734,7 +742,7 @@ pub(crate) fn main(action: &Action, cfg: &Config, cfg_path: &str, reg_path: &str
                 return Ok(Some(0));
             }
             Action::Marked => {
-                let _ = save_registry(reg_path, &reg);
+                save_registry_noted(reg_path, &reg);
                 let all = marks::load(&marks::path_near(reg_path));
                 if all.is_empty() {
                     println!("no marked chats yet (in a chat: `researcher --mark \"note\"`)");
@@ -761,7 +769,7 @@ pub(crate) fn main(action: &Action, cfg: &Config, cfg_path: &str, reg_path: &str
                 return Ok(Some(0));
             }
             Action::List { .. } => {
-                let _ = save_registry(reg_path, &reg);
+                save_registry_noted(reg_path, &reg);
             }
         }
         Ok(None)
