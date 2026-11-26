@@ -14,6 +14,7 @@ mod bands;
 mod cli;
 mod code;
 mod config_edit;
+mod kinds;
 mod library;
 mod marks;
 mod popup;
