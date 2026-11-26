@@ -26,9 +26,11 @@ copy is made again.
 These are what CI runs (`.github/workflows/ci.yml`):
 
 ```sh
-cargo fmt --check
-cargo clippy --locked --all-targets -- -D warnings
-cargo test --locked
+cargo fmt --all --check
+cargo clippy --locked --all-targets --all-features -- -D warnings
+cargo test --locked --all-features
+RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps --document-private-items
+cargo deny check                     # licenses, advisories, sources (deny.toml); install: cargo install cargo-deny --locked
 (cd worker && npm test)              # only when worker/ changed
 cargo install cargo-audit --locked && cargo audit   # only when Cargo.lock changed (the Audit workflow)
 ```
@@ -41,6 +43,12 @@ headlessly, so say in the pull request on which desktop you tried it.
 ## Conventions
 
 - **Formatting** is `rustfmt` with `rustfmt.toml`.
+- **Lints** live in the `[lints]` tables of `Cargo.toml` (clippy pedantic at warn, `unsafe_code`
+  forbidden, no `unwrap`/`expect` outside tests). A suppression is `#[expect(..., reason = "...")]`.
+- **Errors** are enums made with `thiserror`, not `String` or an exit code; `main` turns them into
+  the exit code once. A function that returns `Result` documents it under `# Errors`.
+- **Rust version**: `rust-version` in `Cargo.toml` is checked by the `msrv` job; raise it only when
+  a dependency needs it.
 - **No personal data in the repository**: no real research titles, paths or
   e-mail addresses in code, tests, screenshots or examples. Use the made-up
   library in `examples/`.
