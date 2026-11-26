@@ -1113,12 +1113,32 @@ impl eframe::App for App {
 }
 
 /// True when a window can be shown at all.
-fn have_display() -> Result<(), String> {
+/// Why a window could not be shown.
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum PopupError {
+    /// No `DISPLAY` or `WAYLAND_DISPLAY`: the caller falls back to the saved choices.
+    #[error("no display")]
+    NoDisplay,
+    /// The window system or the graphics stack refused to start.
+    #[error("{0}")]
+    Window(#[from] eframe::Error),
+}
+
+/// Why a screenshot was not saved.
+#[derive(Debug, thiserror::Error)]
+enum ScreenshotError {
+    #[error("{0}")]
+    Io(#[from] std::io::Error),
+    #[error("{0}")]
+    Encode(#[from] png::EncodingError),
+}
+
+fn have_display() -> Result<(), PopupError> {
     #[cfg(all(unix, not(target_os = "macos")))]
     {
         let set = |k: &str| std::env::var_os(k).is_some_and(|v| !v.is_empty());
         if !set("DISPLAY") && !set("WAYLAND_DISPLAY") {
-            return Err("no display".into());
+            return Err(PopupError::NoDisplay);
         }
     }
     Ok(())
@@ -1227,7 +1247,7 @@ pub(crate) fn popup(
     setup: bool,
     command: &str,
     profile: Option<ProfileUi>,
-) -> Result<Outcome, String> {
+) -> Result<Outcome, PopupError> {
     have_display()?;
     let result = Arc::new(Mutex::new(None));
     let what = match (tabs.len(), &tabs.first()) {
@@ -1690,7 +1710,7 @@ pub(crate) fn remaining() -> Duration {
     Duration::from_secs(DEADLINE.saturating_sub(now))
 }
 
-fn run(title: &str, size: [f32; 2], app: Box<dyn eframe::App>) -> Result<(), String> {
+fn run(title: &str, size: [f32; 2], app: Box<dyn eframe::App>) -> Result<(), PopupError> {
     have_display()?;
     let left = remaining();
     let options = eframe::NativeOptions {
@@ -1711,8 +1731,8 @@ fn run(title: &str, size: [f32; 2], app: Box<dyn eframe::App>) -> Result<(), Str
             cc.egui_ctx.set_theme(egui::Theme::Dark);
             Ok(app)
         }),
-    )
-    .map_err(|e| e.to_string())
+    )?;
+    Ok(())
 }
 
 /// `RESEARCHER_SCREENSHOT=FILE.png`: save the window as a PNG after it has settled, then close
@@ -1749,14 +1769,15 @@ fn shot_taken(shot: &mut Option<Shot>, ctx: &egui::Context) -> bool {
     s.done.load(Ordering::SeqCst)
 }
 
-fn save_png(path: &str, img: &egui::ColorImage) -> Result<(), String> {
+fn save_png(path: &str, img: &egui::ColorImage) -> Result<(), ScreenshotError> {
     let [w, h] = img.size;
-    let file = std::fs::File::create(path).map_err(|e| e.to_string())?;
+    let file = std::fs::File::create(path)?;
     let mut enc = png::Encoder::new(std::io::BufWriter::new(file), w as u32, h as u32);
     enc.set_color(png::ColorType::Rgba);
     enc.set_depth(png::BitDepth::Eight);
     let data: Vec<u8> = img.pixels.iter().flat_map(eframe::egui::Color32::to_array).collect();
-    enc.write_header().and_then(|mut wr| wr.write_image_data(&data)).map_err(|e| e.to_string())
+    enc.write_header().and_then(|mut wr| wr.write_image_data(&data))?;
+    Ok(())
 }
 
 // ---------------------------------------------------------------- first use: the research folder
@@ -1891,7 +1912,7 @@ impl eframe::App for FolderApp {
 }
 
 /// Ask for the research folder on first use. Err when no window can be shown.
-pub(crate) fn first_use(default: &str, config: &str) -> Result<FirstUse, String> {
+pub(crate) fn first_use(default: &str, config: &str) -> Result<FirstUse, PopupError> {
     let result = Arc::new(Mutex::new(None));
     let app = FolderApp {
         path: util::tilde(default),
