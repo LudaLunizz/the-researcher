@@ -2,7 +2,7 @@
 //! What the window takes and gives back: picks, outcome, look, tabs and tab slots.
 
 use crate::bands::Chip;
-use crate::kinds::TabKind;
+use crate::kinds::{Grouping, TabKind};
 use crate::library::Section;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::LazyLock;
@@ -26,7 +26,7 @@ pub(crate) struct TabPick {
     /// Row id → marked (true) or unmarked (false) in this window (chats).
     pub marks: BTreeMap<String, bool>,
     pub chip: Chip,
-    pub by_time: bool,
+    pub group: Grouping,
 }
 
 /// What the user did: one `TabPick` per tab, in the order the tabs were given (None: a tab
@@ -66,7 +66,7 @@ pub(crate) struct Look {
     /// No Remember box (a profile saves its presets itself).
     pub no_remember: bool,
     pub chip: Chip,
-    pub by_time: bool,
+    pub group: Grouping,
     /// Research: topic chips (label, document ids) shown instead of the time chips; the window
     /// always opens on All.
     pub topics: Vec<(String, BTreeSet<String>)>,
@@ -89,7 +89,7 @@ impl Default for Look {
             kind: TabKind::Research,
             no_remember: false,
             chip: Chip::All,
-            by_time: false,
+            group: Grouping::Folder,
             topics: Vec::new(),
             start_empty: false,
         }
