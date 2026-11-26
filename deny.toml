@@ -12,7 +12,6 @@ ignore = [
     { id = "RUSTSEC-2026-0370", reason = "zvariant: unmaintained notice only, via eframe -> accesskit -> zbus (checked 2026-11-26)" },
     { id = "RUSTSEC-2026-0371", reason = "zbus_names: unmaintained notice only, via eframe -> accesskit -> zbus (checked 2026-11-26)" },
     { id = "RUSTSEC-2026-0372", reason = "zvariant_derive: unmaintained notice only, via eframe -> accesskit -> zbus (checked 2026-11-26)" },
-    { id = "RUSTSEC-2026-0543", reason = "chrono: unmaintained notice only, no vulnerability; used for local dates (bands.rs); to move to jiff later (checked 2026-11-26)" },
 ]
 
 [licenses]

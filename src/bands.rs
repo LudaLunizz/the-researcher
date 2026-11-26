@@ -3,7 +3,8 @@
 //! grouped under (Today, Yesterday, Earlier this week, Earlier this month, Older). Plain
 //! functions, so the window and the tests use the same maths.
 
-use chrono::{DateTime, Local, NaiveTime, TimeDelta, TimeZone};
+use jiff::tz::TimeZone;
+use jiff::{SignedDuration, Timestamp, ZonedDateTime, civil};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Chip {
@@ -44,12 +45,12 @@ impl Chip {
     }
 
     /// True when `t` falls inside the chip: the last 24 hours, 7 days or 30 days (or always).
-    pub(crate) fn holds<Tz: TimeZone>(self, now: &DateTime<Tz>, t: &DateTime<Tz>) -> bool {
-        let age = now.clone().signed_duration_since(t.clone());
+    pub(crate) fn holds(self, now: &ZonedDateTime, t: &ZonedDateTime) -> bool {
+        let age = now.timestamp().duration_since(t.timestamp());
         match self {
-            Chip::Day => age < TimeDelta::hours(24),
-            Chip::Week => age < TimeDelta::days(7),
-            Chip::Month => age < TimeDelta::days(30),
+            Chip::Day => age < SignedDuration::from_hours(24),
+            Chip::Week => age < SignedDuration::from_hours(7 * 24),
+            Chip::Month => age < SignedDuration::from_hours(30 * 24),
             Chip::All => true,
             Chip::Marked => false, // decided by the row's mark, not its time
         }
@@ -79,25 +80,25 @@ impl Band {
 
 /// Start of a local day (the earliest instant, so a DST change cannot skip it). Where the clocks
 /// go forward at midnight (Chile, Paraguay) the day starts at the first hour that exists.
-fn day_start<Tz: TimeZone>(tz: &Tz, day: chrono::NaiveDate) -> Option<DateTime<Tz>> {
-    (0..=3).find_map(|h| tz.from_local_datetime(&day.and_time(NaiveTime::from_hms_opt(h, 0, 0)?)).earliest())
+fn day_start(tz: &TimeZone, day: civil::Date) -> Option<ZonedDateTime> {
+    day.to_zoned_datetime(tz.clone()).ok()
 }
 
 /// The heading a time sits under: Today and Yesterday follow local midnight, the rest the age
 /// (7 and 30 days). A time in the future counts as Today.
-pub(crate) fn band<Tz: TimeZone>(now: &DateTime<Tz>, t: &DateTime<Tz>) -> Band {
-    let tz = now.timezone();
-    let today = now.date_naive();
-    if day_start(&tz, today).is_none_or(|m| *t >= m) {
+pub(crate) fn band(now: &ZonedDateTime, t: &ZonedDateTime) -> Band {
+    let tz = now.time_zone();
+    let today = now.date();
+    if day_start(tz, today).is_none_or(|m| *t >= m) {
         return Band::Today;
     }
-    if today.pred_opt().and_then(|d| day_start(&tz, d)).is_none_or(|m| *t >= m) {
+    if today.yesterday().ok().and_then(|d| day_start(tz, d)).is_none_or(|m| *t >= m) {
         return Band::Yesterday;
     }
-    let age = now.clone().signed_duration_since(t.clone());
-    if age < TimeDelta::days(7) {
+    let age = now.timestamp().duration_since(t.timestamp());
+    if age < SignedDuration::from_hours(7 * 24) {
         Band::Week
-    } else if age < TimeDelta::days(30) {
+    } else if age < SignedDuration::from_hours(30 * 24) {
         Band::Month
     } else {
         Band::Older
@@ -106,21 +107,22 @@ pub(crate) fn band<Tz: TimeZone>(now: &DateTime<Tz>, t: &DateTime<Tz>) -> Band {
 
 /// Seconds since the epoch of an ISO time (`2026-11-16T10:00:00Z`), or None.
 pub(crate) fn parse_iso(t: &str) -> Option<i64> {
-    DateTime::parse_from_rfc3339(t).ok().map(|d| d.timestamp())
+    t.parse::<Timestamp>().ok().map(Timestamp::as_second)
 }
 
 /// Seconds since the epoch as local time.
-pub(crate) fn local(secs: i64) -> DateTime<Local> {
-    Local.timestamp_opt(secs, 0).earliest().unwrap_or_else(Local::now)
+pub(crate) fn local(secs: i64) -> ZonedDateTime {
+    Timestamp::from_second(secs).map_or_else(|_| ZonedDateTime::now(), |t| t.to_zoned_datetime(TimeZone::system()))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chrono::{FixedOffset, Utc};
+    use jiff::tz;
 
-    fn at(s: &str) -> DateTime<FixedOffset> {
-        DateTime::parse_from_rfc3339(s).unwrap()
+    /// The instant of an RFC 3339 time, shown at +01:00 (Brussels in winter).
+    fn at(s: &str) -> ZonedDateTime {
+        s.parse::<Timestamp>().unwrap().to_zoned_datetime(TimeZone::fixed(tz::Offset::constant(1)))
     }
 
     #[test]
@@ -141,10 +143,10 @@ mod tests {
     fn midnight_is_local_not_utc() {
         // 23:30 UTC on the 18th is already the 19th at +01:00
         let now = at("2026-11-19T10:00:00+01:00");
-        let t = at("2026-11-18T23:30:00Z").with_timezone(&FixedOffset::east_opt(3600).unwrap());
+        let t = at("2026-11-18T23:30:00Z");
         assert_eq!(band(&now, &t), Band::Today);
-        let now_utc = now.with_timezone(&Utc);
-        assert_eq!(band(&now_utc, &t.with_timezone(&Utc)), Band::Yesterday);
+        let now_utc = now.with_time_zone(TimeZone::UTC);
+        assert_eq!(band(&now_utc, &t.with_time_zone(TimeZone::UTC)), Band::Yesterday);
     }
 
     #[test]
