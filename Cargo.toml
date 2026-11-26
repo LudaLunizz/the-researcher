@@ -43,6 +43,7 @@ egui_kittest = { version = "0.37", features = ["eframe"] }
 
 [lints.rust]
 unsafe_code = "forbid"
+missing_docs = "warn"
 unreachable_pub = "warn"
 missing_debug_implementations = "warn"
 

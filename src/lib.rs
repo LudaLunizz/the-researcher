@@ -1,0 +1,39 @@
+// SPDX-License-Identifier: MIT
+// The Researcher. Copyright (c) 2026 LudaLunizz
+// Licensed under the MIT License; see the file LICENSE for details.
+//! The Researcher: a research and context loader for AI agents (saved research and past chats into an agent session).
+//!
+//! A "library" is a folder of documents (.html, .md, .txt, .pdf). A "set" is a named list of
+//! documents from it, defined in config.toml. A popup lets the user tick what to load, so no
+//! tokens are spent on documents that are not needed. The ticked documents are read from a
+//! plain-text copy in the researcher's own folder (made once per document, redone when the
+//! source changes; PDF and HTML are squeezed for tokens) and their paths are printed, so the
+//! skill can Read them in full. Nothing in the library is ever changed or moved.
+
+mod bands;
+mod cli;
+mod code;
+mod config_edit;
+mod library;
+mod marks;
+mod popup;
+mod sessions;
+mod state;
+mod text;
+mod usage;
+mod util;
+
+use std::process::ExitCode;
+
+/// The program's name, as used for its folders (`.../researcher`) and in messages.
+pub(crate) const APP: &str = "researcher";
+
+/// Exit code for a set, preset or profile name that is not valid or not known. Not 2: clap's own
+/// usage errors (a mistyped flag) exit 2, and an agent must be able to tell the two apart.
+pub(crate) const EXIT_NAME: i32 = 10;
+
+/// Run the `researcher` command line: parse `std::env::args`, do the load and return the exit code.
+#[must_use]
+pub fn run() -> ExitCode {
+    cli::main()
+}
