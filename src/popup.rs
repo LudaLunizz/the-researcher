@@ -1112,12 +1112,15 @@ impl eframe::App for App {
     }
 }
 
-/// True when a window can be shown at all.
 /// Why a window could not be shown.
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum PopupError {
     /// No `DISPLAY` or `WAYLAND_DISPLAY`: the caller falls back to the saved choices.
     #[error("no display")]
+    #[cfg_attr(
+        not(all(unix, not(target_os = "macos"))),
+        expect(dead_code, reason = "only X11/Wayland builds can lack a display")
+    )]
     NoDisplay,
     /// The window system or the graphics stack refused to start.
     #[error("{0}")]
@@ -1133,14 +1136,20 @@ enum ScreenshotError {
     Encode(#[from] png::EncodingError),
 }
 
+/// Ok when a window can be shown at all.
+#[cfg(all(unix, not(target_os = "macos")))]
 fn have_display() -> Result<(), PopupError> {
-    #[cfg(all(unix, not(target_os = "macos")))]
-    {
-        let set = |k: &str| std::env::var_os(k).is_some_and(|v| !v.is_empty());
-        if !set("DISPLAY") && !set("WAYLAND_DISPLAY") {
-            return Err(PopupError::NoDisplay);
-        }
+    let set = |k: &str| std::env::var_os(k).is_some_and(|v| !v.is_empty());
+    if !set("DISPLAY") && !set("WAYLAND_DISPLAY") {
+        return Err(PopupError::NoDisplay);
     }
+    Ok(())
+}
+
+/// Windows and macOS always have a display.
+#[cfg(not(all(unix, not(target_os = "macos"))))]
+#[expect(clippy::unnecessary_wraps, reason = "same signature as the X11/Wayland check")]
+fn have_display() -> Result<(), PopupError> {
     Ok(())
 }
 
