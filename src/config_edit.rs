@@ -178,11 +178,10 @@ fn set_usage(
 mod tests {
     use super::set_library;
 
-    fn tmp(name: &str) -> String {
-        let d = std::env::temp_dir().join(format!("researcher-unit-{}-{name}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&d);
-        std::fs::create_dir_all(&d).unwrap();
-        d.join("config.toml").to_string_lossy().into_owned()
+    fn tmp() -> (tempfile::TempDir, String) {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("config.toml").to_string_lossy().into_owned();
+        (d, p)
     }
 
     fn lib_of(path: &str) -> String {
@@ -192,7 +191,7 @@ mod tests {
 
     #[test]
     fn new_config_is_the_starter() {
-        let p = tmp("new");
+        let (_dir, p) = tmp();
         set_library(&p, "/r/my \"odd\" \\ dir").unwrap();
         assert_eq!(lib_of(&p), "/r/my \"odd\" \\ dir");
         assert!(std::fs::read_to_string(&p).unwrap().contains("# [sets.rust]"));
@@ -200,7 +199,7 @@ mod tests {
 
     #[test]
     fn existing_config_keeps_its_comments_and_sets() {
-        let p = tmp("keep");
+        let (_dir, p) = tmp();
         std::fs::write(&p, "# mine\ndefault_set = \"a\"\n[sets.a]\ndocs = [\"x\"]\nlibrary = \"in a table\"\n")
             .unwrap();
         set_library(&p, "/r").unwrap();
@@ -212,7 +211,7 @@ mod tests {
 
     #[test]
     fn empty_library_line_is_replaced() {
-        let p = tmp("empty");
+        let (_dir, p) = tmp();
         std::fs::write(&p, "library = \"\"\ndefault_set = \"a\"\n").unwrap();
         set_library(&p, "/r").unwrap();
         assert_eq!(std::fs::read_to_string(&p).unwrap(), "library = \"/r\"\ndefault_set = \"a\"\n");

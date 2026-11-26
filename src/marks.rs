@@ -104,15 +104,15 @@ pub(crate) fn apply(path: &str, changes: &BTreeMap<String, bool>) -> std::io::Re
 mod tests {
     use super::*;
 
-    fn tmp(name: &str) -> String {
-        let d = std::env::temp_dir().join(format!("researcher-marks-{}-{name}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&d);
-        d.join("marks.json").to_str().unwrap().to_string()
+    fn tmp() -> (tempfile::TempDir, String) {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("marks.json").to_str().unwrap().to_string();
+        (d, p)
     }
 
     #[test]
     fn mark_note_unmark() {
-        let p = tmp("basic");
+        let (_dir, p) = tmp();
         assert!(load(&p).is_empty());
         assert!(!mark(&p, "abc", "  the   long\nrefactor ").unwrap());
         assert_eq!(load(&p)["abc"].note, "the long refactor");
@@ -127,7 +127,7 @@ mod tests {
 
     #[test]
     fn window_changes_keep_notes() {
-        let p = tmp("window");
+        let (_dir, p) = tmp();
         mark(&p, "keep", "important").unwrap();
         let changes =
             BTreeMap::from([("keep".to_string(), true), ("new".to_string(), true), ("gone".to_string(), false)]);
