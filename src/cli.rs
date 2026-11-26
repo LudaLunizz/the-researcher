@@ -13,7 +13,7 @@ use clap::Parser;
 use serde_json::{Value, json};
 
 use crate::bands::Chip;
-use crate::kinds::{Mode, Role, TabKind};
+use crate::kinds::{Grouping, Mode, Role, TabKind};
 use crate::library::{self, ConfigError, SetKind};
 use crate::popup::{self, FirstUse, Outcome, POPUP_TIMEOUT, TabPick};
 use crate::text::{self, Texts};
@@ -587,7 +587,8 @@ fn research_tab(r: &mut Research, names_path: &Path, mode: Mode) -> popup::Tab {
     let setup = mode.is_setup();
     // always opens on All, grouped by folder: all research in view at once; the configured
     // sets are offered as topic chips instead of Day | Week | Month
-    let mut look = popup::Look { chip: Chip::All, by_time: false, start_empty: !setup, ..popup::Look::default() };
+    let mut look =
+        popup::Look { chip: Chip::All, group: Grouping::Folder, start_empty: !setup, ..popup::Look::default() };
     look.labels = state::names(names_path, "docs");
     look.titles = state::names(names_path, "sets");
     let library: BTreeSet<&String> = r.sets.docs["all"].iter().collect();
@@ -645,7 +646,7 @@ fn research_finish(
     }
     let picks = match picks {
         Some(t) => {
-            if let Err(e) = state::save_ui(ui_path, TabKind::Research, t.chip, t.by_time) {
+            if let Err(e) = state::save_ui(ui_path, TabKind::Research, t.chip, t.group) {
                 println!("could not save the window settings to {}: {e}", ui_path.display());
             }
             let titles: BTreeMap<String, String> =
@@ -910,8 +911,8 @@ fn code_finish(files: &BTreeMap<String, code::File>, ticked: &BTreeSet<String>) 
 
 /// The popup tab of a profile's source files.
 fn code_tab(files: &BTreeMap<String, code::File>, ui_path: &Path) -> popup::Tab {
-    let (chip, by_time) = state::ui(ui_path, TabKind::Code);
-    let mut look = popup::Look { kind: TabKind::Code, no_remember: true, chip, by_time, ..popup::Look::default() };
+    let (chip, group) = state::ui(ui_path, TabKind::Code);
+    let mut look = popup::Look { kind: TabKind::Code, no_remember: true, chip, group, ..popup::Look::default() };
     let mut sizes = BTreeMap::new();
     for (id, f) in files {
         look.times.insert(id.clone(), f.mtime);
@@ -936,8 +937,8 @@ fn code_tab(files: &BTreeMap<String, code::File>, ui_path: &Path) -> popup::Tab 
 fn profile_pick(name: &str, ticked: BTreeSet<String>, ui_path: &Path, kind: TabKind) -> TabPick {
     let pick = popup::Pick { name: name.into(), ticked, remember: false, save_as: name.into(), title: None };
     // the window settings as saved: finishing the load saves them back unchanged
-    let (chip, by_time) = state::ui(ui_path, kind);
-    TabPick { picks: vec![pick], renames: BTreeMap::new(), marks: BTreeMap::new(), chip, by_time }
+    let (chip, group) = state::ui(ui_path, kind);
+    TabPick { picks: vec![pick], renames: BTreeMap::new(), marks: BTreeMap::new(), chip, group }
 }
 
 /// Research of a profile: the whole library in one section, nothing saved as a set default.

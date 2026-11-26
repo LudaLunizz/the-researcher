@@ -3,7 +3,7 @@
 
 use super::{Look, Sizes};
 use crate::bands::{self, Chip};
-use crate::kinds::TabKind;
+use crate::kinds::{Grouping, TabKind};
 use crate::library::{Section, SetKind};
 use crate::usage::CHARS_PER_K;
 use crate::util;
@@ -153,7 +153,7 @@ pub(super) struct View<'a> {
     pub(super) filter: &'a str,
     pub(super) chip: Chip,
     pub(super) topic: Option<&'a BTreeSet<String>>,
-    pub(super) by_time: bool,
+    pub(super) group: Grouping,
     pub(super) kind: TabKind,
     pub(super) now: &'a ZonedDateTime,
     pub(super) renames: &'a BTreeMap<String, String>,
@@ -190,20 +190,20 @@ pub(super) fn topic_shows(topic: Option<&BTreeSet<String>>, r: &Row) -> bool {
 pub(super) fn draw_rows(ui: &mut egui::Ui, rows: &mut [Row], v: &mut View, indent: f32) -> Asked {
     let mut asked = Asked::default();
     let folders: HashSet<&str> = rows.iter().map(|r| r.folder.as_str()).collect();
-    let folder_heads = !v.by_time && (v.kind.is_chats() || folders.len() > 1);
+    let folder_heads = !v.group.is_time() && (v.kind.is_chats() || folders.len() > 1);
     let short = folder_heads && !v.kind.is_chats();
     let mut order: Vec<usize> = (0..rows.len()).collect();
-    if v.by_time {
+    if v.group.is_time() {
         order.sort_by_key(|&i| std::cmp::Reverse(rows[i].when.unwrap_or(i64::MIN))); // stable
     }
     let mut last: Option<String> = None;
-    let pad = if folder_heads || v.by_time { indent + 12.0 } else { indent };
+    let pad = if folder_heads || v.group.is_time() { indent + 12.0 } else { indent };
     for i in order {
         let r = &mut rows[i];
         if !v.visible(r, short) {
             continue;
         }
-        let head = if v.by_time {
+        let head = if v.group.is_time() {
             Some(r.when.map_or("Unknown time", |w| bands::band(v.now, &bands::local(w)).label()).to_string())
         } else if folder_heads {
             Some(r.folder.clone())
@@ -267,7 +267,7 @@ pub(super) fn draw_rows(ui: &mut egui::Ui, rows: &mut [Row], v: &mut View, inden
                 if !r.note.is_empty() {
                     ui.label(RichText::new(&r.note).small().weak());
                 }
-                if v.by_time && v.kind.is_chats() {
+                if v.group.is_time() && v.kind.is_chats() {
                     ui.label(RichText::new(&r.folder).small().weak()); // the folder heading moves onto the row
                 }
                 if !v.kind.is_chats()

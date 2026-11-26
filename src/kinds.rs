@@ -62,3 +62,20 @@ impl TabKind {
         self == TabKind::Code
     }
 }
+
+/// How the rows of a tab are grouped under headings.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Grouping {
+    /// Under their folder (research default).
+    #[default]
+    Folder,
+    /// Under Today, Yesterday, ... (chats default).
+    Time,
+}
+
+impl Grouping {
+    /// True when rows are grouped by time.
+    pub(crate) fn is_time(self) -> bool {
+        self == Grouping::Time
+    }
+}

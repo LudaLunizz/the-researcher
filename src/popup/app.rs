@@ -6,7 +6,7 @@ use super::{
     draw_rows, have_display, host_name, host_short, remaining, run, shot_taken, topic_shows, valid_preset,
 };
 use crate::bands::Chip;
-use crate::kinds::Mode;
+use crate::kinds::{Grouping, Mode};
 use crate::usage::CHARS_PER_K;
 use crate::util;
 use eframe::egui::{self, Color32, RichText};
@@ -68,7 +68,7 @@ impl App {
                     renames: t.renames.clone(),
                     marks: t.marks.clone(),
                     chip: t.chip,
-                    by_time: t.by_time,
+                    group: t.group,
                 })
             })
             .collect();
@@ -266,11 +266,11 @@ impl eframe::App for App {
                     }
                     ui.add_space(16.0);
                     ui.label("Group by:");
-                    if ui.selectable_label(tab.by_time, "time").clicked() {
-                        tab.by_time = true;
+                    if ui.selectable_label(tab.group.is_time(), "time").clicked() {
+                        tab.group = Grouping::Time;
                     }
-                    if ui.selectable_label(!tab.by_time, "folder").clicked() {
-                        tab.by_time = false;
+                    if ui.selectable_label(!tab.group.is_time(), "folder").clicked() {
+                        tab.group = Grouping::Folder;
                     }
                 });
             }
@@ -351,7 +351,7 @@ impl eframe::App for App {
             };
             egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
                 let filter = tab.filter.trim().to_lowercase();
-                let (chip, by_time, kind, no_remember) = (tab.chip, tab.by_time, tab.kind, tab.no_remember);
+                let (chip, group, kind, no_remember) = (tab.chip, tab.group, tab.kind, tab.no_remember);
                 let (chats, code) = (kind.is_chats(), kind.is_code());
                 let topic: Option<BTreeSet<String>> = tab.topic.map(|i| tab.topics[i].1.clone());
                 let narrowed = !filter.is_empty() || chip != Chip::All || topic.is_some();
@@ -419,7 +419,7 @@ impl eframe::App for App {
                         filter: &filter,
                         chip,
                         topic: topic.as_ref(),
-                        by_time,
+                        group,
                         kind,
                         now: &now,
                         renames: &tab.renames,

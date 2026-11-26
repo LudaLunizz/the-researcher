@@ -3,7 +3,7 @@
 
 use super::{Loader, SectionState, Sizes, Tab, TabSlot, rows, subtitle, valid_preset};
 use crate::bands::{self, Chip};
-use crate::kinds::TabKind;
+use crate::kinds::{Grouping, TabKind};
 use jiff::ZonedDateTime;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
@@ -96,7 +96,7 @@ pub(super) struct TabState {
     pub(super) sizes: Sizes,
     pub(super) filter: String,
     pub(super) chip: Chip,
-    pub(super) by_time: bool,
+    pub(super) group: Grouping,
     /// Some row has a time: the chips show.
     pub(super) timed: bool,
     /// Research topics (label, ids); when there are any they replace the time chips.
@@ -254,7 +254,7 @@ pub(super) fn tab_state(t: &Tab) -> TabState {
         sizes: t.sizes.clone(),
         filter: String::new(),
         chip: look.chip,
-        by_time: look.by_time,
+        group: look.group,
         timed: !look.times.is_empty(),
         topics: look.topics.clone(),
         topic: None,

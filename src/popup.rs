@@ -30,7 +30,7 @@ mod tab_tests {
     use std::time::{Duration, Instant};
 
     use crate::bands::Chip;
-    use crate::kinds::{Mode, TabKind};
+    use crate::kinds::{Grouping, Mode, TabKind};
     use crate::library::{Section, SetKind};
 
     use super::app::new_app;
@@ -73,7 +73,7 @@ mod tab_tests {
             chip,
             topics: Vec::new(),
             topic: None,
-            by_time: true,
+            group: Grouping::Time,
             timed: true,
             renames: BTreeMap::new(),
             marks: BTreeMap::new(),
@@ -225,7 +225,7 @@ mod tab_tests {
         let load: Loader = Box::new(move || {
             flag.store(true, Ordering::SeqCst);
             std::thread::sleep(Duration::from_millis(300)); // a slow scan
-            let mut look = Look { kind: TabKind::Chats, by_time: false, ..Look::default() };
+            let mut look = Look { kind: TabKind::Chats, group: Grouping::Folder, ..Look::default() };
             look.labels.insert("chat-1".into(), "Fix the popup crash".into());
             look.groups.insert("chat-1".into(), "~/work".into());
             Some(Tab {
@@ -274,7 +274,7 @@ mod tab_tests {
     fn select_shown_leaves_a_folded_list_alone() {
         use egui_kittest::kittest::Queryable;
         let now = jiff::Timestamp::now().as_second();
-        let mut look = Look { kind: TabKind::Chats, chip: Chip::Week, by_time: false, ..Look::default() };
+        let mut look = Look { kind: TabKind::Chats, chip: Chip::Week, group: Grouping::Folder, ..Look::default() };
         for c in ["chat-1", "chat-2"] {
             look.times.insert(c.into(), now);
         }
@@ -298,7 +298,7 @@ mod tab_tests {
     fn a_ticked_chat_outside_the_chip_shows_and_can_be_unticked() {
         use egui_kittest::kittest::Queryable;
         let old = jiff::Timestamp::now().as_second() - 3 * 86400;
-        let mut look = Look { kind: TabKind::Chats, chip: Chip::Day, by_time: true, ..Look::default() };
+        let mut look = Look { kind: TabKind::Chats, chip: Chip::Day, group: Grouping::Time, ..Look::default() };
         look.labels.insert("chat-1".into(), "The sysmon thing".into());
         look.labels.insert("chat-2".into(), "Some other chat".into());
         look.times.insert("chat-1".into(), old);
@@ -325,7 +325,7 @@ mod tab_tests {
     fn the_marked_chip_finds_marked_chats_and_marks_come_back() {
         use egui_kittest::kittest::Queryable;
         let old = jiff::Timestamp::now().as_second() - 3 * 86400;
-        let mut look = Look { kind: TabKind::Chats, chip: Chip::Day, by_time: true, ..Look::default() };
+        let mut look = Look { kind: TabKind::Chats, chip: Chip::Day, group: Grouping::Time, ..Look::default() };
         look.labels.insert("chat-1".into(), "The long refactor".into());
         look.labels.insert("chat-2".into(), "Some other chat".into());
         look.times.insert("chat-1".into(), old);
