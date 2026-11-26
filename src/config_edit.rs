@@ -4,6 +4,8 @@
 
 use std::path::Path;
 
+use toml_edit::{DocumentMut, Item, Table, TableLike, Value};
+
 use crate::{library, usage, util};
 
 /// Why a config edit was not saved.
@@ -15,6 +17,9 @@ pub(crate) enum ConfigEditError {
     /// The edited text is not valid TOML.
     #[error("{0}")]
     Toml(#[from] toml::de::Error),
+    /// The existing config is not valid TOML, so it can not be edited.
+    #[error("{0}")]
+    Edit(#[from] toml_edit::TomlError),
     /// The edited config does not read back the value that was set (the carried word names it).
     #[error("the config would not read back the same {0}")]
     NotKept(&'static str),
@@ -81,34 +86,80 @@ pub(crate) fn init_config(path: &Path, library: &str) -> i32 {
     }
 }
 
+/// A config being edited: the document (comments and layout are kept) and whether the file
+/// used Windows line endings, which `toml_edit` writes back as plain `\n`.
+struct Config {
+    doc: DocumentMut,
+    crlf: bool,
+}
+
+/// The config as an editable document, or None when there is no config file yet.
+fn read_doc(cfg_path: &Path) -> Result<Option<Config>, ConfigEditError> {
+    match std::fs::read_to_string(cfg_path) {
+        Ok(text) => Ok(Some(Config { crlf: text.contains("\r\n"), doc: text.parse()? })),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e.into()),
+    }
+}
+
+/// Set `key` in `table` to `new`. An existing key keeps its place, its comment and its spacing;
+/// returns false when there was none (nothing was changed).
+fn replace_value(table: &mut dyn TableLike, key: &str, new: Value) -> bool {
+    let Some(item) = table.get_mut(key) else { return false };
+    match item.as_value_mut() {
+        Some(old) => {
+            let mut new = new;
+            *new.decor_mut() = old.decor().clone();
+            *old = new;
+        }
+        None => *item = Item::Value(new),
+    }
+    true
+}
+
+/// Put a new `key = value` as the first line of `table` (the way it has always been placed).
+fn insert_first(table: &mut Table, key: &str, new: Value) {
+    table.insert(key, Item::Value(new));
+    // sort_by is stable: only the new key moves
+    table.sort_values_by(|k1, _, k2, _| (k2.get() == key).cmp(&(k1.get() == key)));
+}
+
+/// Check the edited text with the real config reader, then write it.
+fn save_checked(
+    cfg_path: &Path,
+    cfg: &Config,
+    check: impl Fn(&library::Config) -> bool,
+    what: &'static str,
+) -> Result<(), ConfigEditError> {
+    let mut body = cfg.doc.to_string();
+    if cfg.crlf {
+        body = body.replace("\r\n", "\n").replace('\n', "\r\n");
+    }
+    let parsed: library::Config = body.parse()?;
+    if !check(&parsed) {
+        return Err(ConfigEditError::NotKept(what));
+    }
+    util::make_parent(cfg_path)?;
+    util::write_atomic(cfg_path, body.as_bytes())?;
+    Ok(())
+}
+
 /// Put `library = "DIR"` into the config: a starter config when there is none, otherwise the
-/// existing `library` line is replaced or a new one goes on top (comments are kept).
+/// top-level `library` line is replaced or a new one goes on top (comments are kept).
 ///
 /// # Errors
 /// [`ConfigEditError`] when the config can't be read or written, or would not read back right.
 pub(crate) fn set_library(cfg_path: &Path, dir: &Path) -> Result<(), ConfigEditError> {
     let dir = dir.to_str().ok_or(ConfigEditError::NotUtf8)?;
-    let line = format!("library = \"{}\"", dir.replace('\\', "\\\\").replace('"', "\\\""));
-    let body = match std::fs::read_to_string(cfg_path) {
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => STARTER.replace("library = \"{library}\"", &line),
-        Err(e) => return Err(e.into()),
-        Ok(old) => {
-            let re = util::regex(r"(?m)^[ \t]*library[ \t]*=.*$");
-            let top_level = old.parse::<library::Config>().is_ok_and(|c| c.contains_key("library"));
-            if top_level && re.is_match(&old) {
-                re.replace(&old, regex::NoExpand(&line)).into_owned()
-            } else {
-                format!("{line}\n{old}")
-            }
-        }
+    let mut cfg = match read_doc(cfg_path)? {
+        Some(cfg) => cfg,
+        None => Config { doc: STARTER.parse()?, crlf: false },
     };
-    let parsed: library::Config = body.parse()?;
-    if parsed.get("library").and_then(toml::Value::as_str) != Some(dir) {
-        return Err(ConfigEditError::NotKept("folder"));
+    let table = cfg.doc.as_table_mut();
+    if !replace_value(table, "library", Value::from(dir)) {
+        insert_first(table, "library", Value::from(dir));
     }
-    util::make_parent(cfg_path)?;
-    util::write_atomic(cfg_path, body.as_bytes())?;
-    Ok(())
+    save_checked(cfg_path, &cfg, |c| c.get("library").and_then(toml::Value::as_str) == Some(dir), "folder")
 }
 
 /// Put `share = true|false` under `[usage]` in the config (comments and everything else kept).
@@ -117,7 +168,7 @@ pub(crate) fn set_library(cfg_path: &Path, dir: &Path) -> Result<(), ConfigEditE
 /// [`ConfigEditError`], as for [`set_library`].
 pub(crate) fn set_share(cfg_path: &Path, on: bool) -> Result<(), ConfigEditError> {
     let want = if on { usage::Share::On } else { usage::Share::Off };
-    set_usage(cfg_path, "share", &on.to_string(), |c| usage::share(c) == want)
+    set_usage(cfg_path, "share", Value::from(on), |c| usage::share(c) == want)
 }
 
 /// Put `before = "pdf"|"html"|"none"` under `[usage]` in the config.
@@ -126,7 +177,7 @@ pub(crate) fn set_share(cfg_path: &Path, on: bool) -> Result<(), ConfigEditError
 /// [`ConfigEditError`], as for [`set_library`].
 pub(crate) fn set_before(cfg_path: &Path, form: &str) -> Result<(), ConfigEditError> {
     let want = if form == "none" { None } else { Some(form) };
-    set_usage(cfg_path, "before", &format!("\"{form}\""), |c| usage::before(c) == want)
+    set_usage(cfg_path, "before", Value::from(form), |c| usage::before(c) == want)
 }
 
 /// Put `key = value` under `[usage]` in the config (comments and everything else kept);
@@ -134,50 +185,45 @@ pub(crate) fn set_before(cfg_path: &Path, form: &str) -> Result<(), ConfigEditEr
 fn set_usage(
     cfg_path: &Path,
     key: &str,
-    value: &str,
+    value: Value,
     check: impl Fn(&library::Config) -> bool,
 ) -> Result<(), ConfigEditError> {
-    let line = format!("{key} = {value}");
-    let body = match std::fs::read_to_string(cfg_path) {
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => format!("[usage]\n{line}\n"),
-        Err(e) => return Err(e.into()),
-        Ok(old) => {
-            let header = util::regex(r"(?m)^[ \t]*\[usage\][ \t]*(#[^\r\n]*)?\r?$");
-            match header.find(&old) {
-                // no [usage] table yet: a new one at the end, after a blank line
-                None if old.trim().is_empty() => format!("[usage]\n{line}\n"),
-                None => {
-                    format!("{}\n[usage]\n{line}\n", if old.ends_with('\n') { old.clone() } else { old.clone() + "\n" })
-                }
-                Some(h) => {
-                    let start = old[h.end()..].find('\n').map_or(old.len(), |i| h.end() + i + 1);
-                    let next = util::regex(r"(?m)^[ \t]*\[");
-                    let end = next.find(&old[start..]).map_or(old.len(), |m| start + m.start());
-                    let key = util::regex(&format!(r"(?m)^[ \t]*{}[ \t]*=.*$", regex::escape(key)));
-                    let section = &old[start..end];
-                    let section = if key.is_match(section) {
-                        key.replace(section, regex::NoExpand(&line)).into_owned()
-                    } else {
-                        format!("{line}\n{section}")
-                    };
-                    // the header can be the last line, without a newline
-                    let head = if old[..start].ends_with('\n') {
-                        old[..start].to_string()
-                    } else {
-                        format!("{}\n", &old[..start])
-                    };
-                    format!("{head}{section}{}", &old[end..])
-                }
+    let mut cfg = read_doc(cfg_path)?.unwrap_or_else(|| Config { doc: DocumentMut::new(), crlf: false });
+    let doc = &mut cfg.doc;
+    match doc.get_mut("usage") {
+        Some(Item::Table(table)) => {
+            if !replace_value(table, key, value.clone()) {
+                insert_first(table, key, value);
             }
         }
-    };
-    let parsed: library::Config = body.parse()?;
-    if !check(&parsed) {
-        return Err(ConfigEditError::NotKept("answer"));
+        Some(item) => match item.as_table_like_mut() {
+            // an inline table: `usage = { log = false }`
+            Some(table) => {
+                if !replace_value(table, key, value.clone()) {
+                    table.insert(key, Item::Value(value));
+                }
+            }
+            None => return Err(ConfigEditError::NotKept("answer")),
+        },
+        None => {
+            let mut table = Table::new();
+            table.insert(key, Item::Value(value));
+            if doc.to_string().trim().is_empty() {
+                doc.set_trailing("");
+            } else {
+                // the comments that close the file stay above the new table, after a blank line
+                let mut prefix = doc.trailing().as_str().unwrap_or("").to_string();
+                if !prefix.is_empty() && !prefix.ends_with('\n') {
+                    prefix.push('\n');
+                }
+                prefix.push('\n');
+                doc.set_trailing("");
+                table.decor_mut().set_prefix(prefix);
+            }
+            doc.insert("usage", Item::Table(table));
+        }
     }
-    util::make_parent(cfg_path)?;
-    util::write_atomic(cfg_path, body.as_bytes())?;
-    Ok(())
+    save_checked(cfg_path, &cfg, check, "answer")
 }
 
 #[cfg(test)]
@@ -223,5 +269,56 @@ mod tests {
         std::fs::write(&p, "library = \"\"\ndefault_set = \"a\"\n").unwrap();
         set_library(&p, Path::new("/r")).unwrap();
         assert_eq!(std::fs::read_to_string(&p).unwrap(), "library = \"/r\"\ndefault_set = \"a\"\n");
+    }
+
+    fn edit_share(text: &str, on: bool) -> String {
+        let (_dir, p) = tmp();
+        std::fs::write(&p, text).unwrap();
+        super::set_share(&p, on).unwrap();
+        std::fs::read_to_string(&p).unwrap()
+    }
+
+    #[test]
+    fn share_replaces_in_place_and_keeps_the_comment() {
+        let out = edit_share("[usage]\nshare = false # asked later\nlog = true\n", true);
+        assert_eq!(out, "[usage]\nshare = true # asked later\nlog = true\n");
+    }
+
+    #[test]
+    fn share_goes_on_top_of_an_existing_table() {
+        let out = edit_share("# mine\n[usage] # counts\nlog = true\n[sets.web]\ndocs = [\"a\"]\n", true);
+        assert_eq!(out, "# mine\n[usage] # counts\nshare = true\nlog = true\n[sets.web]\ndocs = [\"a\"]\n");
+    }
+
+    #[test]
+    fn a_new_usage_table_comes_last_after_a_blank_line() {
+        assert_eq!(edit_share("default_set = \"a\"\n", false), "default_set = \"a\"\n\n[usage]\nshare = false\n");
+        // the last line has no newline, and a file of only comments
+        assert_eq!(edit_share("default_set = \"a\"", true), "default_set = \"a\"\n\n[usage]\nshare = true\n");
+        assert_eq!(edit_share("# nothing yet\n", true), "# nothing yet\n\n[usage]\nshare = true\n");
+        assert_eq!(edit_share("", true), "[usage]\nshare = true\n");
+    }
+
+    #[test]
+    fn the_header_may_be_the_last_line_and_the_table_may_be_inline() {
+        assert_eq!(edit_share("[usage]", true), "[usage]\nshare = true\n");
+        let inline: toml::Table = edit_share("usage = { log = false }\n", true).parse().unwrap();
+        assert_eq!(inline["usage"]["share"].as_bool(), Some(true));
+        assert_eq!(inline["usage"]["log"].as_bool(), Some(false));
+        assert_eq!(edit_share("usage = { share = false }\n", true), "usage = { share = true }\n");
+    }
+
+    #[test]
+    fn windows_line_endings_stay() {
+        let out = edit_share("[usage]\r\nshare = false\r\nlog = true\r\n", true);
+        assert_eq!(out, "[usage]\r\nshare = true\r\nlog = true\r\n");
+    }
+
+    #[test]
+    fn a_config_that_is_not_toml_is_refused_and_left_alone() {
+        let (_dir, p) = tmp();
+        std::fs::write(&p, "library = [broken\n").unwrap();
+        assert!(super::set_share(&p, true).is_err());
+        assert_eq!(std::fs::read_to_string(&p).unwrap(), "library = [broken\n");
     }
 }
