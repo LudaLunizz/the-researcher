@@ -33,6 +33,10 @@ pub(crate) const APP: &str = "researcher";
 pub(crate) const EXIT_NAME: i32 = 10;
 
 /// Run the `researcher` command line: parse `std::env::args`, do the load and return the exit code.
+#[allow(
+    clippy::must_use_candidate,
+    reason = "ExitCode is already must_use; newer clippy calls an extra attribute redundant"
+)]
 pub fn run() -> ExitCode {
     cli::main()
 }
