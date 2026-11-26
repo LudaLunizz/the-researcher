@@ -5,6 +5,7 @@ use super::{
     find_session, load_registry, read_transcript, rec_name, save_registry, scan_sessions, session_text, sessions,
     set_name, settings, write_outputs,
 };
+use crate::kinds::Role;
 use crate::library::{self, Choices, Config, ConfigError, Section, SetKind};
 use crate::marks;
 use crate::popup;
@@ -189,7 +190,7 @@ pub(crate) struct Chats {
     pub(super) catalog: Vec<String>,
     pub secs: Vec<Section>,
     /// The other tab of a load that started on research: quiet, and only loaded when ticked.
-    pub(super) secondary: bool,
+    pub(super) role: Role,
 }
 
 /// Find the chats for `--context [PRESET ...]` (or, as the second tab, the preset `default`).
@@ -197,7 +198,8 @@ pub(crate) struct Chats {
 ///
 /// # Errors
 /// [`util::Exit`] with the exit code when the load ends before the window, after saying why (including a clean `0` when nothing is left to load).
-pub(crate) fn prep(cfg: &Config, a: &ContextArgs, secondary: bool) -> Result<Chats, util::Exit> {
+pub(crate) fn prep(cfg: &Config, a: &ContextArgs, role: Role) -> Result<Chats, util::Exit> {
+    let secondary = role.is_secondary();
     let say = |m: String| {
         if !secondary {
             println!("{m}");
@@ -256,7 +258,7 @@ pub(crate) fn prep(cfg: &Config, a: &ContextArgs, secondary: bool) -> Result<Cha
             s.remember = false; // a second tab never saves a preset unless the user asks
         }
     }
-    Ok(Chats { presets, names, reg, catalog, secs, secondary })
+    Ok(Chats { presets, names, reg, catalog, secs, role })
 }
 
 /// The popup tab of the chats.
@@ -327,7 +329,8 @@ pub(super) fn save_presets(
 /// Save and load what was picked (`picks` None: no popup, the saved presets). Returns the exit
 /// code.
 pub(crate) fn finish(c: Chats, cfg: &Config, a: &ContextArgs, picks: Option<popup::TabPick>) -> i32 {
-    let Chats { mut presets, names, mut reg, catalog, secs, secondary } = c;
+    let Chats { mut presets, names, mut reg, catalog, secs, role } = c;
+    let secondary = role.is_secondary();
     // marks or names changed in a tab where no chat was ticked: save those, load nothing
     let edits_only = picks
         .as_ref()
