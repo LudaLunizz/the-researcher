@@ -1,17 +1,15 @@
-Code quality: the findings of the Rust rulebook review are fixed. (#154)
+Code structure: the crate is split into a library and a thin `main.rs`. (#157)
 
-- **No behaviour change for users.** Same command line, files and exit codes as v0.7.13.
-- **Stricter code rules:** lints live in `Cargo.toml`, the one `unsafe` block is gone (the popup deadline is handed to the restarted run directly), errors are proper types instead of strings and exit codes, and every function that can fail documents why.
-- **Dates use `jiff`** instead of `chrono`, which is flagged unmaintained.
-- **CI:** license/advisory check (`cargo deny`), a check that the declared minimum Rust version (1.95) still builds, a docs build, and one `required` job for the branch rule.
+- **No behaviour change for users.** Same binary, command line, files and exit codes as v0.7.14.
+- **Library + binary:** the work lives in the library (`src/lib.rs`, `src/cli.rs`); `main.rs` only calls it. `missing_docs` is on and `ARCHITECTURE.md` maps the modules.
 
-Install (Linux): download `researcher-v0.7.14-x86_64-linux`, check it against `SHA256SUMS.txt`, and put it on your PATH as `researcher`:
+Install (Linux): download `researcher-v0.7.15-x86_64-linux`, check it against `SHA256SUMS.txt`, and put it on your PATH as `researcher`:
 
 ```bash
 sha256sum -c SHA256SUMS.txt
-install -m 755 researcher-v0.7.14-x86_64-linux ~/.local/bin/researcher
+install -m 755 researcher-v0.7.15-x86_64-linux ~/.local/bin/researcher
 ```
 
-Install (Windows): download `researcher-v0.7.14-x86_64-windows.exe` and `install.ps1`, then run `.\install.ps1` in PowerShell.
+Install (Windows): download `researcher-v0.7.15-x86_64-windows.exe` and `install.ps1`, then run `.\install.ps1` in PowerShell.
 
 Or build it yourself with `cargo install --locked --path .`. Then install the skills as described in the README.
