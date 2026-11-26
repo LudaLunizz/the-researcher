@@ -2,6 +2,7 @@
 //! Running a window: the shared deadline, the window errors and screenshots for the README.
 
 use eframe::egui::{self};
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -102,7 +103,7 @@ pub(super) fn run(title: &str, size: [f32; 2], app: Box<dyn eframe::App>) -> Res
 /// `RESEARCHER_SCREENSHOT=FILE.png`: save the window as a PNG after it has settled, then close
 /// it as Cancel (nothing loaded, nothing saved). Used by tools/screenshots.sh for the README.
 pub(super) struct Shot {
-    pub(super) path: String,
+    pub(super) path: PathBuf,
     pub(super) frames: u32,
     pub(super) requested: bool,
     pub(super) done: Arc<AtomicBool>,
@@ -110,7 +111,7 @@ pub(super) struct Shot {
 
 impl Shot {
     pub(super) fn from_env() -> Option<Shot> {
-        let path = std::env::var("RESEARCHER_SCREENSHOT").ok().filter(|p| !p.is_empty())?;
+        let path = std::env::var_os("RESEARCHER_SCREENSHOT").filter(|p| !p.is_empty()).map(PathBuf::from)?;
         Some(Shot { path, frames: 0, requested: false, done: Arc::new(AtomicBool::new(false)) })
     }
 }
@@ -124,7 +125,7 @@ pub(super) fn shot_taken(shot: &mut Option<Shot>, ctx: &egui::Context) -> bool {
         let (path, done) = (s.path.clone(), Arc::clone(&s.done));
         ctx.request_screenshot(move |img| {
             if let Err(e) = save_png(&path, &img) {
-                eprintln!("screenshot {path}: {e}");
+                eprintln!("screenshot {}: {e}", path.display());
             }
             done.store(true, Ordering::SeqCst);
         });
@@ -133,7 +134,7 @@ pub(super) fn shot_taken(shot: &mut Option<Shot>, ctx: &egui::Context) -> bool {
     s.done.load(Ordering::SeqCst)
 }
 
-pub(super) fn save_png(path: &str, img: &egui::ColorImage) -> Result<(), ScreenshotError> {
+pub(super) fn save_png(path: &Path, img: &egui::ColorImage) -> Result<(), ScreenshotError> {
     let [w, h] = img.size;
     let file = std::fs::File::create(path)?;
     let mut enc = png::Encoder::new(std::io::BufWriter::new(file), w as u32, h as u32);

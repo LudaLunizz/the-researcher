@@ -11,6 +11,7 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::fs;
 use std::io::Write;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use serde_json::{Value, json};
@@ -45,23 +46,24 @@ const FORMS: [&str; 5] = ["pdf", "html", "md", "txt", "chat"];
 /// ~2.4 characters per token, measured with `count_tokens` (see README).
 pub(crate) const CHARS_PER_K: usize = 2400;
 
-pub(crate) fn data_home() -> String {
+pub(crate) fn data_home() -> PathBuf {
     let base = util::xdg_override("XDG_DATA_HOME")
-        .or_else(|| dirs::data_dir().map(|p| p.to_string_lossy().into_owned()))
+        .map(PathBuf::from)
+        .or_else(dirs::data_dir)
         .unwrap_or_else(|| util::expanduser("~/.local/share"));
     util::join(&base, crate::APP)
 }
 
-pub(crate) fn usage_file() -> String {
+pub(crate) fn usage_file() -> PathBuf {
     util::join(&data_home(), "usage.jsonl")
 }
 
-fn sent_file() -> String {
+fn sent_file() -> PathBuf {
     util::join(&data_home(), "usage-sent")
 }
 
 /// When the last send went through (unix seconds): the once-a-day clock.
-fn last_send_file() -> String {
+fn last_send_file() -> PathBuf {
     util::join(&data_home(), "usage-last-send")
 }
 
@@ -72,13 +74,13 @@ pub(crate) const SEND_EVERY_SECS: u64 = 24 * 3600;
 /// `usage.jsonl.1`, the one generation before it is dropped.
 const LOG_MAX_BYTES: u64 = 2_000_000;
 
-fn old_log_file() -> String {
-    format!("{}.1", usage_file())
+fn old_log_file() -> PathBuf {
+    util::with_suffix(&usage_file(), ".1")
 }
 
 /// How many lines were rotated away so far. A record's `seq` is this plus its line number in the
 /// log, so it stays the same when the file is rotated (and a record sent twice is stored once).
-fn base_file() -> String {
+fn base_file() -> PathBuf {
     util::join(&data_home(), "usage-base")
 }
 
@@ -206,18 +208,17 @@ pub(crate) fn before(cfg: &toml::Table) -> Option<&'static str> {
 }
 
 /// The same document in another format: `path` with its extension swapped (`x.html` -> `x.pdf`).
-fn has_twin(path: &str, form: &str) -> bool {
+fn has_twin(path: &Path, form: &str) -> bool {
     let exts: &[&str] = match form {
         "pdf" => &[".pdf", ".PDF"],
         "html" => &[".html", ".htm", ".HTML", ".HTM"],
         _ => return false,
     };
-    let (stem, _) = util::split_ext(path);
-    exts.iter().any(|e| fs::metadata(format!("{stem}{e}")).is_ok_and(|m| m.is_file()))
+    exts.iter().any(|e| fs::metadata(path.with_extension(e.trim_start_matches('.'))).is_ok_and(|m| m.is_file()))
 }
 
 /// What a document loaded from `path` is counted against: see `before`.
-fn counted_as(path: &str, before: Option<&str>) -> &'static str {
+fn counted_as(path: &Path, before: Option<&str>) -> &'static str {
     let loaded = format_of(path);
     match before {
         Some(b) if b != loaded && has_twin(path, b) => {
@@ -258,7 +259,7 @@ fn install_id() -> std::io::Result<String> {
     });
     util::private_dir(&data_home())?;
     // made only if no other load made it first (two loads at once on first use): then use theirs
-    let tmp = format!("{path}.{}.tmp", std::process::id());
+    let tmp = util::with_suffix(&path, &format!(".{}.tmp", std::process::id()));
     fs::write(&tmp, format!("{val}\n"))?;
     let made = fs::hard_link(&tmp, &path);
     let _ = fs::remove_file(&tmp);
@@ -274,7 +275,7 @@ fn install_id() -> std::io::Result<String> {
     }
 }
 
-fn format_of(path: &str) -> &'static str {
+fn format_of(path: &Path) -> &'static str {
     let ext = util::ext_lower(path);
     let ext = ext.trim_start_matches('.');
     if ext == "htm" {
@@ -323,7 +324,7 @@ fn build(
 pub(crate) fn record(
     docs: &[String],
     texts: &mut Texts,
-    paths: &BTreeMap<String, String>,
+    paths: &BTreeMap<String, PathBuf>,
     before: Option<&str>,
 ) -> std::io::Result<Value> {
     let mut counts: BTreeMap<&str, (usize, usize)> = BTreeMap::new();
@@ -356,7 +357,7 @@ pub(crate) fn chat_record(chats: &[(usize, u64)], lib: (usize, usize)) -> std::i
 
 /// Log the record of a finished load and, when the user said yes, send it in the background.
 /// Returns the one line to print when sharing is not decided yet. Never breaks a load.
-pub(crate) fn finish(cfg: &toml::Table, cfg_path: &str, rec: &Value) -> Option<&'static str> {
+pub(crate) fn finish(cfg: &toml::Table, cfg_path: &Path, rec: &Value) -> Option<&'static str> {
     rotate_if_big(matches!(share(cfg), Share::On));
     log(rec);
     match share(cfg) {
@@ -454,7 +455,7 @@ pub(crate) fn report(recs: &[Value]) -> String {
     days.dedup();
     let pct = if t.raw == 0.0 { 0.0 } else { (100.0 * t.squeezed / t.raw).floor() };
     [
-        format!("usage log: {}", usage_file()),
+        format!("usage log: {}", usage_file().display()),
         format!(
             "{} loads on {} days ({} to {}), {} documents loaded",
             t.loads,
@@ -628,10 +629,11 @@ pub(crate) fn send(url: &str, recs: &[Value]) -> Result<Sent, SendError> {
 
 /// Start `researcher --usage-send` on its own and return at once: a load never waits on the
 /// network, and the sender outlives the load (its own process group on Unix).
-pub(crate) fn send_in_background(cfg_path: &str) {
+pub(crate) fn send_in_background(cfg_path: &Path) {
     let Ok(exe) = std::env::current_exe() else { return };
     let mut cmd = std::process::Command::new(exe);
-    cmd.args(["--usage-send", "--config", cfg_path])
+    cmd.args(["--usage-send", "--config"])
+        .arg(cfg_path)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null());
@@ -671,7 +673,7 @@ pub(crate) fn share_line(share: Share, every: Every, waiting: usize) -> String {
 ///
 /// # Errors
 /// The I/O error when the file can not be read or written.
-pub(crate) fn export(path: &str) -> std::io::Result<usize> {
+pub(crate) fn export(path: &Path) -> std::io::Result<usize> {
     let recs = read();
     let body = util::json_indent1(&util::sorted(&json!({"schema": EXPORT_SCHEMA, "loads": recs})));
     fs::write(path, format!("{body}\n"))?;
@@ -713,7 +715,7 @@ mod tests {
     fn counted_against_before() {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path().to_path_buf();
-        let p = |n: &str| dir.join(n).to_string_lossy().into_owned();
+        let p = |n: &str| dir.join(n);
         for n in ["both.html", "both.pdf", "only.html", "notes.md", "notes.PDF", "paper.pdf"] {
             fs::write(p(n), "x").unwrap();
         }
@@ -727,8 +729,8 @@ mod tests {
 
     #[test]
     fn formats() {
-        assert_eq!(format_of("/a/x.HTM"), "html");
-        assert_eq!(format_of("/a/x.pdf"), "pdf");
-        assert_eq!(format_of("/a/x.weird"), "txt");
+        assert_eq!(format_of(Path::new("/a/x.HTM")), "html");
+        assert_eq!(format_of(Path::new("/a/x.pdf")), "pdf");
+        assert_eq!(format_of(Path::new("/a/x.weird")), "txt");
     }
 }

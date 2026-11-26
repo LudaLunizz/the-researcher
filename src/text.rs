@@ -3,6 +3,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::fs;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::LazyLock;
 use std::time::{Duration, Instant};
@@ -203,7 +204,7 @@ pub(crate) enum ConvertError {
 ///
 /// # Errors
 /// [`ConvertError`] when the file can't be read or the PDF reader fails.
-pub(crate) fn convert(path: &str) -> Result<(String, String), ConvertError> {
+pub(crate) fn convert(path: &Path) -> Result<(String, String), ConvertError> {
     let ext = util::ext_lower(path);
     if ext == ".pdf" {
         let raw = util::universal_newlines(&String::from_utf8_lossy(&pdf_raw(path)?));
@@ -230,11 +231,11 @@ const PDF_MAX_BYTES: u64 = 64 << 20;
 /// The text of a PDF: `pdftotext -layout` (poppler) when it is installed, otherwise the built-in
 /// reader. `RESEARCHER_PDF_READER=builtin` skips pdftotext. Both run as their own process with a
 /// time and size limit, so a broken or hostile PDF can't crash or hang the loader.
-fn pdf_raw(path: &str) -> Result<Vec<u8>, ConvertError> {
+fn pdf_raw(path: &Path) -> Result<Vec<u8>, ConvertError> {
     let builtin_only = std::env::var("RESEARCHER_PDF_READER").is_ok_and(|v| v == "builtin");
     if !builtin_only {
         let mut cmd = Command::new("pdftotext");
-        cmd.args(["-layout", path, "-"]);
+        cmd.args(["-layout"]).arg(path).arg("-");
         match run_capped(cmd) {
             Ok(out) => return Ok(out),
             Err(Capped::Missing) => {}
@@ -330,7 +331,7 @@ fn run_capped(mut cmd: Command) -> Result<Vec<u8>, Capped> {
 
 /// `researcher --pdf-text FILE`: the built-in PDF reader, run by `pdf_raw` as its own process.
 /// Prints the text; a PDF it can't read gives exit code 1 and a reason on standard error.
-pub(crate) fn pdf_text_main(path: &str) -> i32 {
+pub(crate) fn pdf_text_main(path: &Path) -> i32 {
     use std::io::Write;
     std::panic::set_hook(Box::new(|_| {})); // a panic is reported below, without a backtrace
     let bytes = match fs::read(path) {
@@ -399,8 +400,8 @@ const LONGEST_NAME: usize = 200;
 /// `TEXT_VERSION` went up. The library itself is only ever read. Copies of documents that left
 /// the library stay until `--sync --prune`. The index is written when the value is dropped (or on `flush`).
 pub(crate) struct Texts {
-    paths: BTreeMap<String, String>,
-    store: String,
+    paths: BTreeMap<String, PathBuf>,
+    store: PathBuf,
     cache: HashMap<String, String>,
     raw: HashMap<String, usize>,
     pub errors: HashMap<String, String>,
@@ -417,8 +418,8 @@ fn safe_file(file: &str) -> bool {
 }
 
 impl Texts {
-    pub(crate) fn new(paths: &BTreeMap<String, String>, store: &str) -> Self {
-        let index = fs::read_to_string(util::join(store, ".index.json"))
+    pub(crate) fn new(paths: &BTreeMap<String, PathBuf>, store: &Path) -> Self {
+        let index = fs::read_to_string(store.join(".index.json"))
             .ok()
             .and_then(|s| serde_json::from_str::<Value>(&s).ok())
             .and_then(|v| match v {
@@ -428,7 +429,7 @@ impl Texts {
             .unwrap_or_default();
         Texts {
             paths: paths.clone(),
-            store: store.to_string(),
+            store: store.to_path_buf(),
             cache: HashMap::new(),
             raw: HashMap::new(),
             errors: HashMap::new(),
@@ -444,7 +445,7 @@ impl Texts {
         let src = &self.paths[d];
         let st = fs::metadata(src).ok()?;
         let fresh = rec.get("v").and_then(Value::as_i64) == Some(TEXT_VERSION)
-            && rec.get("src").and_then(Value::as_str) == Some(src.as_str())
+            && rec.get("src").and_then(Value::as_str) == Some(&*src.to_string_lossy())
             && rec.get("size").and_then(Value::as_u64) == Some(st.len())
             && rec.get("mtime_ns").and_then(Value::as_i64) == Some(util::mtime_ns(&st));
         fresh.then_some(rec)
@@ -460,7 +461,7 @@ impl Texts {
         let file = rec.get("file")?.as_str()?;
         let body = fs::read_to_string(util::join(&self.store, file)).ok()?;
         let (head, text) = body.split_once("\n\n")?;
-        if head != format!("SOURCE: {src}") {
+        if head != format!("SOURCE: {}", src.display()) {
             return None; // the file holds another document's copy
         }
         Some(text.strip_suffix('\n').unwrap_or(text).to_string())
@@ -472,7 +473,10 @@ impl Texts {
         util::private_dir(&self.store)?;
         let src = self.paths[d].clone();
         let file = free_store_name(d, &self.index);
-        util::write_atomic(&util::join(&self.store, &file), format!("SOURCE: {src}\n\n{text}\n").as_bytes())?;
+        util::write_atomic(
+            &util::join(&self.store, &file),
+            format!("SOURCE: {}\n\n{text}\n", src.display()).as_bytes(),
+        )?;
         // a copy that got a new name (the name it clashed with is free again, or the other way
         // round): the old file goes, unless another document uses it
         let old = self.index.get(d).and_then(|r| r.get("file")).and_then(Value::as_str).map(str::to_string);
@@ -498,7 +502,7 @@ impl Texts {
     /// disk for `--prune`, but is no longer handed out: it belongs to an older source.
     fn remember_failure(&mut self, d: &str, why: &str, st: &fs::Metadata) {
         let src = self.paths[d].clone();
-        let mut rec = json!({"failed": why, "src": src, "size": st.len(), "mtime_ns": util::mtime_ns(st),
+        let mut rec = json!({"failed": why, "src": src.to_string_lossy(), "size": st.len(), "mtime_ns": util::mtime_ns(st),
                              "v": TEXT_VERSION});
         if let Some(file) = self.index.get(d).and_then(|r| r.get("file")).cloned() {
             rec["file"] = file;
@@ -573,7 +577,7 @@ impl Texts {
     }
 
     /// The stored .txt of a readable document.
-    pub(crate) fn path(&self, d: &str) -> String {
+    pub(crate) fn path(&self, d: &str) -> PathBuf {
         let file = self.index.get(d).and_then(|r| r.get("file")).and_then(Value::as_str).unwrap_or_default();
         util::join(&self.store, file)
     }
@@ -594,7 +598,8 @@ impl Texts {
             .filter(|(d, _)| !self.paths.contains_key(d.as_str()))
             .filter_map(|(d, r)| {
                 let src = r.get("src")?.as_str()?;
-                let missing = matches!(fs::metadata(src), Err(e) if e.kind() == std::io::ErrorKind::NotFound);
+                let missing =
+                    matches!(fs::metadata(Path::new(src)), Err(e) if e.kind() == std::io::ErrorKind::NotFound);
                 // a failure has no file; never follow a name out of the folder
                 let file = r.get("file").and_then(Value::as_str).unwrap_or("");
                 (missing && (safe_file(file) || r.get("failed").is_some())).then(|| (d.clone(), file.to_string()))
@@ -665,9 +670,9 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let base = tmp.path().to_path_buf();
         fs::create_dir_all(base.join("lib")).unwrap();
-        let p = |s: &str| base.join(s).to_string_lossy().into_owned();
+        let p = |s: &str| base.join(s);
         fs::write(p("lib/bad.pdf"), "not a pdf at all").unwrap();
-        let paths: BTreeMap<String, String> = [("bad".to_string(), p("lib/bad.pdf"))].into();
+        let paths: BTreeMap<String, PathBuf> = [("bad".to_string(), p("lib/bad.pdf"))].into();
         let mut t = Texts::new(&paths, &p("store"));
         assert!(!t.has("bad"));
         let why = t.error("bad").to_string();
@@ -721,22 +726,22 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let base = tmp.path().to_path_buf();
         fs::create_dir_all(base.join("lib/a")).unwrap();
-        let p = |s: &str| base.join(s).to_string_lossy().into_owned();
+        let p = |s: &str| base.join(s);
         fs::write(p("lib/a/b.md"), "one").unwrap();
         fs::write(p("lib/a - b.md"), "two").unwrap();
-        let paths: BTreeMap<String, String> =
+        let paths: BTreeMap<String, PathBuf> =
             [("a/b".to_string(), p("lib/a/b.md")), ("a - b".to_string(), p("lib/a - b.md"))].into();
         for _ in 0..2 {
             let mut t = Texts::new(&paths, &p("store"));
             assert_eq!(t.get("a/b"), "one");
             assert_eq!(t.get("a - b"), "two");
             assert_ne!(t.path("a/b"), t.path("a - b"));
-            assert!(t.path("a - b").ends_with(&format!("a - b ({:08x}).txt", id_hash("a - b"))));
+            assert!(t.path("a - b").ends_with(format!("a - b ({:08x}).txt", id_hash("a - b"))));
         }
         // a/b leaves the library; once a - b changes, its copy takes the short name and the
         // hashed one goes (prune only knows the files in the index)
         fs::remove_file(p("lib/a/b.md")).unwrap();
-        let only: BTreeMap<String, String> = [("a - b".to_string(), p("lib/a - b.md"))].into();
+        let only: BTreeMap<String, PathBuf> = [("a - b".to_string(), p("lib/a - b.md"))].into();
         let mut t = Texts::new(&only, &p("store"));
         assert_eq!(t.prune(), 1);
         std::thread::sleep(std::time::Duration::from_millis(20));
@@ -800,9 +805,9 @@ mod tests {
         let (md, plain) = (dir.join("n.md"), dir.join("n.txt"));
         fs::write(&md, body).unwrap();
         fs::write(&plain, body).unwrap();
-        let text = convert(md.to_str().unwrap()).unwrap().1;
+        let text = convert(&md).unwrap().1;
         assert!(!text.contains("hidden") && text.contains("one") && text.contains("three"), "{text}");
-        assert!(convert(plain.to_str().unwrap()).unwrap().1.contains("hidden")); // a .txt has no comments
+        assert!(convert(&plain).unwrap().1.contains("hidden")); // a .txt has no comments
     }
 
     #[test]

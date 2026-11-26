@@ -3,6 +3,7 @@
 //! sets; the library is never touched) and `ui.json` (the last time chip and grouping per tab).
 
 use std::collections::BTreeMap;
+use std::path::Path;
 
 use serde_json::{Value, json};
 
@@ -10,7 +11,7 @@ use crate::bands::Chip;
 use crate::library::{self, Choices};
 
 /// {id: name} under `key` ("docs" or "sets") of names.json.
-pub(crate) fn names(path: &str, key: &str) -> BTreeMap<String, String> {
+pub(crate) fn names(path: &Path, key: &str) -> BTreeMap<String, String> {
     library::load_choices(path)
         .get(key)
         .and_then(Value::as_object)
@@ -23,7 +24,7 @@ pub(crate) fn names(path: &str, key: &str) -> BTreeMap<String, String> {
 /// # Errors
 /// The I/O error when the names file can not be written.
 #[expect(clippy::expect_used, reason = "the entry was just made an object")]
-pub(crate) fn rename(path: &str, key: &str, changes: &BTreeMap<String, String>) -> std::io::Result<()> {
+pub(crate) fn rename(path: &Path, key: &str, changes: &BTreeMap<String, String>) -> std::io::Result<()> {
     if changes.is_empty() {
         return Ok(());
     }
@@ -45,7 +46,7 @@ pub(crate) fn rename(path: &str, key: &str, changes: &BTreeMap<String, String>) 
 
 /// (chip, group by time) last used in a tab; first run: chats on Week by time, research on All
 /// by folder.
-pub(crate) fn ui(path: &str, chats: bool) -> (Chip, bool) {
+pub(crate) fn ui(path: &Path, chats: bool) -> (Chip, bool) {
     let all: Choices = library::load_choices(path);
     let rec = all.get(if chats { "chats" } else { "research" });
     let chip = rec.and_then(|r| r.get("chip")).and_then(Value::as_str).and_then(Chip::from_key);
@@ -57,7 +58,7 @@ pub(crate) fn ui(path: &str, chats: bool) -> (Chip, bool) {
 ///
 /// # Errors
 /// The I/O error when the file can not be written.
-pub(crate) fn save_ui(path: &str, chats: bool, chip: Chip, by_time: bool) -> std::io::Result<()> {
+pub(crate) fn save_ui(path: &Path, chats: bool, chip: Chip, by_time: bool) -> std::io::Result<()> {
     let mut all = library::load_choices(path);
     all.insert(
         (if chats { "chats" } else { "research" }).to_string(),
@@ -68,7 +69,7 @@ pub(crate) fn save_ui(path: &str, chats: bool, chip: Chip, by_time: bool) -> std
 
 /// The presets of a project profile in profiles.json, in saved order: name → {"code" |
 /// "chats" | "research" → row ids}.
-pub(crate) fn profile_presets(path: &str, profile: &str) -> Vec<(String, BTreeMap<String, Vec<String>>)> {
+pub(crate) fn profile_presets(path: &Path, profile: &str) -> Vec<(String, BTreeMap<String, Vec<String>>)> {
     let all = library::load_choices(path);
     let Some(presets) = all.get(profile).and_then(|p| p.get("presets")).and_then(Value::as_object) else {
         return Vec::new();
@@ -96,7 +97,7 @@ pub(crate) fn profile_presets(path: &str, profile: &str) -> Vec<(String, BTreeMa
 /// # Errors
 /// The I/O error when the presets file can not be written.
 pub(crate) fn save_profile_preset(
-    path: &str,
+    path: &Path,
     profile: &str,
     preset: &str,
     lists: &BTreeMap<String, Vec<String>>,
@@ -119,7 +120,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let d = dir.path();
         let (n, u) = (d.join("names.json"), d.join("ui.json"));
-        let (n, u) = (n.to_str().unwrap(), u.to_str().unwrap());
+        let (n, u) = (n.as_path(), u.as_path());
         assert_eq!(ui(u, true), (Chip::Week, true));
         assert_eq!(ui(u, false), (Chip::All, false));
         save_ui(u, true, Chip::Month, false).unwrap();
@@ -133,7 +134,7 @@ mod tests {
         assert!(names(n, "docs").is_empty());
         assert_eq!(names(n, "sets"), ch("rust", "Rust"));
         let p = d.join("profiles.json");
-        let p = p.to_str().unwrap();
+        let p = p.as_path();
         assert_eq!(
             profile_presets(p, "app"),
             [] as [(

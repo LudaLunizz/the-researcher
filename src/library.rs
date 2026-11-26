@@ -3,6 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fs;
+use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
 use regex::Regex;
@@ -31,14 +32,14 @@ pub(crate) type Config = toml::Table;
 ///
 /// # Errors
 /// [`ConfigError`] when the file is not valid TOML or a value has the wrong type.
-pub(crate) fn load_config(path: &str) -> Result<Config, ConfigError> {
+pub(crate) fn load_config(path: &Path) -> Result<Config, ConfigError> {
     let raw = match fs::read(path) {
         Ok(b) => b,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Config::new()),
-        Err(e) => return Err(ConfigError(format!("{path}: {e}"))),
+        Err(e) => return Err(ConfigError(format!("{}: {e}", path.display()))),
     };
-    let text = String::from_utf8(raw).map_err(|e| ConfigError(format!("{path}: {e}")))?;
-    text.parse::<Config>().map_err(|e| ConfigError(format!("{path}: {}", e.to_string().trim_end())))
+    let text = String::from_utf8(raw).map_err(|e| ConfigError(format!("{}: {e}", path.display())))?;
+    text.parse::<Config>().map_err(|e| ConfigError(format!("{}: {}", path.display(), e.to_string().trim_end())))
 }
 
 /// A string value of the config, or an error naming the key.
@@ -153,9 +154,9 @@ pub(crate) fn is_glob(pat: &str) -> bool {
 /// `index.*` file counts as one document named after the folder. Hidden files and folders are
 /// skipped, links to folders are not followed, and a linked file counts only when it points inside the
 /// library.
-pub(crate) fn scan(library: &str, exclude: &[String]) -> BTreeMap<String, String> {
-    let mut found: BTreeMap<String, (usize, String)> = BTreeMap::new();
-    let mut offer = |id: String, path: String, ext: &str| {
+pub(crate) fn scan(library: &Path, exclude: &[String]) -> BTreeMap<String, PathBuf> {
+    let mut found: BTreeMap<String, (usize, PathBuf)> = BTreeMap::new();
+    let mut offer = |id: String, path: PathBuf, ext: &str| {
         let pref = DOC_EXTS.iter().position(|e| *e == ext).unwrap_or(DOC_EXTS.len());
         match found.get(&id) {
             Some((p, _)) if *p <= pref => {}
@@ -166,13 +167,13 @@ pub(crate) fn scan(library: &str, exclude: &[String]) -> BTreeMap<String, String
     };
     // a linked file is read only when it points inside the library (no secret pulled in by a link)
     let real_lib = fs::canonicalize(library).ok();
-    let mut stack = vec![(library.to_string(), String::new())];
+    let mut stack = vec![(library.to_path_buf(), String::new())];
     while let Some((root, rel)) = stack.pop() {
         let Ok(entries) = fs::read_dir(&root) else { continue };
         let (mut dirs, mut files) = (Vec::new(), Vec::new());
         for e in entries.flatten() {
             let name = e.file_name().to_string_lossy().into_owned();
-            let path = util::join(&root, &name);
+            let path = e.path();
             let is_link = e.file_type().is_ok_and(|t| t.is_symlink());
             if fs::metadata(&path).is_ok_and(|m| m.is_dir()) {
                 if !name.starts_with('.') && !is_link {
@@ -185,7 +186,7 @@ pub(crate) fn scan(library: &str, exclude: &[String]) -> BTreeMap<String, String
         let index = DOC_EXTS.iter().map(|e| format!("index{e}")).find(|n| files.contains(n));
         if let Some(index) = index.filter(|_| !rel.is_empty()) {
             let ext = util::split_ext(&index).1.to_string();
-            offer(rel.clone(), util::join(&root, &index), &ext);
+            offer(rel.clone(), root.join(&index), &ext);
             continue; // a folder with an index file is one document
         }
         files.sort();
@@ -195,7 +196,7 @@ pub(crate) fn scan(library: &str, exclude: &[String]) -> BTreeMap<String, String
             if f.starts_with('.') || !DOC_EXTS.contains(&ext.as_str()) {
                 continue;
             }
-            let path = util::join(&root, &f);
+            let path = root.join(&f);
             if fs::metadata(&path).is_ok_and(|m| m.is_file()) {
                 let id = if rel.is_empty() { stem.to_string() } else { format!("{rel}/{stem}") };
                 offer(id, path, &ext);
@@ -204,7 +205,7 @@ pub(crate) fn scan(library: &str, exclude: &[String]) -> BTreeMap<String, String
         dirs.sort();
         for d in dirs.into_iter().rev() {
             let sub = if rel.is_empty() { d.clone() } else { format!("{rel}/{d}") };
-            stack.push((util::join(&root, &d), sub));
+            stack.push((root.join(&d), sub));
         }
     }
     let globs: Vec<Glob> = exclude.iter().map(|p| Glob::new(p)).collect();
@@ -459,7 +460,7 @@ pub(crate) fn sections_for(
     out
 }
 
-pub(crate) fn load_choices(path: &str) -> Choices {
+pub(crate) fn load_choices(path: &Path) -> Choices {
     let bytes = match fs::read(path) {
         Ok(b) => b,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Choices::default(),
@@ -481,7 +482,7 @@ pub(crate) fn load_choices(path: &str) -> Choices {
 ///
 /// # Errors
 /// The I/O error when the file or its folder can not be written.
-pub(crate) fn save_choices(path: &str, conf: &Choices) -> std::io::Result<()> {
+pub(crate) fn save_choices(path: &Path, conf: &Choices) -> std::io::Result<()> {
     util::make_parent(path)?;
     util::write_atomic(path, util::json_indent1(&Value::Object(conf.clone())).as_bytes())
 }

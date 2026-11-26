@@ -5,6 +5,7 @@
 
 use std::collections::BTreeMap;
 use std::fs;
+use std::path::{Path, PathBuf};
 
 use crate::library::Glob;
 use crate::util;
@@ -15,17 +16,17 @@ const SKIP_DIRS: [&str; 6] = ["target", "node_modules", "__pycache__", "dist", "
 const MAX_BYTES: u64 = 1_000_000;
 
 pub(crate) struct File {
-    pub path: String,
+    pub path: PathBuf,
     pub bytes: u64,
     pub mtime: i64,
 }
 
 /// Text files under `root` whose path (relative, `/`-separated) matches one of `globs`, by
 /// relative path. Hidden files and folders, symlinks, binaries and files over 1 MB are left out.
-pub(crate) fn scan(root: &str, globs: &[String]) -> BTreeMap<String, File> {
+pub(crate) fn scan(root: &Path, globs: &[String]) -> BTreeMap<String, File> {
     let globs: Vec<Glob> = globs.iter().map(|g| Glob::new(g)).collect();
     let mut out = BTreeMap::new();
-    let mut stack = vec![(root.to_string(), String::new())];
+    let mut stack = vec![(root.to_path_buf(), String::new())];
     while let Some((dir, rel)) = stack.pop() {
         let Ok(entries) = fs::read_dir(&dir) else { continue };
         for e in entries.flatten() {
@@ -34,7 +35,7 @@ pub(crate) fn scan(root: &str, globs: &[String]) -> BTreeMap<String, File> {
             if name.starts_with('.') || ft.is_symlink() {
                 continue;
             }
-            let path = util::join(&dir, &name);
+            let path = e.path();
             let id = if rel.is_empty() { name.clone() } else { format!("{rel}/{name}") };
             if ft.is_dir() {
                 if !SKIP_DIRS.contains(&name.as_str()) {
@@ -56,7 +57,7 @@ pub(crate) fn scan(root: &str, globs: &[String]) -> BTreeMap<String, File> {
 }
 
 /// No NUL byte in the first 8 KB.
-fn is_text(path: &str) -> bool {
+fn is_text(path: &Path) -> bool {
     use std::io::Read;
     let mut buf = [0u8; 8192];
     fs::File::open(path).and_then(|mut f| f.read(&mut buf)).is_ok_and(|n| !buf[..n].contains(&0))
@@ -81,7 +82,7 @@ mod tests {
         w("target/debug/x.rs", b"built");
         w(".git/config", b"x");
         w("src/blob.rs", b"a\0b");
-        let root = d.to_str().unwrap();
+        let root = d.as_path();
         let all: Vec<String> = scan(root, &["*".into()]).into_keys().collect();
         assert_eq!(all, ["README.md", "src/gui/popup.rs", "src/main.rs"]);
         let src: Vec<String> = scan(root, &["src/*".into()]).into_keys().collect();

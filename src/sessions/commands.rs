@@ -12,19 +12,20 @@ use crate::usage::CHARS_PER_K;
 use crate::util::{self, chars};
 use serde_json::Value;
 use std::fs;
+use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// Write one .txt per (name, text); only files this tool wrote earlier are removed first.
-pub(super) fn write_outputs(out_dir: &str, docs: &[(String, String, String)]) -> std::io::Result<Vec<String>> {
+pub(super) fn write_outputs(out_dir: &Path, docs: &[(String, String, String)]) -> std::io::Result<Vec<PathBuf>> {
     util::private_dir(out_dir)?;
-    let manifest = util::join(out_dir, ".manifest.json");
+    let manifest = out_dir.join(".manifest.json");
     let old: Vec<String> = fs::read_to_string(&manifest)
         .ok()
         .and_then(|t| serde_json::from_str::<Vec<String>>(&t).ok())
         .unwrap_or_default();
     for f in old {
         if !f.contains(['/', '\\']) && !f.is_empty() && f != "." && f != ".." {
-            let _ = fs::remove_file(util::join(out_dir, &f)); // never follow a path out of the folder
+            let _ = fs::remove_file(out_dir.join(&f)); // never follow a path out of the folder
         }
     }
     // The manifest comes first: it lists the files about to be written, so a crash half way
@@ -32,9 +33,9 @@ pub(super) fn write_outputs(out_dir: &str, docs: &[(String, String, String)]) ->
     let written: Vec<String> = docs.iter().map(|(d, _, _)| crate::text::store_name(d)).collect();
     util::write_atomic(&manifest, serde_json::to_string(&written).unwrap_or_default().as_bytes())?;
     for ((_, src, text), f) in docs.iter().zip(&written) {
-        util::write_atomic(&util::join(out_dir, f), format!("SOURCE: {src}\n\n{text}\n").as_bytes())?;
+        util::write_atomic(&out_dir.join(f), format!("SOURCE: {src}\n\n{text}\n").as_bytes())?;
     }
-    Ok(written.iter().map(|f| util::join(out_dir, f)).collect())
+    Ok(written.iter().map(|f| out_dir.join(f)).collect())
 }
 
 pub(crate) enum Action {
@@ -62,7 +63,7 @@ pub(crate) enum Action {
     Marked,
 }
 
-pub(crate) fn main(action: &Action, cfg: &Config, cfg_path: &str, reg_path: &str, out_dir: &str) -> i32 {
+pub(crate) fn main(action: &Action, cfg: &Config, cfg_path: &Path, reg_path: &Path, out_dir: &Path) -> i32 {
     let Some(st) = settings(cfg) else {
         println!(
             "SESSIONS OFF: add `[sessions]` with `enabled = true` to the config to track closed sessions; nothing done"
@@ -93,7 +94,7 @@ pub(crate) fn main(action: &Action, cfg: &Config, cfg_path: &str, reg_path: &str
                     format!("claude --resume {sid}")
                 };
                 match rec.get("cwd").and_then(Value::as_str).filter(|c| !c.is_empty()) {
-                    Some(cwd) => println!("{}", util::cd_then(cwd, &cmd)),
+                    Some(cwd) => println!("{}", util::cd_then(Path::new(cwd), &cmd)),
                     None => println!("{cmd}"),
                 }
                 return Ok(Some(0));
@@ -102,16 +103,19 @@ pub(crate) fn main(action: &Action, cfg: &Config, cfg_path: &str, reg_path: &str
                 save_registry_noted(reg_path, &reg);
                 let sid = find_session(&reg, id)?;
                 let rec = sessions(&reg)[&sid].clone();
-                let file = rec.get("file").and_then(Value::as_str).unwrap_or("").to_string();
+                let file = PathBuf::from(rec.get("file").and_then(Value::as_str).unwrap_or(""));
                 if !fs::metadata(&file).is_ok_and(|m| m.is_file()) {
                     return Err(ConfigError(format!("the transcript of {} is gone", label(&sid, &rec))));
                 }
                 let text = session_text(&sid, &rec, &read_transcript(&file));
-                let written =
-                    write_outputs(out_dir, &[(format!("sessions/{sid}"), file.clone(), text.clone())]).map_err(io)?;
+                let written = write_outputs(
+                    out_dir,
+                    &[(format!("sessions/{sid}"), file.to_string_lossy().into_owned(), text.clone())],
+                )
+                .map_err(io)?;
                 let n = chars(&text);
                 println!("SESSION {}", label(&sid, &rec));
-                println!("{n:>7} chars  {}", written[0]);
+                println!("{n:>7} chars  {}", written[0].display());
                 println!("total: 1 session, {n} chars (~{}k tokens)", n / CHARS_PER_K);
                 // one chat, against every chat up to it (last active at or before it)
                 let lib = chats_up_to(chat_catalog(&reg, &[]).iter().map(|s| &sessions(&reg)[s]), &last_of(&rec));
