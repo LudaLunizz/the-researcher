@@ -16,12 +16,12 @@ name = "researcher"
 path = "src/main.rs"
 
 [dependencies]
-chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 clap = { version = "4.6", features = ["derive"] }
 dirs = "7"
 eframe = { version = "0.37", default-features = false, features = ["accesskit", "default_fonts", "glow", "wayland", "x11"] }
 getrandom = "0.4"
 htmlize = { version = "1.1", features = ["unescape"] }
+jiff = "1.0.2"
 pdf-extract = "0.12"
 png = "0.18"
 regex = "1.13"

@@ -6,7 +6,7 @@
 
 use std::collections::BTreeMap;
 
-use chrono::Local;
+use jiff::ZonedDateTime;
 use serde_json::{Value, json};
 
 use crate::library::{self, Choices};
@@ -54,7 +54,7 @@ pub(crate) fn clean_note(note: &str) -> String {
 pub(crate) fn mark(path: &str, id: &str, note: &str) -> std::io::Result<bool> {
     let mut all = load(path);
     let note = clean_note(note);
-    let at = Local::now().format("%Y-%m-%d %H:%M").to_string();
+    let at = ZonedDateTime::now().strftime("%Y-%m-%d %H:%M").to_string();
     let again = match all.get(id) {
         // marking again without a note keeps the old note and the original day
         Some(_) if note.is_empty() => return Ok(true),
@@ -89,7 +89,7 @@ pub(crate) fn apply(path: &str, changes: &BTreeMap<String, bool>) -> std::io::Re
         return Ok(());
     }
     let mut all = load(path);
-    let at = Local::now().format("%Y-%m-%d %H:%M").to_string();
+    let at = ZonedDateTime::now().strftime("%Y-%m-%d %H:%M").to_string();
     for (id, on) in changes {
         if *on {
             all.entry(id.clone()).or_insert_with(|| Mark { at: at.clone(), note: String::new() });

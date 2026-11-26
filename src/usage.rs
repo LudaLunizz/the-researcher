@@ -301,7 +301,7 @@ fn build(
     };
     Ok(json!({
         "v": RECORD_VERSION,
-        "day": chrono::Local::now().format("%Y-%m-%d").to_string(),
+        "day": jiff::ZonedDateTime::now().strftime("%Y-%m-%d").to_string(),
         "id": install_id()?,
         "docs": fmt.values().sum::<usize>(),
         "fmt": fmt,

@@ -245,7 +245,7 @@ fn register(
     let existing = map.get(sid).and_then(Value::as_object).cloned();
     let added = usize::from(existing.is_none());
     let mut rec = existing.unwrap_or_else(|| {
-        let registered = chrono::Local::now().format("%Y-%m-%d %H:%M").to_string();
+        let registered = jiff::ZonedDateTime::now().strftime("%Y-%m-%d %H:%M").to_string();
         let mut fresh = Map::new();
         fresh.insert("name".into(), Value::Null); // keeps `name` first; set just below
         fresh.insert("name_source".into(), Value::String("auto".into()));
@@ -384,9 +384,7 @@ fn oc_run(cmd: &str, args: &[&str]) -> Result<Vec<u8>, OpencodeError> {
 }
 
 fn iso_ms(ms: i64) -> String {
-    chrono::DateTime::from_timestamp_millis(ms)
-        .map(|t| t.format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string())
-        .unwrap_or_default()
+    jiff::Timestamp::from_millisecond(ms).map(|t| t.strftime("%Y-%m-%dT%H:%M:%S%.3fZ").to_string()).unwrap_or_default()
 }
 
 /// The text parts of an opencode message (tool calls, reasoning, synthetic and ignored text left out).
@@ -557,7 +555,7 @@ fn when(rec: &Value) -> String {
 /// that does not parse is shown as it is.
 fn local_time(t: &str) -> String {
     match crate::bands::parse_iso(t) {
-        Some(secs) => crate::bands::local(secs).format("%Y-%m-%d %H:%M").to_string(),
+        Some(secs) => crate::bands::local(secs).strftime("%Y-%m-%d %H:%M").to_string(),
         None => util::take_chars(t, 16).replace('T', " "),
     }
 }
@@ -1067,7 +1065,7 @@ pub(crate) fn tab(c: &Chats, ui_path: &str, setup: bool) -> popup::Tab {
         if let Some(w) = when {
             look.times.insert(sid.clone(), w);
             // the local day, like the Today / Yesterday headings (the record holds UTC)
-            look.notes.insert(sid.clone(), crate::bands::local(w).format("%Y-%m-%d").to_string());
+            look.notes.insert(sid.clone(), crate::bands::local(w).strftime("%Y-%m-%d").to_string());
         }
         sizes.insert(sid.clone(), chat_chars(rec) as usize);
     }

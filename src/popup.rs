@@ -9,8 +9,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use chrono::{DateTime, Local};
 use eframe::egui::{self, Color32, RichText};
+use jiff::ZonedDateTime;
 
 use crate::bands::{self, Chip};
 use crate::library::{Section, SetKind};
@@ -346,7 +346,7 @@ impl TabState {
     }
 
     /// Rows inside each chip (each id once).
-    fn chip_count(&self, chip: Chip, now: &DateTime<Local>) -> usize {
+    fn chip_count(&self, chip: Chip, now: &ZonedDateTime) -> usize {
         let docs: BTreeMap<&String, Option<i64>> =
             self.sections.iter().flat_map(SectionState::rows).map(|r| (&r.doc, r.when)).collect();
         docs.values().filter(|w| chip == Chip::All || w.is_some_and(|w| chip.holds(now, &bands::local(w)))).count()
@@ -503,7 +503,7 @@ struct View<'a> {
     by_time: bool,
     chats: bool,
     code: bool,
-    now: &'a DateTime<Local>,
+    now: &'a ZonedDateTime,
     renames: &'a BTreeMap<String, String>,
     sizes: &'a Sizes,
     editing: Option<&'a mut Edit>,
@@ -523,7 +523,7 @@ impl View<'_> {
 
 /// A row shows under the time chip when its time falls in it, or when it is kept (ticked in
 /// this window): a ticked row the chip hid would still load, with no way to untick it.
-fn chip_shows(chip: Chip, now: &DateTime<Local>, r: &Row) -> bool {
+fn chip_shows(chip: Chip, now: &ZonedDateTime, r: &Row) -> bool {
     chip == Chip::All
         || r.kept
         || (chip == Chip::Marked && r.marked)
@@ -777,7 +777,7 @@ impl eframe::App for App {
             self.finish(&ctx, Outcome::Cancelled);
             return;
         }
-        let now = Local::now();
+        let now = ZonedDateTime::now();
         self.tabs.iter_mut().filter_map(|s| s.state.as_mut()).for_each(TabState::keep_ticked);
         let (button, line, n) = self.totals();
         let bad = self.tabs.iter().filter_map(|s| s.state.as_ref()).find_map(TabState::bad_name).or(self.bad_save());
@@ -1366,11 +1366,11 @@ mod tab_tests {
 
     #[test]
     fn ticks_survive_a_chip_switch_and_ticked_rows_stay_in_view() {
-        let now = Local::now();
-        let old = now.timestamp() - 40 * 86400;
+        let now = ZonedDateTime::now();
+        let old = now.timestamp().as_second() - 40 * 86400;
         let mut t = tab(
             &[
-                ("new", Some(now.timestamp()), true),
+                ("new", Some(now.timestamp().as_second()), true),
                 ("old", Some(old), true),
                 ("none", None, false),
                 ("gone", Some(old), false),
@@ -1504,7 +1504,7 @@ mod tab_tests {
     #[test]
     fn select_shown_leaves_a_folded_list_alone() {
         use egui_kittest::kittest::Queryable;
-        let now = Local::now().timestamp();
+        let now = jiff::Timestamp::now().as_second();
         let mut look = Look { chats: true, chip: Chip::Week, by_time: false, ..Look::default() };
         for c in ["chat-1", "chat-2"] {
             look.times.insert(c.into(), now);
@@ -1528,7 +1528,7 @@ mod tab_tests {
     #[test]
     fn a_ticked_chat_outside_the_chip_shows_and_can_be_unticked() {
         use egui_kittest::kittest::Queryable;
-        let old = Local::now().timestamp() - 3 * 86400;
+        let old = jiff::Timestamp::now().as_second() - 3 * 86400;
         let mut look = Look { chats: true, chip: Chip::Day, by_time: true, ..Look::default() };
         look.labels.insert("chat-1".into(), "The sysmon thing".into());
         look.labels.insert("chat-2".into(), "Some other chat".into());
@@ -1555,7 +1555,7 @@ mod tab_tests {
     #[test]
     fn the_marked_chip_finds_marked_chats_and_marks_come_back() {
         use egui_kittest::kittest::Queryable;
-        let old = Local::now().timestamp() - 3 * 86400;
+        let old = jiff::Timestamp::now().as_second() - 3 * 86400;
         let mut look = Look { chats: true, chip: Chip::Day, by_time: true, ..Look::default() };
         look.labels.insert("chat-1".into(), "The long refactor".into());
         look.labels.insert("chat-2".into(), "Some other chat".into());
