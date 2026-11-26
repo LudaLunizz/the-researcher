@@ -95,7 +95,7 @@ pub(crate) fn universal_newlines(s: &str) -> String {
 /// An `XDG_*` folder override. Only read on Windows, where `dirs` ignores it; on Linux `dirs`
 /// already honours it and on macOS it is left alone so existing installs keep their folders.
 #[cfg(windows)]
-pub fn xdg_override(var: &str) -> Option<String> {
+pub(crate) fn xdg_override(var: &str) -> Option<String> {
     std::env::var(var).ok().filter(|v| !v.is_empty())
 }
 
