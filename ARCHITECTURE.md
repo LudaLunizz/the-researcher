@@ -9,10 +9,10 @@ one function; the modules are private, so `cargo doc --document-private-items` i
 | `cli` | Argument parsing (clap) and the flow of one load: config, sets, popup or saved choices, text copies, output lines, exit codes |
 | `library` | The research library on disk, `config.toml`, sets and aliases, the popup sections, saved choices |
 | `text` | Document to plain text (HTML, Markdown, text, PDF), the token squeeze, the persistent text copy |
-| `sessions` | Earlier chats (Claude Code and opencode): registry, names, loading a chat, presets |
+| `sessions` | Earlier chats (Claude Code and opencode). Children in `sessions/`: `settings`, `transcript` (reading a chat), `registry` (`sessions.json`), `opencode`, `commands` (list/rename/resume/load/mark), `context` (the chats tab, presets, loading) |
 | `marks` | Chats the user marked (`marks.json`) |
 | `code` | Source files of a project profile (the Code tab) |
-| `popup` | The chooser window (egui/eframe), first-use folder window, screenshots for the README |
+| `popup` | The chooser window (egui/eframe). Children in `popup/`: `types` (picks, outcome, look), `listing` (rows, filters), `tabs`, `app` (the window and `popup()`), `window` (deadline, errors, screenshots), `first_use`, `host` |
 | `bands` | Day/Week/Month chips and the Today/Yesterday headings (jiff dates) |
 | `state` | Small state files: display names, window look |
 | `usage` | The local anonymous usage log and the opt-in daily send to the receiver |
