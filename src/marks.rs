@@ -48,6 +48,9 @@ pub(crate) fn clean_note(note: &str) -> String {
 }
 
 /// Place (or update) the mark of `id`. Returns true when the chat was already marked.
+///
+/// # Errors
+/// The I/O error when the marks file can not be written.
 pub(crate) fn mark(path: &str, id: &str, note: &str) -> std::io::Result<bool> {
     let mut all = load(path);
     let note = clean_note(note);
@@ -64,6 +67,9 @@ pub(crate) fn mark(path: &str, id: &str, note: &str) -> std::io::Result<bool> {
 }
 
 /// Take the mark of `id` away. Returns true when there was one.
+///
+/// # Errors
+/// The I/O error when the marks file can not be written.
 pub(crate) fn unmark(path: &str, id: &str) -> std::io::Result<bool> {
     let mut all = load(path);
     if all.remove(id).is_none() {
@@ -75,6 +81,9 @@ pub(crate) fn unmark(path: &str, id: &str) -> std::io::Result<bool> {
 
 /// Apply the changes made in the window (id → marked or not) in one write. A chat that is
 /// already marked keeps its note and day.
+///
+/// # Errors
+/// The I/O error when the marks file can not be written.
 pub(crate) fn apply(path: &str, changes: &BTreeMap<String, bool>) -> std::io::Result<()> {
     if changes.is_empty() {
         return Ok(());

@@ -28,6 +28,9 @@ impl std::fmt::Display for ConfigError {
 pub(crate) type Config = toml::Table;
 
 /// config.toml as a table; empty when the file does not exist.
+///
+/// # Errors
+/// [`ConfigError`] when the file is not valid TOML or a value has the wrong type.
 pub(crate) fn load_config(path: &str) -> Result<Config, ConfigError> {
     let raw = match fs::read(path) {
         Ok(b) => b,
@@ -39,6 +42,9 @@ pub(crate) fn load_config(path: &str) -> Result<Config, ConfigError> {
 }
 
 /// A string value of the config, or an error naming the key.
+///
+/// # Errors
+/// [`ConfigError`] when the key holds something other than a string.
 pub(crate) fn cfg_str<'a>(cfg: &'a Config, key: &str) -> Result<Option<&'a str>, ConfigError> {
     match cfg.get(key) {
         None => Ok(None),
@@ -48,6 +54,9 @@ pub(crate) fn cfg_str<'a>(cfg: &'a Config, key: &str) -> Result<Option<&'a str>,
 }
 
 /// A list of strings from the config (`exclude`, `docs`, `include`).
+///
+/// # Errors
+/// [`ConfigError`] when the value is not a list of strings; `what` names it in the message.
 pub(crate) fn str_list(v: Option<&toml::Value>, what: &str) -> Result<Vec<String>, ConfigError> {
     match v {
         None => Ok(Vec::new()),
@@ -252,6 +261,9 @@ fn set_defs(cfg: &Config) -> Result<toml::Table, ConfigError> {
 }
 
 /// Document ids of a configured set: includes first, then its own docs, globs expanded.
+///
+/// # Errors
+/// [`ConfigError`] when a set includes itself, names an unknown set or has a wrong-typed entry.
 pub(crate) fn expand(
     name: &str,
     defs: &toml::Table,
@@ -313,6 +325,10 @@ fn saved_list(rec: Option<&Map<String, Value>>, key: &str) -> BTreeSet<String> {
         .unwrap_or_default()
 }
 
+/// Build every set the config defines, by name.
+///
+/// # Errors
+/// [`ConfigError`] as for [`expand`].
 pub(crate) fn build_sets(
     cfg: &Config,
     catalog: &[String],
@@ -461,6 +477,10 @@ pub(crate) fn load_choices(path: &str) -> Choices {
     }
 }
 
+/// Save the remembered choices (presets) next to the config.
+///
+/// # Errors
+/// The I/O error when the file or its folder can not be written.
 pub(crate) fn save_choices(path: &str, conf: &Choices) -> std::io::Result<()> {
     util::make_parent(path)?;
     util::write_atomic(path, util::json_indent1(&Value::Object(conf.clone())).as_bytes())

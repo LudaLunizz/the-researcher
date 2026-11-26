@@ -106,7 +106,7 @@ struct Args {
     /// write a starter config
     #[arg(long, value_name = "LIBRARY", num_args = 0..=1, default_missing_value = "")]
     init: Option<String>,
-    /// config.toml path (default: <config dir>/researcher/config.toml)
+    /// config.toml path (default: researcher/config.toml in your config folder)
     #[arg(long)]
     config: Option<String>,
     /// library folder (overrides config and `RESEARCHER_LIBRARY`)
@@ -137,8 +137,8 @@ struct Args {
     /// with --usage-send: print what would be sent, send nothing
     #[arg(long, requires = "usage_send")]
     dry_run: bool,
-    /// the researcher's text folder (default <data dir>/researcher/text, or `text_dir` in the
-    /// config); session loads go to <cache dir>/researcher
+    /// the researcher's text folder (default: researcher/text in your data folder, or `text_dir` in the
+    /// config); session loads go to researcher/ in your cache folder
     #[arg(long)]
     out: Option<String>,
     /// internal: the built-in PDF reader, run as its own process for each PDF

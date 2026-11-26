@@ -979,6 +979,9 @@ pub(crate) struct Chats {
 
 /// Find the chats for `--context [PRESET ...]` (or, as the second tab, the preset `default`).
 /// Err(code) = stop with that exit code (the message is printed, unless secondary).
+///
+/// # Errors
+/// [`util::Exit`] with the exit code when the load ends before the window, after saying why (including a clean `0` when nothing is left to load).
 pub(crate) fn prep(cfg: &Config, a: &ContextArgs, secondary: bool) -> Result<Chats, util::Exit> {
     let say = |m: String| {
         if !secondary {

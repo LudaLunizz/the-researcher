@@ -1241,6 +1241,9 @@ fn new_app(
 }
 
 /// Show the chooser on tab `start` and wait for the user. Err when no window can be shown.
+///
+/// # Errors
+/// [`PopupError`] when there is no display or the window can not start.
 pub(crate) fn popup(
     tabs: Vec<TabSlot>,
     start: usize,
@@ -1912,6 +1915,9 @@ impl eframe::App for FolderApp {
 }
 
 /// Ask for the research folder on first use. Err when no window can be shown.
+///
+/// # Errors
+/// [`PopupError`] when there is no display or the window can not start.
 pub(crate) fn first_use(default: &str, config: &str) -> Result<FirstUse, PopupError> {
     let result = Arc::new(Mutex::new(None));
     let app = FolderApp {
