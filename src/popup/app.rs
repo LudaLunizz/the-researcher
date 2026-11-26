@@ -6,7 +6,7 @@ use super::{
     draw_rows, have_display, host_name, host_short, remaining, run, shot_taken, topic_shows, valid_preset,
 };
 use crate::bands::Chip;
-use crate::kinds::{Grouping, Mode};
+use crate::kinds::{Grouping, Mode, Naming};
 use crate::usage::CHARS_PER_K;
 use crate::util;
 use eframe::egui::{self, Color32, RichText};
@@ -392,7 +392,7 @@ impl eframe::App for App {
                         chip_shows(chip, &now, r)
                             && topic_shows(topic.as_ref(), r)
                             && (filter.is_empty()
-                                || format!("{} {} {}", r.shown(&tab.renames, false), r.folder, r.doc)
+                                || format!("{} {} {}", r.shown(&tab.renames, Naming::Full), r.folder, r.doc)
                                     .to_lowercase()
                                     .contains(&filter))
                     };

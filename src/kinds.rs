@@ -79,3 +79,12 @@ impl Grouping {
         self == Grouping::Time
     }
 }
+
+/// How a document row is named when it has no name of its own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Naming {
+    /// The whole id (`rust/linux`).
+    Full,
+    /// Only the last part, when the row sits under its folder heading (`linux`).
+    Short,
+}

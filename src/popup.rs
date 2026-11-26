@@ -30,7 +30,7 @@ mod tab_tests {
     use std::time::{Duration, Instant};
 
     use crate::bands::Chip;
-    use crate::kinds::{Grouping, Mode, TabKind};
+    use crate::kinds::{Grouping, Mode, Naming, TabKind};
     use crate::library::{Section, SetKind};
 
     use super::app::new_app;
@@ -447,11 +447,11 @@ mod tab_tests {
             marked: false,
             mark_note: String::new(),
         };
-        assert_eq!(r.shown(&renames, true), "Saved");
+        assert_eq!(r.shown(&renames, Naming::Short), "Saved");
         renames.insert("rust/linux".to_string(), "New".to_string());
-        assert_eq!(r.shown(&renames, true), "New");
+        assert_eq!(r.shown(&renames, Naming::Short), "New");
         renames.insert("rust/linux".to_string(), String::new());
-        assert_eq!(r.shown(&renames, true), "linux");
-        assert_eq!(r.shown(&renames, false), "rust/linux");
+        assert_eq!(r.shown(&renames, Naming::Short), "linux");
+        assert_eq!(r.shown(&renames, Naming::Full), "rust/linux");
     }
 }
