@@ -184,15 +184,33 @@ pub(crate) fn squeeze(text: &str, kind: Kind) -> String {
     py_strip(&out.join("\n")).to_string()
 }
 
+/// Why a document could not be turned into text. The message is what the user sees and what
+/// a failed record keeps.
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum ConvertError {
+    /// The file could not be read, or its text copy could not be written.
+    #[error("{0}")]
+    Io(#[from] std::io::Error),
+    /// `pdftotext` ran and failed (or hit the time or size limit).
+    #[error("pdftotext failed: {0}")]
+    Pdftotext(String),
+    /// The built-in PDF reader could not run or failed.
+    #[error("built-in PDF reader failed: {0}")]
+    Builtin(String),
+}
+
 /// (text before squeezing, squeezed text) of one document.
-pub(crate) fn convert(path: &str) -> Result<(String, String), String> {
+///
+/// # Errors
+/// [`ConvertError`] when the file can't be read or the PDF reader fails.
+pub(crate) fn convert(path: &str) -> Result<(String, String), ConvertError> {
     let ext = util::ext_lower(path);
     if ext == ".pdf" {
         let raw = util::universal_newlines(&String::from_utf8_lossy(&pdf_raw(path)?));
         let text = squeeze(&raw, Kind::Pdf);
         return Ok((raw, text));
     }
-    let bytes = fs::read(path).map_err(|e| e.to_string())?;
+    let bytes = fs::read(path)?;
     let raw = util::universal_newlines(&String::from_utf8_lossy(&bytes));
     if ext == ".html" || ext == ".htm" {
         let raw = html_text(&raw);
@@ -212,7 +230,7 @@ const PDF_MAX_BYTES: u64 = 64 << 20;
 /// The text of a PDF: `pdftotext -layout` (poppler) when it is installed, otherwise the built-in
 /// reader. `RESEARCHER_PDF_READER=builtin` skips pdftotext. Both run as their own process with a
 /// time and size limit, so a broken or hostile PDF can't crash or hang the loader.
-fn pdf_raw(path: &str) -> Result<Vec<u8>, String> {
+fn pdf_raw(path: &str) -> Result<Vec<u8>, ConvertError> {
     let builtin_only = std::env::var("RESEARCHER_PDF_READER").is_ok_and(|v| v == "builtin");
     if !builtin_only {
         let mut cmd = Command::new("pdftotext");
@@ -220,15 +238,15 @@ fn pdf_raw(path: &str) -> Result<Vec<u8>, String> {
         match run_capped(cmd) {
             Ok(out) => return Ok(out),
             Err(Capped::Missing) => {}
-            Err(Capped::Failed(why)) => return Err(format!("pdftotext failed: {why}")),
+            Err(Capped::Failed(why)) => return Err(ConvertError::Pdftotext(why)),
         }
     }
-    let exe = std::env::current_exe().map_err(|e| format!("built-in PDF reader failed: {e}"))?;
+    let exe = std::env::current_exe().map_err(|e| ConvertError::Builtin(e.to_string()))?;
     let mut cmd = Command::new(exe);
     cmd.arg("--pdf-text").arg(path);
     run_capped(cmd).map_err(|e| match e {
-        Capped::Missing => "built-in PDF reader failed: program not found".to_string(),
-        Capped::Failed(why) => format!("built-in PDF reader failed: {why}"),
+        Capped::Missing => ConvertError::Builtin("program not found".to_string()),
+        Capped::Failed(why) => ConvertError::Builtin(why),
     })
 }
 
@@ -517,14 +535,15 @@ impl Texts {
                 }
             };
             let res = convert(&src).and_then(|(raw, text)| {
-                self.save(d, &text, chars(&raw), &st).map_err(|e| e.to_string())?;
+                self.save(d, &text, chars(&raw), &st)?;
                 Ok(text)
             });
             match res {
                 Ok(t) => t,
                 Err(e) => {
-                    self.remember_failure(d, &e, &st);
-                    self.errors.insert(d.to_string(), e);
+                    let why = e.to_string();
+                    self.remember_failure(d, &why, &st);
+                    self.errors.insert(d.to_string(), why);
                     return false;
                 }
             }

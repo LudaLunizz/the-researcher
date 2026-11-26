@@ -344,8 +344,17 @@ fn scan_sessions(
 
 // ---------------------------------------------------------------- opencode chats
 
+/// Why the opencode program gave no output.
+#[derive(Debug, thiserror::Error)]
+enum OpencodeError {
+    #[error("{cmd}: {source}")]
+    Start { cmd: String, source: std::io::Error },
+    #[error("{cmd} {args} failed")]
+    Failed { cmd: String, args: String },
+}
+
 /// Run the opencode program and return its standard output.
-fn oc_run(cmd: &str, args: &[&str]) -> Result<Vec<u8>, String> {
+fn oc_run(cmd: &str, args: &[&str]) -> Result<Vec<u8>, OpencodeError> {
     let mut c = Command::new(util::program(cmd));
     #[cfg(windows)]
     {
@@ -353,8 +362,17 @@ fn oc_run(cmd: &str, args: &[&str]) -> Result<Vec<u8>, String> {
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         c.creation_flags(CREATE_NO_WINDOW); // the popup may run without a console
     }
-    let out = c.args(args).stdin(Stdio::null()).stderr(Stdio::null()).output().map_err(|e| format!("{cmd}: {e}"))?;
-    if out.status.success() { Ok(out.stdout) } else { Err(format!("{cmd} {} failed", args.join(" "))) }
+    let out = c
+        .args(args)
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .map_err(|source| OpencodeError::Start { cmd: cmd.to_string(), source })?;
+    if out.status.success() {
+        Ok(out.stdout)
+    } else {
+        Err(OpencodeError::Failed { cmd: cmd.to_string(), args: args.join(" ") })
+    }
 }
 
 fn iso_ms(ms: i64) -> String {
@@ -953,7 +971,7 @@ pub(crate) struct Chats {
 
 /// Find the chats for `--context [PRESET ...]` (or, as the second tab, the preset `default`).
 /// Err(code) = stop with that exit code (the message is printed, unless secondary).
-pub(crate) fn prep(cfg: &Config, a: &ContextArgs, secondary: bool) -> Result<Chats, i32> {
+pub(crate) fn prep(cfg: &Config, a: &ContextArgs, secondary: bool) -> Result<Chats, util::Exit> {
     let say = |m: String| {
         if !secondary {
             println!("{m}");
@@ -962,7 +980,7 @@ pub(crate) fn prep(cfg: &Config, a: &ContextArgs, secondary: bool) -> Result<Cha
     let Some(st) = settings(cfg) else {
         say("SESSIONS OFF: add `[sessions]` with `enabled = true` to the config to load earlier chats; nothing done"
             .into());
-        return Err(7);
+        return Err(util::Exit(7));
     };
     let presets = library::load_choices(a.presets_path);
     if a.list {
@@ -973,7 +991,7 @@ pub(crate) fn prep(cfg: &Config, a: &ContextArgs, secondary: bool) -> Result<Cha
             let k = str_set(Some(rec), "selected").len();
             println!("{n:20} {k:>4} chats");
         }
-        return Err(0);
+        return Err(util::Exit(0));
     }
     let names: Vec<String> = if a.names.is_empty() {
         vec![DEFAULT_PRESET.to_string()]
@@ -983,7 +1001,7 @@ pub(crate) fn prep(cfg: &Config, a: &ContextArgs, secondary: bool) -> Result<Cha
     let bad: Vec<&str> = names.iter().filter(|n| !PRESET_RE.is_match(n)).map(String::as_str).collect();
     if !bad.is_empty() {
         say(format!("bad preset name(s): {} (use lowercase letters, digits, . _ -)", bad.join(", ")));
-        return Err(crate::EXIT_NAME);
+        return Err(util::Exit(crate::EXIT_NAME));
     }
 
     // the chat that runs this is never offered; chats closed a moment ago are
@@ -1001,7 +1019,7 @@ pub(crate) fn prep(cfg: &Config, a: &ContextArgs, secondary: bool) -> Result<Cha
         } else {
             say(format!("NO CHATS: no earlier Claude Code chats in {}; nothing loaded", st.projects_dir));
         }
-        return Err(0);
+        return Err(util::Exit(0));
     }
     let mut secs = chat_sections(&names, &catalog, &presets, a.setup);
     if secondary {

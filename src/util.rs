@@ -64,6 +64,11 @@ pub(crate) fn take_chars(s: &str, n: usize) -> &str {
     }
 }
 
+/// A load that ends here with this exit code; the reason was already printed.
+#[derive(Debug, thiserror::Error)]
+#[error("stopped with exit code {0}")]
+pub(crate) struct Exit(pub i32);
+
 /// A regex from a pattern that is known to be valid (a literal in the source, or a
 /// `regex::escape`d string); a bad pattern is a bug in this program, not bad input.
 #[expect(clippy::expect_used, reason = "the pattern is fixed in the source or escaped, so it always compiles")]

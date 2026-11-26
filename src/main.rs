@@ -13,6 +13,7 @@
 
 mod bands;
 mod code;
+mod config_edit;
 mod library;
 mod marks;
 mod popup;
@@ -165,64 +166,6 @@ fn text_home() -> String {
     util::join(&usage::data_home(), "text")
 }
 
-const STARTER: &str = r#"# The Researcher: config
-# The folder that holds your research documents (.html, .md, .txt, .pdf).
-library = "{library}"
-
-# Where the plain-text copy of your library is kept (default ~/.local/share/researcher/text).
-# Your own files are only read, never changed; Claude reads these copies instead.
-# text_dir = "~/.local/share/researcher/text"
-
-# Documents to leave out of the library entirely (id globs).
-# exclude = ["scratch/*", "drafts/*"]
-
-# Used when /researcher is run without a set name.
-# default_set = "main"
-
-# Short names for sets.
-# [aliases]
-# rs = "rust"
-
-# A set is a list of document ids (path inside the library, no extension).
-# Globs work: "rust/*". `include` pulls in other sets.
-# [sets.rust]
-# docs = ["rust/linux-notes", "rust/memory-*"]
-#
-# [sets.myapp]
-# include = ["rust"]
-# docs = ["myapp/roadmap"]
-
-# A local, anonymous usage log (counts and character sums, never titles or paths) feeds
-# `researcher --usage`. `share = true` (or `researcher --usage-share on`) also sends those
-# counts to the project; nothing is sent unless you set it. Switch the log off with:
-# [usage]
-# log = false
-# share = false
-# How you read research before (pdf or html): a document that also exists in that format
-# counts its conversion saving against it (`researcher --usage-before pdf|html|none`).
-# before = "pdf"
-"#;
-
-fn init_config(path: &str, library: &str) -> i32 {
-    if std::path::Path::new(path).exists() {
-        println!("CONFIG ERROR: {path} already exists; not overwriting");
-        return 6;
-    }
-    let escaped = library.replace('\\', "\\\\").replace('"', "\\\"");
-    let res = util::make_parent(path)
-        .and_then(|()| util::write_atomic(path, STARTER.replace("{library}", &escaped).as_bytes()));
-    match res {
-        Ok(()) => {
-            println!("wrote {path}");
-            0
-        }
-        Err(e) => {
-            println!("CONFIG ERROR: {path}: {e}");
-            6
-        }
-    }
-}
-
 /// First use (no library in the config): ask for the research folder, save it, then start
 /// again so the chooser opens (a process can open only one window loop).
 fn first_use(cfg_path: &str) -> i32 {
@@ -247,7 +190,7 @@ fn first_use(cfg_path: &str) -> i32 {
                 println!("NO LIBRARY: could not make {dir}: {e}; nothing loaded");
                 return 6;
             }
-            if let Err(e) = set_library(cfg_path, &dir) {
+            if let Err(e) = config_edit::set_library(cfg_path, &dir) {
                 println!("CONFIG ERROR: could not save `library` in {cfg_path}: {e}");
                 return 6;
             }
@@ -270,88 +213,6 @@ fn first_use(cfg_path: &str) -> i32 {
             }
         }
     }
-}
-
-/// Put `library = "DIR"` into the config: a starter config when there is none, otherwise the
-/// existing `library` line is replaced or a new one goes on top (comments are kept).
-fn set_library(cfg_path: &str, dir: &str) -> Result<(), String> {
-    let line = format!("library = \"{}\"", dir.replace('\\', "\\\\").replace('"', "\\\""));
-    let body = match std::fs::read_to_string(cfg_path) {
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => STARTER.replace("library = \"{library}\"", &line),
-        Err(e) => return Err(e.to_string()),
-        Ok(old) => {
-            let re = util::regex(r"(?m)^[ \t]*library[ \t]*=.*$");
-            let top_level = old.parse::<library::Config>().is_ok_and(|c| c.contains_key("library"));
-            if top_level && re.is_match(&old) {
-                re.replace(&old, regex::NoExpand(&line)).into_owned()
-            } else {
-                format!("{line}\n{old}")
-            }
-        }
-    };
-    let parsed: library::Config = body.parse().map_err(|e: toml::de::Error| e.to_string())?;
-    if parsed.get("library").and_then(toml::Value::as_str) != Some(dir) {
-        return Err("the config would not read back the same folder".into());
-    }
-    util::make_parent(cfg_path).map_err(|e| e.to_string())?;
-    util::write_atomic(cfg_path, body.as_bytes()).map_err(|e| e.to_string())
-}
-
-/// Put `share = true|false` under `[usage]` in the config (comments and everything else kept).
-fn set_share(cfg_path: &str, on: bool) -> Result<(), String> {
-    let want = if on { usage::Share::On } else { usage::Share::Off };
-    set_usage(cfg_path, "share", &on.to_string(), |c| usage::share(c) == want)
-}
-
-/// Put `before = "pdf"|"html"|"none"` under `[usage]` in the config.
-fn set_before(cfg_path: &str, form: &str) -> Result<(), String> {
-    let want = if form == "none" { None } else { Some(form) };
-    set_usage(cfg_path, "before", &format!("\"{form}\""), |c| usage::before(c) == want)
-}
-
-/// Put `key = value` under `[usage]` in the config (comments and everything else kept);
-/// `check` must hold for the config as it would be written.
-fn set_usage(cfg_path: &str, key: &str, value: &str, check: impl Fn(&library::Config) -> bool) -> Result<(), String> {
-    let line = format!("{key} = {value}");
-    let body = match std::fs::read_to_string(cfg_path) {
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => format!("[usage]\n{line}\n"),
-        Err(e) => return Err(e.to_string()),
-        Ok(old) => {
-            let header = util::regex(r"(?m)^[ \t]*\[usage\][ \t]*(#[^\r\n]*)?\r?$");
-            match header.find(&old) {
-                // no [usage] table yet: a new one at the end, after a blank line
-                None if old.trim().is_empty() => format!("[usage]\n{line}\n"),
-                None => {
-                    format!("{}\n[usage]\n{line}\n", if old.ends_with('\n') { old.clone() } else { old.clone() + "\n" })
-                }
-                Some(h) => {
-                    let start = old[h.end()..].find('\n').map_or(old.len(), |i| h.end() + i + 1);
-                    let next = util::regex(r"(?m)^[ \t]*\[");
-                    let end = next.find(&old[start..]).map_or(old.len(), |m| start + m.start());
-                    let key = util::regex(&format!(r"(?m)^[ \t]*{}[ \t]*=.*$", regex::escape(key)));
-                    let section = &old[start..end];
-                    let section = if key.is_match(section) {
-                        key.replace(section, regex::NoExpand(&line)).into_owned()
-                    } else {
-                        format!("{line}\n{section}")
-                    };
-                    // the header can be the last line, without a newline
-                    let head = if old[..start].ends_with('\n') {
-                        old[..start].to_string()
-                    } else {
-                        format!("{}\n", &old[..start])
-                    };
-                    format!("{head}{section}{}", &old[end..])
-                }
-            }
-        }
-    };
-    let parsed: library::Config = body.parse().map_err(|e: toml::de::Error| e.to_string())?;
-    if !check(&parsed) {
-        return Err("the config would not read back the same answer".into());
-    }
-    util::make_parent(cfg_path).map_err(|e| e.to_string())?;
-    util::write_atomic(cfg_path, body.as_bytes()).map_err(|e| e.to_string())
 }
 
 /// `--usage-send`: send the records not sent yet. Exit 9 when sharing is not on.
@@ -390,11 +251,11 @@ fn usage_send(cfg: &toml::Table, dry_run: bool) -> i32 {
             usage::mark_sent_now();
             0
         }
-        Err((d, why)) => {
+        Err(e) => {
             println!(
-                "SEND FAILED: {why}; {} records sent before that, {} stay queued for the next try",
-                d.taken,
-                recs.len() - d.taken - d.refused
+                "SEND FAILED: {e}; {} records sent before that, {} stay queued for the next try",
+                e.done.taken,
+                recs.len() - e.done.taken - e.done.refused
             );
             1
         }
@@ -434,7 +295,7 @@ fn run(args: &Args) -> i32 {
         // every setting given is saved, in turn; then --usage-send sends (with the new setting)
         if let Some(answer) = &args.usage_share {
             let on = answer == "on";
-            let code = match set_share(&cfg_path, on) {
+            let code = match config_edit::set_share(&cfg_path, on) {
                 Ok(()) if on => {
                     println!(
                         "USAGE SHARING: on (saved as `share = true` under [usage] in {cfg_path}); the anonymous \
@@ -459,7 +320,7 @@ fn run(args: &Args) -> i32 {
             }
         }
         if let Some(form) = &args.usage_before {
-            let code = match set_before(&cfg_path, form) {
+            let code = match config_edit::set_before(&cfg_path, form) {
                 Ok(()) if form == "none" => {
                     println!(
                         "USAGE BEFORE: none (saved as `before = \"none\"` under [usage] in {cfg_path}); each \
@@ -524,7 +385,7 @@ fn run(args: &Args) -> i32 {
     }
     if let Some(lib) = &args.init {
         let lib = if lib.is_empty() { util::expanduser("~/research") } else { lib.clone() };
-        return init_config(&cfg_path, &lib);
+        return config_edit::init_config(&cfg_path, &lib);
     }
 
     let session_action = if let Some(r) = &args.rename {
@@ -580,7 +441,7 @@ struct Research {
 /// Find the research for `researcher SET ...` (or, as the second tab, the config's
 /// `default_set`). Err(code) = stop with that exit code (the message is printed, unless
 /// secondary).
-fn research_prep(args: &Args, cfg_path: &str, state_path: &str, secondary: bool) -> Result<Research, i32> {
+fn research_prep(args: &Args, cfg_path: &str, state_path: &str, secondary: bool) -> Result<Research, util::Exit> {
     let say = |m: String| {
         if !secondary {
             println!("{m}");
@@ -588,7 +449,7 @@ fn research_prep(args: &Args, cfg_path: &str, state_path: &str, secondary: bool)
     };
     let cfg_err = |e: ConfigError| {
         say(format!("CONFIG ERROR: {e}"));
-        6
+        util::Exit(6)
     };
     let cfg = library::load_config(cfg_path).map_err(cfg_err)?;
     let env_lib = std::env::var("RESEARCHER_LIBRARY").ok().filter(|s| !s.is_empty());
@@ -601,16 +462,16 @@ fn research_prep(args: &Args, cfg_path: &str, state_path: &str, secondary: bool)
     let Some(lib) = lib_setting.map(|l| util::user_path(&l)) else {
         let asked = std::env::var_os("RESEARCHER_FIRST_USE_DONE").is_some();
         if !(secondary || args.list || args.sync || no_popup || asked) {
-            return Err(first_use(cfg_path));
+            return Err(util::Exit(first_use(cfg_path)));
         }
         say(format!(
             "NO LIBRARY: set `library` in {cfg_path} (or run --init, or set RESEARCHER_LIBRARY); nothing loaded"
         ));
-        return Err(6);
+        return Err(util::Exit(6));
     };
     if !std::path::Path::new(&lib).is_dir() {
         say(format!("NO LIBRARY: {lib} is not a folder; nothing loaded"));
-        return Err(6);
+        return Err(util::Exit(6));
     }
     let paths = library::scan(&lib, &library::str_list(cfg.get("exclude"), "exclude").map_err(cfg_err)?);
     let catalog: Vec<String> = paths.keys().cloned().collect();
@@ -665,7 +526,7 @@ fn research_prep(args: &Args, cfg_path: &str, state_path: &str, secondary: bool)
         if let Some(n) = pruned {
             println!("pruned {n} text copies of documents that are gone from the library");
         }
-        return Err(0);
+        return Err(util::Exit(0));
     }
 
     if args.list && !secondary {
@@ -687,7 +548,7 @@ fn research_prep(args: &Args, cfg_path: &str, state_path: &str, secondary: bool)
                 .collect();
             println!("aliases: {}", pairs.join(", "));
         }
-        return Err(0);
+        return Err(util::Exit(0));
     }
 
     if paths.is_empty() {
@@ -695,11 +556,11 @@ fn research_prep(args: &Args, cfg_path: &str, state_path: &str, secondary: bool)
             "EMPTY LIBRARY: {lib} has no documents yet (.html, .md, .txt, .pdf); save or copy research into it; \
              nothing loaded"
         ));
-        return Err(6);
+        return Err(util::Exit(6));
     }
     if names.is_empty() {
         say(format!("NO SET: name a set, or set `default_set` in the config; known: {}", sets.order.join(", ")));
-        return Err(EXIT_NAME);
+        return Err(util::Exit(EXIT_NAME));
     }
     let bad: Vec<&String> = names.iter().filter(|n| !sets.contains(n)).collect();
     if !bad.is_empty() {
@@ -709,7 +570,7 @@ fn research_prep(args: &Args, cfg_path: &str, state_path: &str, secondary: bool)
             bad.join(", "),
             sets.order.join(", ")
         ));
-        return Err(EXIT_NAME);
+        return Err(util::Exit(EXIT_NAME));
     }
 
     let alldocs: Vec<String> = library::dedupe(names.iter().flat_map(|n| sets.docs[n].iter().cloned()));
@@ -923,12 +784,12 @@ fn load_both(args: &Args, cfg_path: &str, state_path: &str) -> i32 {
         };
         match sessions::prep(&cfg, &own_cargs, false) {
             Ok(c) => (cfg, None, Some(c)),
-            Err(code) => return code,
+            Err(util::Exit(code)) => return code,
         }
     } else {
         match research_prep(args, cfg_path, state_path, false) {
             Ok(r) => (r.cfg.clone(), Some(r), None),
-            Err(code) => return code,
+            Err(util::Exit(code)) => return code,
         }
     };
 
@@ -1390,49 +1251,4 @@ fn load_profile(args: &Args, name: &str, cfg_path: &str, state_path: &str) -> i3
         }
     }
     code
-}
-
-#[cfg(test)]
-mod tests {
-    use super::set_library;
-
-    fn tmp(name: &str) -> String {
-        let d = std::env::temp_dir().join(format!("researcher-unit-{}-{name}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&d);
-        std::fs::create_dir_all(&d).unwrap();
-        d.join("config.toml").to_string_lossy().into_owned()
-    }
-
-    fn lib_of(path: &str) -> String {
-        let c: toml::Table = std::fs::read_to_string(path).unwrap().parse().unwrap();
-        c["library"].as_str().unwrap().to_string()
-    }
-
-    #[test]
-    fn new_config_is_the_starter() {
-        let p = tmp("new");
-        set_library(&p, "/r/my \"odd\" \\ dir").unwrap();
-        assert_eq!(lib_of(&p), "/r/my \"odd\" \\ dir");
-        assert!(std::fs::read_to_string(&p).unwrap().contains("# [sets.rust]"));
-    }
-
-    #[test]
-    fn existing_config_keeps_its_comments_and_sets() {
-        let p = tmp("keep");
-        std::fs::write(&p, "# mine\ndefault_set = \"a\"\n[sets.a]\ndocs = [\"x\"]\nlibrary = \"in a table\"\n")
-            .unwrap();
-        set_library(&p, "/r").unwrap();
-        let body = std::fs::read_to_string(&p).unwrap();
-        assert!(body.starts_with("library = \"/r\"\n# mine"));
-        assert!(body.contains("library = \"in a table\""));
-        assert_eq!(lib_of(&p), "/r");
-    }
-
-    #[test]
-    fn empty_library_line_is_replaced() {
-        let p = tmp("empty");
-        std::fs::write(&p, "library = \"\"\ndefault_set = \"a\"\n").unwrap();
-        set_library(&p, "/r").unwrap();
-        assert_eq!(std::fs::read_to_string(&p).unwrap(), "library = \"/r\"\ndefault_set = \"a\"\n");
-    }
 }

@@ -524,15 +524,35 @@ pub(crate) struct Sent {
     pub refused: usize,
 }
 
+/// Why a send stopped.
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum SendFailure {
+    /// No answer from the receiver (network, TLS, timeout).
+    #[error("{0}")]
+    Network(#[from] ureq::Error),
+    /// The receiver answered with something other than "taken".
+    #[error("HTTP {status}: {why}")]
+    Refused { status: u16, why: String },
+}
+
+/// A failed send: what went through before it stopped, and why it stopped.
+#[derive(Debug, thiserror::Error)]
+#[error("{cause}")]
+pub(crate) struct SendError {
+    pub done: Sent,
+    #[source]
+    pub cause: SendFailure,
+}
+
 /// One POST: (HTTP status, body), or an error when there was no answer.
-fn post(url: &str, body: &str) -> Result<(u16, String), String> {
+fn post(url: &str, body: &str) -> Result<(u16, String), ureq::Error> {
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .timeout_global(Some(SEND_TIMEOUT))
         .http_status_as_error(false)
         .user_agent(format!("the-researcher/{}", env!("CARGO_PKG_VERSION")))
         .build()
         .into();
-    let mut resp = agent.post(url).header("content-type", "application/json").send(body).map_err(|e| e.to_string())?;
+    let mut resp = agent.post(url).header("content-type", "application/json").send(body)?;
     let status = resp.status().as_u16();
     let text = resp.body_mut().read_to_string().unwrap_or_default();
     Ok((status, text))
@@ -540,14 +560,18 @@ fn post(url: &str, body: &str) -> Result<(u16, String), String> {
 
 /// Send the records in batches. After each batch the sent marker moves on, so a failure later
 /// on never sends the earlier batches twice (and if it did, the receiver stores them once).
-pub(crate) fn send(url: &str, recs: &[Value]) -> Result<Sent, (Sent, String)> {
+///
+/// # Errors
+/// [`SendError`] carries the part that went through before the receiver or the network failed.
+pub(crate) fn send(url: &str, recs: &[Value]) -> Result<Sent, SendError> {
     let mut done = Sent::default();
     for batch in recs.chunks(SEND_BATCH) {
         let mut left: Vec<&Value> = batch.iter().collect();
         while !left.is_empty() {
             let body = serde_json::to_string(&payload(&left.iter().map(|v| (*v).clone()).collect::<Vec<_>>()))
                 .unwrap_or_default();
-            let (status, text) = post(url, &body).map_err(|e| (std::mem::take(&mut done), e))?;
+            let (status, text) = post(url, &body)
+                .map_err(|e| SendError { done: std::mem::take(&mut done), cause: SendFailure::Network(e) })?;
             let reply: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
             if status == 200 && reply.get("ok") == Some(&Value::Bool(true)) {
                 done.taken += left.len();
@@ -580,7 +604,7 @@ pub(crate) fn send(url: &str, recs: &[Value]) -> Result<Sent, (Sent, String)> {
                 }
                 _ => {
                     let why = if err.is_empty() { util::py_strip(&text).chars().take(200).collect() } else { err };
-                    return Err((done, format!("HTTP {status}: {why}")));
+                    return Err(SendError { done, cause: SendFailure::Refused { status, why } });
                 }
             }
         }
