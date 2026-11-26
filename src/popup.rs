@@ -30,7 +30,7 @@ mod tab_tests {
     use std::time::{Duration, Instant};
 
     use crate::bands::Chip;
-    use crate::kinds::Mode;
+    use crate::kinds::{Mode, TabKind};
     use crate::library::{Section, SetKind};
 
     use super::app::new_app;
@@ -53,8 +53,7 @@ mod tab_tests {
             mark_note: String::new(),
         };
         TabState {
-            chats: true,
-            code: false,
+            kind: TabKind::Chats,
             no_remember: false,
             sections: vec![SectionState {
                 name: "a".into(),
@@ -178,9 +177,13 @@ mod tab_tests {
         let flag = Arc::clone(&called);
         let load: Loader = Box::new(move || {
             flag.store(true, Ordering::SeqCst);
-            Some(Tab { sections: Vec::new(), sizes: Sizes::new(), look: Look { chats: true, ..Look::default() } })
+            Some(Tab {
+                sections: Vec::new(),
+                sizes: Sizes::new(),
+                look: Look { kind: TabKind::Chats, ..Look::default() },
+            })
         });
-        let mut slot = Slot::new(TabSlot::Later { chats: true, code: false, load });
+        let mut slot = Slot::new(TabSlot::Later { kind: TabKind::Chats, load });
         assert_eq!(slot.status(), "click to load");
         assert!(!slot.poll());
         std::thread::sleep(Duration::from_millis(50));
@@ -222,7 +225,7 @@ mod tab_tests {
         let load: Loader = Box::new(move || {
             flag.store(true, Ordering::SeqCst);
             std::thread::sleep(Duration::from_millis(300)); // a slow scan
-            let mut look = Look { chats: true, by_time: false, ..Look::default() };
+            let mut look = Look { kind: TabKind::Chats, by_time: false, ..Look::default() };
             look.labels.insert("chat-1".into(), "Fix the popup crash".into());
             look.groups.insert("chat-1".into(), "~/work".into());
             Some(Tab {
@@ -236,7 +239,7 @@ mod tab_tests {
             sizes: [("rust/linux".to_string(), 4800)].into(),
             look: Look::default(),
         };
-        let tabs = vec![TabSlot::Later { chats: true, code: false, load }, TabSlot::Ready(Box::new(research))];
+        let tabs = vec![TabSlot::Later { kind: TabKind::Chats, load }, TabSlot::Ready(Box::new(research))];
         let result = Arc::new(Mutex::new(None));
         let app = new_app(tabs, 1, Mode::Load, "researcher rust", None, Arc::clone(&result));
         let mut h = egui_kittest::Harness::builder().with_size([760.0, 800.0]).build_eframe(|_| app);
@@ -271,7 +274,7 @@ mod tab_tests {
     fn select_shown_leaves_a_folded_list_alone() {
         use egui_kittest::kittest::Queryable;
         let now = jiff::Timestamp::now().as_second();
-        let mut look = Look { chats: true, chip: Chip::Week, by_time: false, ..Look::default() };
+        let mut look = Look { kind: TabKind::Chats, chip: Chip::Week, by_time: false, ..Look::default() };
         for c in ["chat-1", "chat-2"] {
             look.times.insert(c.into(), now);
         }
@@ -295,7 +298,7 @@ mod tab_tests {
     fn a_ticked_chat_outside_the_chip_shows_and_can_be_unticked() {
         use egui_kittest::kittest::Queryable;
         let old = jiff::Timestamp::now().as_second() - 3 * 86400;
-        let mut look = Look { chats: true, chip: Chip::Day, by_time: true, ..Look::default() };
+        let mut look = Look { kind: TabKind::Chats, chip: Chip::Day, by_time: true, ..Look::default() };
         look.labels.insert("chat-1".into(), "The sysmon thing".into());
         look.labels.insert("chat-2".into(), "Some other chat".into());
         look.times.insert("chat-1".into(), old);
@@ -322,7 +325,7 @@ mod tab_tests {
     fn the_marked_chip_finds_marked_chats_and_marks_come_back() {
         use egui_kittest::kittest::Queryable;
         let old = jiff::Timestamp::now().as_second() - 3 * 86400;
-        let mut look = Look { chats: true, chip: Chip::Day, by_time: true, ..Look::default() };
+        let mut look = Look { kind: TabKind::Chats, chip: Chip::Day, by_time: true, ..Look::default() };
         look.labels.insert("chat-1".into(), "The long refactor".into());
         look.labels.insert("chat-2".into(), "Some other chat".into());
         look.times.insert("chat-1".into(), old);
@@ -372,7 +375,7 @@ mod tab_tests {
         let flag = Arc::clone(&called);
         let load: Loader = Box::new(move || {
             flag.store(true, Ordering::SeqCst);
-            let mut look = Look { chats: true, no_remember: true, ..Look::default() };
+            let mut look = Look { kind: TabKind::Chats, no_remember: true, ..Look::default() };
             look.labels.insert("chat-1".into(), "GUI work".into());
             look.groups.insert("chat-1".into(), "~/app".into());
             Some(Tab {
@@ -384,7 +387,7 @@ mod tab_tests {
         let code = Tab {
             sections: vec![section("code", &["src/gui.rs", "src/main.rs"], &[])],
             sizes: [("src/gui.rs".to_string(), 100), ("src/main.rs".to_string(), 100)].into(),
-            look: Look { code: true, no_remember: true, ..Look::default() },
+            look: Look { kind: TabKind::Code, no_remember: true, ..Look::default() },
         };
         let set = |ids: &[&str]| ids.iter().map(std::string::ToString::to_string).collect::<BTreeSet<String>>();
         let profile = ProfileUi {
@@ -392,7 +395,7 @@ mod tab_tests {
             presets: vec![("gui".into(), vec![set(&["src/gui.rs"]), set(&["chat-1"])])],
             selected: None,
         };
-        let tabs = vec![TabSlot::Ready(Box::new(code)), TabSlot::Later { chats: true, code: false, load }];
+        let tabs = vec![TabSlot::Ready(Box::new(code)), TabSlot::Later { kind: TabKind::Chats, load }];
         let result = Arc::new(Mutex::new(None));
         let app = new_app(tabs, 0, Mode::Load, "researcher --profile app", Some(profile), Arc::clone(&result));
         let mut h = egui_kittest::Harness::builder().with_size([760.0, 800.0]).build_eframe(|_| app);

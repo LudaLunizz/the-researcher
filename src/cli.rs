@@ -13,7 +13,7 @@ use clap::Parser;
 use serde_json::{Value, json};
 
 use crate::bands::Chip;
-use crate::kinds::{Mode, Role};
+use crate::kinds::{Mode, Role, TabKind};
 use crate::library::{self, ConfigError, SetKind};
 use crate::popup::{self, FirstUse, Outcome, POPUP_TIMEOUT, TabPick};
 use crate::text::{self, Texts};
@@ -645,7 +645,7 @@ fn research_finish(
     }
     let picks = match picks {
         Some(t) => {
-            if let Err(e) = state::save_ui(ui_path, false, t.chip, t.by_time) {
+            if let Err(e) = state::save_ui(ui_path, TabKind::Research, t.chip, t.by_time) {
                 println!("could not save the window settings to {}: {e}", ui_path.display());
             }
             let titles: BTreeMap<String, String> =
@@ -816,7 +816,7 @@ fn load_both(args: &Args, cfg_path: &Path, state_path: &Path) -> i32 {
                 *got.lock().ok()? = Some(c);
                 Some(tab)
             };
-            tabs.push(popup::TabSlot::Later { chats: true, code: false, load: Box::new(load) });
+            tabs.push(popup::TabSlot::Later { kind: TabKind::Chats, load: Box::new(load) });
         }
         if let Some(r) = research.as_mut() {
             tabs.push(popup::TabSlot::Ready(Box::new(research_tab(r, &names_path, Mode::of(args.setup)))));
@@ -829,7 +829,7 @@ fn load_both(args: &Args, cfg_path: &Path, state_path: &Path) -> i32 {
                 *got.lock().ok()? = Some(r);
                 Some(tab)
             };
-            tabs.push(popup::TabSlot::Later { chats: false, code: false, load: Box::new(load) });
+            tabs.push(popup::TabSlot::Later { kind: TabKind::Research, load: Box::new(load) });
         }
         let start = if chats_first { 0 } else { tabs.len() - 1 };
         let command = if args.context {
@@ -910,8 +910,8 @@ fn code_finish(files: &BTreeMap<String, code::File>, ticked: &BTreeSet<String>) 
 
 /// The popup tab of a profile's source files.
 fn code_tab(files: &BTreeMap<String, code::File>, ui_path: &Path) -> popup::Tab {
-    let (chip, by_time) = state::ui(ui_path, false);
-    let mut look = popup::Look { code: true, no_remember: true, chip, by_time, ..popup::Look::default() };
+    let (chip, by_time) = state::ui(ui_path, TabKind::Code);
+    let mut look = popup::Look { kind: TabKind::Code, no_remember: true, chip, by_time, ..popup::Look::default() };
     let mut sizes = BTreeMap::new();
     for (id, f) in files {
         look.times.insert(id.clone(), f.mtime);
@@ -933,10 +933,10 @@ fn code_tab(files: &BTreeMap<String, code::File>, ui_path: &Path) -> popup::Tab 
 }
 
 /// A pick of exactly `ticked` in the one section of a profile tab.
-fn profile_pick(name: &str, ticked: BTreeSet<String>, ui_path: &Path, chats: bool) -> TabPick {
+fn profile_pick(name: &str, ticked: BTreeSet<String>, ui_path: &Path, kind: TabKind) -> TabPick {
     let pick = popup::Pick { name: name.into(), ticked, remember: false, save_as: name.into(), title: None };
     // the window settings as saved: finishing the load saves them back unchanged
-    let (chip, by_time) = state::ui(ui_path, chats);
+    let (chip, by_time) = state::ui(ui_path, kind);
     TabPick { picks: vec![pick], renames: BTreeMap::new(), marks: BTreeMap::new(), chip, by_time }
 }
 
@@ -1067,11 +1067,11 @@ fn load_profile(args: &Args, name: &str, cfg_path: &Path, state_path: &Path) -> 
         }
         if sessions_on && !lists["chats"].is_empty() {
             chats = sessions::prep(&cfg, &cargs, Role::Secondary).ok();
-            chat_pick = Some(profile_pick(&name, set("chats"), &ui_path, true));
+            chat_pick = Some(profile_pick(&name, set("chats"), &ui_path, TabKind::Chats));
         }
         if has_library && !lists["research"].is_empty() {
             research = profile_research(args, cfg_path, state_path);
-            research_pick = Some(profile_pick("all", set("research"), &ui_path, false));
+            research_pick = Some(profile_pick("all", set("research"), &ui_path, TabKind::Research));
         }
     } else {
         let later_chats: Arc<Mutex<Option<sessions::Chats>>> = Arc::new(Mutex::new(None));
@@ -1112,7 +1112,7 @@ fn load_profile(args: &Args, name: &str, cfg_path: &Path, state_path: &Path) -> 
                 *got.lock().ok()? = Some(c);
                 Some(tab)
             };
-            tabs.push(popup::TabSlot::Later { chats: true, code: false, load: Box::new(load) });
+            tabs.push(popup::TabSlot::Later { kind: TabKind::Chats, load: Box::new(load) });
             kinds.push("chats");
         }
         if has_library {
@@ -1132,7 +1132,7 @@ fn load_profile(args: &Args, name: &str, cfg_path: &Path, state_path: &Path) -> 
                 *got.lock().ok()? = Some(r);
                 Some(tab)
             };
-            tabs.push(popup::TabSlot::Later { chats: false, code: false, load: Box::new(load) });
+            tabs.push(popup::TabSlot::Later { kind: TabKind::Research, load: Box::new(load) });
             kinds.push("research");
         }
         if tabs.is_empty() {

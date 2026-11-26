@@ -38,3 +38,27 @@ impl Mode {
         self == Mode::Setup
     }
 }
+
+/// What a tab of the window lists.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum TabKind {
+    /// Documents of the research library.
+    #[default]
+    Research,
+    /// Earlier chats.
+    Chats,
+    /// Source files of a project profile (no renaming, no Remember).
+    Code,
+}
+
+impl TabKind {
+    /// True for the chats tab.
+    pub(crate) fn is_chats(self) -> bool {
+        self == TabKind::Chats
+    }
+
+    /// True for the code tab.
+    pub(crate) fn is_code(self) -> bool {
+        self == TabKind::Code
+    }
+}

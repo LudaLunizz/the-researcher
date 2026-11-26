@@ -5,7 +5,7 @@ use super::{
     find_session, load_registry, read_transcript, rec_name, save_registry, scan_sessions, session_text, sessions,
     set_name, settings, write_outputs,
 };
-use crate::kinds::{Mode, Role};
+use crate::kinds::{Mode, Role, TabKind};
 use crate::library::{self, Choices, Config, ConfigError, Section, SetKind};
 use crate::marks;
 use crate::popup;
@@ -267,9 +267,9 @@ pub(crate) fn prep(cfg: &Config, a: &ContextArgs, role: Role) -> Result<Chats, u
 /// with nothing ticked and every chat in view (the grouping is remembered).
 pub(crate) fn tab(c: &Chats, ui_path: &Path, mode: Mode) -> popup::Tab {
     let setup = mode.is_setup();
-    let (chip, by_time) = crate::state::ui(ui_path, true);
+    let (chip, by_time) = crate::state::ui(ui_path, TabKind::Chats);
     let chip = if setup { chip } else { crate::bands::Chip::All };
-    let mut look = popup::Look { chats: true, chip, by_time, start_empty: !setup, ..popup::Look::default() };
+    let mut look = popup::Look { kind: TabKind::Chats, chip, by_time, start_empty: !setup, ..popup::Look::default() };
     look.taken = c.presets.keys().cloned().collect();
     let map = sessions(&c.reg);
     let mut sizes = popup::Sizes::new();
@@ -364,8 +364,8 @@ pub(crate) fn finish(c: Chats, cfg: &Config, a: &ContextArgs, picks: Option<popu
     let picks = match picks {
         Some(t) => {
             // a load window always opens on All: only the setup window changes the saved chip
-            let chip = if a.mode.is_setup() { t.chip } else { crate::state::ui(a.ui_path, true).0 };
-            if let Err(e) = crate::state::save_ui(a.ui_path, true, chip, t.by_time) {
+            let chip = if a.mode.is_setup() { t.chip } else { crate::state::ui(a.ui_path, TabKind::Chats).0 };
+            if let Err(e) = crate::state::save_ui(a.ui_path, TabKind::Chats, chip, t.by_time) {
                 println!("could not save the window settings to {}: {e}", a.ui_path.display());
             }
             if !t.marks.is_empty() {

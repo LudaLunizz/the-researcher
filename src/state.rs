@@ -8,6 +8,7 @@ use std::path::Path;
 use serde_json::{Value, json};
 
 use crate::bands::Chip;
+use crate::kinds::TabKind;
 use crate::library::{self, Choices};
 
 /// {id: name} under `key` ("docs" or "sets") of names.json.
@@ -46,7 +47,8 @@ pub(crate) fn rename(path: &Path, key: &str, changes: &BTreeMap<String, String>)
 
 /// (chip, group by time) last used in a tab; first run: chats on Week by time, research on All
 /// by folder.
-pub(crate) fn ui(path: &Path, chats: bool) -> (Chip, bool) {
+pub(crate) fn ui(path: &Path, kind: TabKind) -> (Chip, bool) {
+    let chats = kind.is_chats();
     let all: Choices = library::load_choices(path);
     let rec = all.get(if chats { "chats" } else { "research" });
     let chip = rec.and_then(|r| r.get("chip")).and_then(Value::as_str).and_then(Chip::from_key);
@@ -58,7 +60,8 @@ pub(crate) fn ui(path: &Path, chats: bool) -> (Chip, bool) {
 ///
 /// # Errors
 /// The I/O error when the file can not be written.
-pub(crate) fn save_ui(path: &Path, chats: bool, chip: Chip, by_time: bool) -> std::io::Result<()> {
+pub(crate) fn save_ui(path: &Path, kind: TabKind, chip: Chip, by_time: bool) -> std::io::Result<()> {
+    let chats = kind.is_chats();
     let mut all = library::load_choices(path);
     all.insert(
         (if chats { "chats" } else { "research" }).to_string(),
@@ -121,11 +124,11 @@ mod tests {
         let d = dir.path();
         let (n, u) = (d.join("names.json"), d.join("ui.json"));
         let (n, u) = (n.as_path(), u.as_path());
-        assert_eq!(ui(u, true), (Chip::Week, true));
-        assert_eq!(ui(u, false), (Chip::All, false));
-        save_ui(u, true, Chip::Month, false).unwrap();
-        assert_eq!(ui(u, true), (Chip::Month, false));
-        assert_eq!(ui(u, false), (Chip::All, false));
+        assert_eq!(ui(u, TabKind::Chats), (Chip::Week, true));
+        assert_eq!(ui(u, TabKind::Research), (Chip::All, false));
+        save_ui(u, TabKind::Chats, Chip::Month, false).unwrap();
+        assert_eq!(ui(u, TabKind::Chats), (Chip::Month, false));
+        assert_eq!(ui(u, TabKind::Research), (Chip::All, false));
         let ch = |k: &str, v: &str| BTreeMap::from([(k.to_string(), v.to_string())]);
         rename(n, "docs", &ch("rust/linux", "Linux notes")).unwrap();
         rename(n, "sets", &ch("rust", "Rust")).unwrap();
