@@ -3,6 +3,7 @@
 
 use super::{Look, Sizes};
 use crate::bands::{self, Chip};
+use crate::kinds::TabKind;
 use crate::library::{Section, SetKind};
 use crate::usage::CHARS_PER_K;
 use crate::util;
@@ -72,8 +73,8 @@ impl SectionState {
     }
 }
 
-pub(super) fn subtitle(sec: &Section, chats: bool) -> String {
-    if chats {
+pub(super) fn subtitle(sec: &Section, kind: TabKind) -> String {
+    if kind.is_chats() {
         let kept = sec.ticked.len();
         return if sec.first {
             "new preset: nothing saved yet. Tick the chats this one needs; tick Remember to keep them as its preset."
@@ -153,8 +154,7 @@ pub(super) struct View<'a> {
     pub(super) chip: Chip,
     pub(super) topic: Option<&'a BTreeSet<String>>,
     pub(super) by_time: bool,
-    pub(super) chats: bool,
-    pub(super) code: bool,
+    pub(super) kind: TabKind,
     pub(super) now: &'a ZonedDateTime,
     pub(super) renames: &'a BTreeMap<String, String>,
     pub(super) sizes: &'a Sizes,
@@ -190,8 +190,8 @@ pub(super) fn topic_shows(topic: Option<&BTreeSet<String>>, r: &Row) -> bool {
 pub(super) fn draw_rows(ui: &mut egui::Ui, rows: &mut [Row], v: &mut View, indent: f32) -> Asked {
     let mut asked = Asked::default();
     let folders: HashSet<&str> = rows.iter().map(|r| r.folder.as_str()).collect();
-    let folder_heads = !v.by_time && (v.chats || folders.len() > 1);
-    let short = folder_heads && !v.chats;
+    let folder_heads = !v.by_time && (v.kind.is_chats() || folders.len() > 1);
+    let short = folder_heads && !v.kind.is_chats();
     let mut order: Vec<usize> = (0..rows.len()).collect();
     if v.by_time {
         order.sort_by_key(|&i| std::cmp::Reverse(rows[i].when.unwrap_or(i64::MIN))); // stable
@@ -222,7 +222,8 @@ pub(super) fn draw_rows(ui: &mut egui::Ui, rows: &mut [Row], v: &mut View, inden
         ui.horizontal(|ui| {
             ui.add_space(pad);
             if let Some(e) = v.editing.as_deref_mut().filter(|e| e.doc == r.doc) {
-                let hint = if v.chats { "empty = the first prompt again" } else { "empty = the file name again" };
+                let hint =
+                    if v.kind.is_chats() { "empty = the first prompt again" } else { "empty = the file name again" };
                 let resp = ui.add(egui::TextEdit::singleline(&mut e.buf).hint_text(hint).desired_width(360.0));
                 if e.focus {
                     resp.request_focus();
@@ -237,13 +238,13 @@ pub(super) fn draw_rows(ui: &mut egui::Ui, rows: &mut [Row], v: &mut View, inden
                 ui.label(RichText::new("Enter keeps it, Esc undoes").small().weak());
             } else if r.readable {
                 let cb = ui.checkbox(&mut r.on, &shown);
-                if !v.code {
+                if !v.kind.is_code() {
                     let pen = ui.small_button("rename").on_hover_text("Rename (or double-click the name)");
                     if cb.double_clicked() || pen.clicked() {
                         asked.start = Some((r.doc.clone(), shown.clone()));
                     }
                 }
-                if v.chats {
+                if v.kind.is_chats() {
                     let star = if r.marked { "marked" } else { "mark" };
                     let tip = if r.marked {
                         "Take the mark off: this chat goes back among the others"
@@ -266,10 +267,14 @@ pub(super) fn draw_rows(ui: &mut egui::Ui, rows: &mut [Row], v: &mut View, inden
                 if !r.note.is_empty() {
                     ui.label(RichText::new(&r.note).small().weak());
                 }
-                if v.by_time && v.chats {
+                if v.by_time && v.kind.is_chats() {
                     ui.label(RichText::new(&r.folder).small().weak()); // the folder heading moves onto the row
                 }
-                if !v.chats && shown != r.doc && !shown.is_empty() && r.doc.rsplit('/').next() != Some(shown.as_str()) {
+                if !v.kind.is_chats()
+                    && shown != r.doc
+                    && !shown.is_empty()
+                    && r.doc.rsplit('/').next() != Some(shown.as_str())
+                {
                     ui.label(RichText::new(&r.doc).small().weak().monospace()); // the real id under a display name
                 }
                 if r.new {

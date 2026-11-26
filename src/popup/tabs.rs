@@ -3,13 +3,13 @@
 
 use super::{Loader, SectionState, Sizes, Tab, TabSlot, rows, subtitle, valid_preset};
 use crate::bands::{self, Chip};
+use crate::kinds::TabKind;
 use jiff::ZonedDateTime;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 /// One tab of the window as it runs.
 pub(super) struct Slot {
-    pub(super) chats: bool,
-    pub(super) code: bool,
+    pub(super) kind: TabKind,
     /// Ticks a profile preset asked for before the tab was loaded.
     pub(super) want: Option<BTreeSet<String>>,
     pub(super) state: Option<TabState>,
@@ -20,17 +20,10 @@ pub(super) struct Slot {
 impl Slot {
     pub(super) fn new(t: TabSlot) -> Slot {
         match t {
-            TabSlot::Ready(tab) => Slot {
-                chats: tab.look.chats,
-                code: tab.look.code,
-                want: None,
-                state: Some(tab_state(&tab)),
-                load: None,
-                loading: None,
-            },
-            TabSlot::Later { chats, code, load } => {
-                Slot { chats, code, want: None, state: None, load: Some(load), loading: None }
+            TabSlot::Ready(tab) => {
+                Slot { kind: tab.look.kind, want: None, state: Some(tab_state(&tab)), load: None, loading: None }
             }
+            TabSlot::Later { kind, load } => Slot { kind, want: None, state: None, load: Some(load), loading: None },
         }
     }
 
@@ -76,9 +69,9 @@ impl Slot {
     }
 
     pub(super) fn name(&self) -> &'static str {
-        if self.code {
+        if self.kind.is_code() {
             "Code"
-        } else if self.chats {
+        } else if self.kind.is_chats() {
             "Chats"
         } else {
             "Research"
@@ -96,13 +89,8 @@ impl Slot {
     }
 }
 
-#[expect(
-    clippy::struct_excessive_bools,
-    reason = "each flag is an independent on/off option of the window or the command line"
-)]
 pub(super) struct TabState {
-    pub(super) chats: bool,
-    pub(super) code: bool,
+    pub(super) kind: TabKind,
     pub(super) no_remember: bool,
     pub(super) sections: Vec<SectionState>,
     pub(super) sizes: Sizes,
@@ -191,7 +179,7 @@ impl TabState {
 
     /// A chat preset name that cannot be saved, with the reason.
     pub(super) fn bad_name(&self) -> Option<String> {
-        if !self.chats {
+        if !self.kind.is_chats() {
             return None;
         }
         let mut seen = HashSet::new();
@@ -208,9 +196,9 @@ impl TabState {
     }
 
     pub(super) fn noun(&self) -> &'static str {
-        if self.code {
+        if self.kind.is_code() {
             "files"
-        } else if self.chats {
+        } else if self.kind.is_chats() {
             "chats"
         } else {
             "documents"
@@ -232,20 +220,20 @@ pub(super) fn tab_state(t: &Tab) -> TabState {
                 save_as: sec.name.clone(),
                 sub: if look.no_remember {
                     // a profile tab: no saved preset of its own
-                    let noun = if look.code {
+                    let noun = if look.kind.is_code() {
                         "files under the profile root"
-                    } else if look.chats {
+                    } else if look.kind.is_chats() {
                         "chats"
                     } else {
                         "documents in your library"
                     };
                     format!("{} {noun}; a profile preset above ticks them", sec.docs.len())
                 } else {
-                    subtitle(sec, look.chats)
+                    subtitle(sec, look.kind)
                 },
                 main: rows(&sec.main, sec, &t.sizes, look),
                 other: rows(&sec.other, sec, &t.sizes, look),
-                other_label: match (other_open, look.chats) {
+                other_label: match (other_open, look.kind.is_chats()) {
                     (true, true) => "Your chats: tick the ones to load".into(),
                     (true, false) => "Your library: tick the research to use".into(),
                     (false, true) => format!("Add other chats ({} more)", sec.other.len()),
@@ -260,8 +248,7 @@ pub(super) fn tab_state(t: &Tab) -> TabState {
         })
         .collect();
     TabState {
-        chats: look.chats,
-        code: look.code,
+        kind: look.kind,
         no_remember: look.no_remember,
         sections,
         sizes: t.sizes.clone(),

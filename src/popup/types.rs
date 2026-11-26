@@ -2,6 +2,7 @@
 //! What the window takes and gives back: picks, outcome, look, tabs and tab slots.
 
 use crate::bands::Chip;
+use crate::kinds::TabKind;
 use crate::library::Section;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::LazyLock;
@@ -42,10 +43,6 @@ pub(crate) type Sizes = BTreeMap<String, usize>;
 
 /// How the rows of a tab read. The default shows research documents by their id; the chats tab
 /// shows earlier chats by their first prompt, under their project folder.
-#[expect(
-    clippy::struct_excessive_bools,
-    reason = "each flag is an independent on/off option of the window or the command line"
-)]
 pub(crate) struct Look {
     /// Shown instead of the id.
     pub labels: BTreeMap<String, String>,
@@ -63,10 +60,9 @@ pub(crate) struct Look {
     pub taken: BTreeSet<String>,
     /// Marked chats: row id → the note placed with the mark (may be empty).
     pub marks: BTreeMap<String, String>,
-    /// Chats instead of research documents.
-    pub chats: bool,
-    /// Source files of a project profile (no renaming, no Remember).
-    pub code: bool,
+    /// What the tab lists: research documents, chats or a profile's source files (no renaming, no
+    /// Remember).
+    pub kind: TabKind,
     /// No Remember box (a profile saves its presets itself).
     pub no_remember: bool,
     pub chip: Chip,
@@ -90,8 +86,7 @@ impl Default for Look {
             titles: BTreeMap::new(),
             taken: BTreeSet::new(),
             marks: BTreeMap::new(),
-            chats: false,
-            code: false,
+            kind: TabKind::Research,
             no_remember: false,
             chip: Chip::All,
             by_time: false,
@@ -124,7 +119,7 @@ pub(crate) type Loader = Box<dyn FnOnce() -> Option<Tab> + Send>;
 /// A tab ready to show, or one that loads only when the user clicks it.
 pub(crate) enum TabSlot {
     Ready(Box<Tab>),
-    Later { chats: bool, code: bool, load: Loader },
+    Later { kind: TabKind, load: Loader },
 }
 
 /// A preset name: lowercase letters, digits, `.`, `_`, `-`.

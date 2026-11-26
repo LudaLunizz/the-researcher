@@ -107,9 +107,9 @@ impl App {
                 short.push(format!(
                     "{} {}",
                     c.len(),
-                    if t.code {
+                    if t.kind.is_code() {
                         "files"
-                    } else if t.chats {
+                    } else if t.kind.is_chats() {
                         "chats"
                     } else {
                         "docs"
@@ -212,7 +212,7 @@ impl eframe::App for App {
             let Some(tab) = self.tabs[self.active].state.as_mut() else { return };
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing.x = 0.0;
-                let title = match (self.mode.is_setup(), tab.chats, tab.code) {
+                let title = match (self.mode.is_setup(), tab.kind.is_chats(), tab.kind.is_code()) {
                     (true, ..) => "Change the saved presets".to_string(),
                     (false, _, true) => format!("{host} wants to load source files"),
                     (false, true, _) => format!("{host} wants to load earlier chats"),
@@ -258,7 +258,7 @@ impl eframe::App for App {
                             tab.chip = chip;
                         }
                     }
-                    if tab.chats {
+                    if tab.kind.is_chats() {
                         let text = format!("{} ({})", Chip::Marked.label(), tab.marked_count());
                         if ui.selectable_label(tab.chip == Chip::Marked, text).clicked() {
                             tab.chip = Chip::Marked;
@@ -278,9 +278,9 @@ impl eframe::App for App {
                 ui.label("Filter:");
                 ui.add(
                     egui::TextEdit::singleline(&mut tab.filter)
-                        .hint_text(if tab.code {
+                        .hint_text(if tab.kind.is_code() {
                             "words from the path"
-                        } else if tab.chats {
+                        } else if tab.kind.is_chats() {
                             "words from the name, the first prompt or the folder"
                         } else {
                             "words from the name or the id"
@@ -333,11 +333,14 @@ impl eframe::App for App {
                 ui.horizontal(|ui| {
                     if slot.loading.is_some() {
                         ui.spinner();
-                        let what =
-                            if slot.chats { "earlier chats (the first time can take a while)" } else { "research" };
+                        let what = if slot.kind.is_chats() {
+                            "earlier chats (the first time can take a while)"
+                        } else {
+                            "research"
+                        };
                         ui.label(format!("Loading {what}…"));
                     } else {
-                        ui.label(if slot.chats {
+                        ui.label(if slot.kind.is_chats() {
                             "No earlier chats to show."
                         } else {
                             "No research to show: set `default_set` (and a library) in the config."
@@ -348,8 +351,8 @@ impl eframe::App for App {
             };
             egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
                 let filter = tab.filter.trim().to_lowercase();
-                let (chip, by_time, chats, code, no_remember) =
-                    (tab.chip, tab.by_time, tab.chats, tab.code, tab.no_remember);
+                let (chip, by_time, kind, no_remember) = (tab.chip, tab.by_time, tab.kind, tab.no_remember);
+                let (chats, code) = (kind.is_chats(), kind.is_code());
                 let topic: Option<BTreeSet<String>> = tab.topic.map(|i| tab.topics[i].1.clone());
                 let narrowed = !filter.is_empty() || chip != Chip::All || topic.is_some();
                 for (si, sec) in tab.sections.iter_mut().enumerate() {
@@ -417,8 +420,7 @@ impl eframe::App for App {
                         chip,
                         topic: topic.as_ref(),
                         by_time,
-                        chats,
-                        code,
+                        kind,
                         now: &now,
                         renames: &tab.renames,
                         sizes: &tab.sizes,
@@ -545,7 +547,7 @@ pub(crate) fn popup(
     have_display()?;
     let result = Arc::new(Mutex::new(None));
     let what = match (tabs.len(), &tabs.first()) {
-        (1, Some(TabSlot::Ready(t))) if t.look.chats => "choose chats to load",
+        (1, Some(TabSlot::Ready(t))) if t.look.kind.is_chats() => "choose chats to load",
         (1, _) => "choose research to load",
         _ => "choose chats and research to load",
     };
