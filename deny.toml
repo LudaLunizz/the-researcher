@@ -1,0 +1,44 @@
+# cargo-deny policy: `cargo deny check` runs in CI (ci.yml, job `deny`).
+
+[graph]
+all-features = true
+
+[advisories]
+version = 2
+# "unmaintained" notices on the GUI stack (eframe -> accesskit -> zbus) are not ours to fix;
+# each one is ignored with the reason and the date it was last looked at (26 Nov 2026).
+ignore = [
+    { id = "RUSTSEC-2026-0192", reason = "ttf-parser: unmaintained notice only, pulled in by pdf-extract -> lopdf; no safe upgrade (checked 2026-11-26)" },
+    { id = "RUSTSEC-2026-0370", reason = "zvariant: unmaintained notice only, via eframe -> accesskit -> zbus (checked 2026-11-26)" },
+    { id = "RUSTSEC-2026-0371", reason = "zbus_names: unmaintained notice only, via eframe -> accesskit -> zbus (checked 2026-11-26)" },
+    { id = "RUSTSEC-2026-0372", reason = "zvariant_derive: unmaintained notice only, via eframe -> accesskit -> zbus (checked 2026-11-26)" },
+    { id = "RUSTSEC-2026-0543", reason = "chrono: unmaintained notice only, no vulnerability; used for local dates (bands.rs); to move to jiff later (checked 2026-11-26)" },
+]
+
+[licenses]
+version = 2
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Unicode-3.0",
+    "Zlib",
+    "MPL-2.0",
+    "0BSD",
+    "OFL-1.1",
+    "Ubuntu-font-1.0",
+    "CDLA-Permissive-2.0",
+]
+confidence-threshold = 0.8
+
+[bans]
+multiple-versions = "allow" # 41 crates come in two versions through eframe/egui; not ours to merge
+wildcards = "deny"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
