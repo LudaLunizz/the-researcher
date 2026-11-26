@@ -116,8 +116,8 @@ mod tests {
 
     #[test]
     fn names_and_ui_round_trip() {
-        let d = std::env::temp_dir().join(format!("researcher-state-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&d);
+        let dir = tempfile::tempdir().unwrap();
+        let d = dir.path();
         let (n, u) = (d.join("names.json"), d.join("ui.json"));
         let (n, u) = (n.to_str().unwrap(), u.to_str().unwrap());
         assert_eq!(ui(u, true), (Chip::Week, true));
@@ -148,6 +148,5 @@ mod tests {
         assert_eq!(got.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>(), ["gui", "full"]);
         assert_eq!(got[0].1["code"], ["src/gui.rs"]);
         assert_eq!(got[0].1["chats"], [] as [std::string::String; 0]);
-        let _ = std::fs::remove_dir_all(&d);
     }
 }

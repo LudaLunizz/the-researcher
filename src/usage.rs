@@ -711,8 +711,8 @@ mod tests {
 
     #[test]
     fn counted_against_before() {
-        let dir = std::env::temp_dir().join(format!("researcher-vs-{}", std::process::id()));
-        fs::create_dir_all(&dir).unwrap();
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().to_path_buf();
         let p = |n: &str| dir.join(n).to_string_lossy().into_owned();
         for n in ["both.html", "both.pdf", "only.html", "notes.md", "notes.PDF", "paper.pdf"] {
             fs::write(p(n), "x").unwrap();
@@ -723,7 +723,6 @@ mod tests {
         assert_eq!(counted_as(&p("notes.md"), Some("pdf")), "pdf");
         assert_eq!(counted_as(&p("notes.md"), Some("html")), "md");
         assert_eq!(counted_as(&p("paper.pdf"), Some("html")), "pdf");
-        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

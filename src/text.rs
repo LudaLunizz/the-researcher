@@ -662,8 +662,8 @@ mod tests {
 
     #[test]
     fn a_failed_conversion_is_remembered_until_the_source_changes() {
-        let base = std::env::temp_dir().join(format!("researcher-unit-{}-failed", std::process::id()));
-        let _ = fs::remove_dir_all(&base);
+        let tmp = tempfile::tempdir().unwrap();
+        let base = tmp.path().to_path_buf();
         fs::create_dir_all(base.join("lib")).unwrap();
         let p = |s: &str| base.join(s).to_string_lossy().into_owned();
         fs::write(p("lib/bad.pdf"), "not a pdf at all").unwrap();
@@ -687,7 +687,6 @@ mod tests {
         let mut t = Texts::new(&paths, &p("store"));
         t.retry_failed = true;
         assert!(!t.has("bad"));
-        let _ = fs::remove_dir_all(&base);
     }
 
     #[test]
@@ -719,8 +718,8 @@ mod tests {
 
     #[test]
     fn two_ids_with_one_store_name_get_two_copies() {
-        let base = std::env::temp_dir().join(format!("researcher-unit-{}-names", std::process::id()));
-        let _ = fs::remove_dir_all(&base);
+        let tmp = tempfile::tempdir().unwrap();
+        let base = tmp.path().to_path_buf();
         fs::create_dir_all(base.join("lib/a")).unwrap();
         let p = |s: &str| base.join(s).to_string_lossy().into_owned();
         fs::write(p("lib/a/b.md"), "one").unwrap();
@@ -795,8 +794,8 @@ mod tests {
 
     #[test]
     fn markdown_comments_dropped_text_files_untouched() {
-        let dir = std::env::temp_dir().join(format!("researcher-comments-{}", std::process::id()));
-        fs::create_dir_all(&dir).unwrap();
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().to_path_buf();
         let body = "one\n<!-- hidden > tail -->\ntwo <!--\nmulti\n--> three\n";
         let (md, plain) = (dir.join("n.md"), dir.join("n.txt"));
         fs::write(&md, body).unwrap();
@@ -804,7 +803,6 @@ mod tests {
         let text = convert(md.to_str().unwrap()).unwrap().1;
         assert!(!text.contains("hidden") && text.contains("one") && text.contains("three"), "{text}");
         assert!(convert(plain.to_str().unwrap()).unwrap().1.contains("hidden")); // a .txt has no comments
-        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

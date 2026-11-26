@@ -68,8 +68,8 @@ mod tests {
 
     #[test]
     fn finds_text_source_and_skips_the_rest() {
-        let d = std::env::temp_dir().join(format!("researcher-code-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&d);
+        let tmp = tempfile::tempdir().unwrap();
+        let d = tmp.path().to_path_buf();
         let w = |p: &str, b: &[u8]| {
             let f = d.join(p);
             fs::create_dir_all(f.parent().unwrap()).unwrap();
@@ -87,6 +87,5 @@ mod tests {
         let src: Vec<String> = scan(root, &["src/*".into()]).into_keys().collect();
         assert_eq!(src, ["src/gui/popup.rs", "src/main.rs"]); // `*` crosses folders
         assert_eq!(scan(root, &["src/gui/*".into()]).len(), 1);
-        let _ = fs::remove_dir_all(&d);
     }
 }
