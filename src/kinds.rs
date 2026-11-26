@@ -17,3 +17,24 @@ impl Role {
         self == Role::Secondary
     }
 }
+
+/// What the window is for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Mode {
+    /// Pick what to load now.
+    Load,
+    /// `--setup`: change the saved defaults and load nothing.
+    Setup,
+}
+
+impl Mode {
+    /// From the `--setup` flag.
+    pub(crate) fn of(setup: bool) -> Mode {
+        if setup { Mode::Setup } else { Mode::Load }
+    }
+
+    /// True for `--setup`.
+    pub(crate) fn is_setup(self) -> bool {
+        self == Mode::Setup
+    }
+}

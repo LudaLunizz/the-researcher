@@ -13,7 +13,7 @@ use clap::Parser;
 use serde_json::{Value, json};
 
 use crate::bands::Chip;
-use crate::kinds::Role;
+use crate::kinds::{Mode, Role};
 use crate::library::{self, ConfigError, SetKind};
 use crate::popup::{self, FirstUse, Outcome, POPUP_TIMEOUT, TabPick};
 use crate::text::{self, Texts};
@@ -569,7 +569,7 @@ fn research_prep(args: &Args, cfg_path: &Path, state_path: &Path, role: Role) ->
             missing.push(format!("UNREADABLE  {} ({})", paths[d].display(), texts.error(d)));
         }
     }
-    let mut sections = library::sections_for(&names, &sets, &conf, &mut texts, args.setup && !secondary);
+    let mut sections = library::sections_for(&names, &sets, &conf, &mut texts, Mode::of(args.setup && !secondary));
     if secondary {
         for s in &mut sections {
             s.remember = false; // a second tab never saves a preset unless the user asks
@@ -583,7 +583,8 @@ fn research_prep(args: &Args, cfg_path: &Path, state_path: &Path, role: Role) ->
 
 /// The popup tab of the research.
 /// `setup`: the preset window, which shows the saved ticks; a load window opens with none.
-fn research_tab(r: &mut Research, names_path: &Path, setup: bool) -> popup::Tab {
+fn research_tab(r: &mut Research, names_path: &Path, mode: Mode) -> popup::Tab {
+    let setup = mode.is_setup();
     // always opens on All, grouped by folder: all research in view at once; the configured
     // sets are offered as topic chips instead of Day | Week | Month
     let mut look = popup::Look { chip: Chip::All, by_time: false, start_empty: !setup, ..popup::Look::default() };
@@ -621,13 +622,14 @@ fn research_tab(r: &mut Research, names_path: &Path, setup: bool) -> popup::Tab 
 fn research_finish(
     r: Research,
     picks: Option<TabPick>,
-    setup: bool,
+    mode: Mode,
     cfg_path: &Path,
     state_path: &Path,
     names_path: &Path,
     ui_path: &Path,
 ) -> i32 {
     let Research { cfg, paths, mut conf, names, sets, mut texts, alldocs, missing, secs, role } = r;
+    let setup = mode.is_setup();
     let secondary = role.is_secondary();
     let unsaved: Vec<&str> = names
         .iter()
@@ -750,7 +752,7 @@ fn load_both(args: &Args, cfg_path: &Path, state_path: &Path) -> i32 {
     let none: Vec<String> = Vec::new();
     let own_cargs = sessions::ContextArgs {
         names: &args.sets,
-        setup: args.setup,
+        mode: Mode::of(args.setup),
         list: args.list,
         reg_path: &reg_path,
         presets_path: &presets_path,
@@ -758,7 +760,8 @@ fn load_both(args: &Args, cfg_path: &Path, state_path: &Path) -> i32 {
         cfg_path,
         ui_path: &ui_path,
     };
-    let other_cargs = sessions::ContextArgs { names: &none, setup: false, list: false, out_dir: &own_out, ..own_cargs };
+    let other_cargs =
+        sessions::ContextArgs { names: &none, mode: Mode::Load, list: false, out_dir: &own_out, ..own_cargs };
 
     // the command's own side, ready now
     let (cfg, mut research, mut chats) = if args.context {
@@ -791,7 +794,7 @@ fn load_both(args: &Args, cfg_path: &Path, state_path: &Path) -> i32 {
         let other_chats = other_side && !args.context && sessions::settings(&cfg).is_some();
         let other_research = other_side && args.context && !library::resolve_names(&[], &cfg).is_empty();
         if let Some(c) = &chats {
-            tabs.push(popup::TabSlot::Ready(Box::new(sessions::tab(c, &ui_path, args.setup))));
+            tabs.push(popup::TabSlot::Ready(Box::new(sessions::tab(c, &ui_path, Mode::of(args.setup)))));
         } else if other_chats {
             let (got, cfg) = (Arc::clone(&later_chats), cfg.clone());
             let (reg, pre, out, cp, ui) =
@@ -800,7 +803,7 @@ fn load_both(args: &Args, cfg_path: &Path, state_path: &Path) -> i32 {
                 let none: Vec<String> = Vec::new();
                 let a = sessions::ContextArgs {
                     names: &none,
-                    setup: false,
+                    mode: Mode::Load,
                     list: false,
                     reg_path: &reg,
                     presets_path: &pre,
@@ -809,20 +812,20 @@ fn load_both(args: &Args, cfg_path: &Path, state_path: &Path) -> i32 {
                     ui_path: &ui,
                 };
                 let c = sessions::prep(&cfg, &a, Role::Secondary).ok()?;
-                let tab = sessions::tab(&c, &ui, false);
+                let tab = sessions::tab(&c, &ui, Mode::Load);
                 *got.lock().ok()? = Some(c);
                 Some(tab)
             };
             tabs.push(popup::TabSlot::Later { chats: true, code: false, load: Box::new(load) });
         }
         if let Some(r) = research.as_mut() {
-            tabs.push(popup::TabSlot::Ready(Box::new(research_tab(r, &names_path, args.setup))));
+            tabs.push(popup::TabSlot::Ready(Box::new(research_tab(r, &names_path, Mode::of(args.setup)))));
         } else if other_research {
             let got = Arc::clone(&later_research);
             let (a, cp, sp, np) = (args.clone(), cfg_path.to_path_buf(), state_path.to_path_buf(), names_path.clone());
             let load = move || {
                 let mut r = research_prep(&a, &cp, &sp, Role::Secondary).ok()?;
-                let tab = research_tab(&mut r, &np, false);
+                let tab = research_tab(&mut r, &np, Mode::Load);
                 *got.lock().ok()? = Some(r);
                 Some(tab)
             };
@@ -835,7 +838,7 @@ fn load_both(args: &Args, cfg_path: &Path, state_path: &Path) -> i32 {
             format!("researcher {}", research.as_ref().map_or(String::new(), |r| r.names.join(" ")))
         };
         let both = tabs.len() > 1;
-        match popup::popup(tabs, start, args.setup, command.trim_end(), None) {
+        match popup::popup(tabs, start, Mode::of(args.setup), command.trim_end(), None) {
             Err(e) if args.context => println!("NO POPUP ({e}): using the saved presets"),
             Err(e) => println!("NO POPUP ({e}): using the saved defaults"),
             Ok(Outcome::Cancelled) => {
@@ -873,10 +876,10 @@ fn load_both(args: &Args, cfg_path: &Path, state_path: &Path) -> i32 {
                 other_chats.take().map_or(0, |c| sessions::finish(c, &cfg, &other_cargs, other_pick.take()))
             }
             (false, true) => research.take().map_or(0, |r| {
-                research_finish(r, r_pick.take(), args.setup, cfg_path, state_path, &names_path, &ui_path)
+                research_finish(r, r_pick.take(), Mode::of(args.setup), cfg_path, state_path, &names_path, &ui_path)
             }),
             (false, false) => other_research.take().map_or(0, |r| {
-                research_finish(r, other_pick.take(), false, cfg_path, state_path, &names_path, &ui_path)
+                research_finish(r, other_pick.take(), Mode::Load, cfg_path, state_path, &names_path, &ui_path)
             }),
         };
         codes.push((own, code));
@@ -1031,7 +1034,7 @@ fn load_profile(args: &Args, name: &str, cfg_path: &Path, state_path: &Path) -> 
     let pname = vec![name.clone()];
     let cargs = sessions::ContextArgs {
         names: &pname,
-        setup: false,
+        mode: Mode::Load,
         list: false,
         reg_path: &reg_path,
         presets_path: &presets_path,
@@ -1092,7 +1095,7 @@ fn load_profile(args: &Args, name: &str, cfg_path: &Path, state_path: &Path) -> 
             let load = move || {
                 let a = sessions::ContextArgs {
                     names: &n,
-                    setup: false,
+                    mode: Mode::Load,
                     list: false,
                     reg_path: &reg,
                     presets_path: &pre,
@@ -1104,7 +1107,7 @@ fn load_profile(args: &Args, name: &str, cfg_path: &Path, state_path: &Path) -> 
                 for s in &mut c.secs {
                     s.ticked.clear();
                 }
-                let mut tab = sessions::tab(&c, &ui, false);
+                let mut tab = sessions::tab(&c, &ui, Mode::Load);
                 tab.look.no_remember = true;
                 *got.lock().ok()? = Some(c);
                 Some(tab)
@@ -1123,7 +1126,7 @@ fn load_profile(args: &Args, name: &str, cfg_path: &Path, state_path: &Path) -> 
             );
             let load = move || {
                 let mut r = profile_research(&a, &cp, &sp)?;
-                let mut tab = research_tab(&mut r, &np, false);
+                let mut tab = research_tab(&mut r, &np, Mode::Load);
                 tab.look.no_remember = true;
                 tab.look.titles.entry("all".into()).or_insert(title);
                 *got.lock().ok()? = Some(r);
@@ -1149,7 +1152,7 @@ fn load_profile(args: &Args, name: &str, cfg_path: &Path, state_path: &Path) -> 
         };
         let start = args.start.as_deref().and_then(|s| kinds.iter().position(|k| *k == s)).unwrap_or(0);
         let command = format!("researcher --profile {name} {}", args.sets.join(" "));
-        match popup::popup(tabs, start, false, command.trim_end(), Some(profile)) {
+        match popup::popup(tabs, start, Mode::Load, command.trim_end(), Some(profile)) {
             Err(e) => {
                 println!("NO POPUP ({e}): run it with a preset name and --no-popup to load without a window");
                 return 5;
@@ -1224,7 +1227,7 @@ fn load_profile(args: &Args, name: &str, cfg_path: &Path, state_path: &Path) -> 
             },
             _ => match (research.take(), research_pick.take()) {
                 (Some(r), Some(p)) if p.picks.iter().any(|p| !p.ticked.is_empty()) => {
-                    research_finish(r, Some(p), false, cfg_path, state_path, &names_path, &ui_path)
+                    research_finish(r, Some(p), Mode::Load, cfg_path, state_path, &names_path, &ui_path)
                 }
                 (None, Some(p)) if p.picks.iter().any(|p| !p.ticked.is_empty()) => {
                     println!("NOT LOADED: profile {name}: the research library could not be read");

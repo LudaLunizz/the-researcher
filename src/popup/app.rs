@@ -6,6 +6,7 @@ use super::{
     draw_rows, have_display, host_name, host_short, remaining, run, shot_taken, topic_shows, valid_preset,
 };
 use crate::bands::Chip;
+use crate::kinds::Mode;
 use crate::usage::CHARS_PER_K;
 use crate::util;
 use eframe::egui::{self, Color32, RichText};
@@ -23,7 +24,7 @@ pub(super) struct App {
     /// Save the ticks as a profile preset, under `save_name`.
     pub(super) save: bool,
     pub(super) save_name: String,
-    pub(super) setup: bool,
+    pub(super) mode: Mode,
     pub(super) command: String,
     pub(super) edit: Option<Edit>,
     pub(super) until: Instant,
@@ -118,9 +119,9 @@ impl App {
         }
         let k = k + 0.0; // an empty f64 sum is -0.0
         let what = if parts.is_empty() { "nothing ticked".to_string() } else { parts.join(" + ") };
-        let tail = if self.setup { "" } else { " will be loaded" };
+        let tail = if self.mode.is_setup() { "" } else { " will be loaded" };
         let line = format!("{what}, ~{k:.0}k tokens{tail}");
-        let button = if self.setup {
+        let button = if self.mode.is_setup() {
             "Save presets".to_string()
         } else if self.tabs.len() == 1 {
             format!("Load {}", parts.join(""))
@@ -164,7 +165,7 @@ impl eframe::App for App {
         let (button, line, n) = self.totals();
         let bad = self.tabs.iter().filter_map(|s| s.state.as_ref()).find_map(TabState::bad_name).or(self.bad_save());
         let loading = self.tabs.iter().any(|s| s.loading.is_some());
-        let can_ok = (self.setup || n > 0) && bad.is_none() && self.edit.is_none() && !loading;
+        let can_ok = (self.mode.is_setup() || n > 0) && bad.is_none() && self.edit.is_none() && !loading;
         if can_ok && ctx.input(|i| i.key_pressed(egui::Key::Enter)) && ctx.memory(|m| m.focused().is_none()) {
             self.done(&ctx);
             return;
@@ -211,7 +212,7 @@ impl eframe::App for App {
             let Some(tab) = self.tabs[self.active].state.as_mut() else { return };
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing.x = 0.0;
-                let title = match (self.setup, tab.chats, tab.code) {
+                let title = match (self.mode.is_setup(), tab.chats, tab.code) {
                     (true, ..) => "Change the saved presets".to_string(),
                     (false, _, true) => format!("{host} wants to load source files"),
                     (false, true, _) => format!("{host} wants to load earlier chats"),
@@ -222,7 +223,7 @@ impl eframe::App for App {
                 ui.label(RichText::new(" for ").heading());
                 ui.label(RichText::new(names).heading().strong());
             });
-            ui.label(if self.setup {
+            ui.label(if self.mode.is_setup() {
                 "Tick what each should contain, then press Save presets. Nothing is loaded.".to_string()
             } else {
                 format!(
@@ -231,7 +232,7 @@ impl eframe::App for App {
                     host_short()
                 )
             });
-            if !self.setup && !self.command.is_empty() {
+            if !self.mode.is_setup() && !self.command.is_empty() {
                 ui.label(RichText::new(format!("Asked by: {}", self.command)).small().monospace());
             }
             ui.add_space(4.0);
@@ -314,13 +315,14 @@ impl eframe::App for App {
                     ui.visuals().widgets.inactive.weak_bg_fill
                 });
                 ok_clicked = ui.add_enabled(can_ok, ok).clicked();
-                cancel_clicked =
-                    ui.button(if self.setup { "Close without saving" } else { "Cancel (load nothing)" }).clicked();
+                cancel_clicked = ui
+                    .button(if self.mode.is_setup() { "Close without saving" } else { "Cancel (load nothing)" })
+                    .clicked();
             });
         });
 
         let active = self.active;
-        let setup = self.setup;
+        let setup = self.mode.is_setup();
         let mut start: Option<(usize, String, String)> = None;
         let mut commit: Option<(usize, String, String)> = None;
         let mut toggled: Option<(String, bool)> = None;
@@ -498,7 +500,7 @@ impl eframe::App for App {
 pub(super) fn new_app(
     tabs: Vec<TabSlot>,
     start: usize,
-    setup: bool,
+    mode: Mode,
     command: &str,
     profile: Option<ProfileUi>,
     result: Arc<Mutex<Option<Outcome>>>,
@@ -512,7 +514,7 @@ pub(super) fn new_app(
         picked: None,
         save: false,
         save_name: String::new(),
-        setup,
+        mode,
         command: command.to_string(),
         edit: None,
         until: Instant::now() + remaining(),
@@ -536,7 +538,7 @@ pub(super) fn new_app(
 pub(crate) fn popup(
     tabs: Vec<TabSlot>,
     start: usize,
-    setup: bool,
+    mode: Mode,
     command: &str,
     profile: Option<ProfileUi>,
 ) -> Result<Outcome, PopupError> {
@@ -548,8 +550,8 @@ pub(crate) fn popup(
         _ => "choose chats and research to load",
     };
     let what = if profile.is_some() { "choose code, chats and research to load" } else { what };
-    let app = new_app(tabs, start, setup, command, profile, Arc::clone(&result));
-    let title = format!("The Researcher - {}", if setup { "change saved presets" } else { what });
+    let app = new_app(tabs, start, mode, command, profile, Arc::clone(&result));
+    let title = format!("The Researcher - {}", if mode.is_setup() { "change saved presets" } else { what });
     let size = if app.shot.is_some() { [720.0, 560.0] } else { [760.0, 800.0] };
     run(&title, size, Box::new(app))?;
     let out = result.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take();

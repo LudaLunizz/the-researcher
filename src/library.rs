@@ -9,6 +9,7 @@ use std::sync::LazyLock;
 use regex::Regex;
 use serde_json::{Map, Value};
 
+use crate::kinds::Mode;
 use crate::text::Texts;
 use crate::util;
 
@@ -421,8 +422,9 @@ pub(crate) fn sections_for(
     sets: &Sets,
     conf: &Choices,
     texts: &mut Texts,
-    setup: bool,
+    mode: Mode,
 ) -> Vec<Section> {
+    let setup = mode.is_setup();
     let catalog = &sets.docs["all"];
     let mut out = Vec::new();
     for n in names {
