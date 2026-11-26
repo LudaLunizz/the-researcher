@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
 //! Reading a chat transcript: names, prompts, session info and the text of a chat.
 
+use std::path::Path;
+
 use super::{NAME_MAX, SESSION_LOAD_MAX, local_time, rec_name};
 use crate::util::{self, chars, py_strip};
 use regex::Regex;
@@ -35,7 +37,7 @@ pub(super) fn block_text(content: Option<&Value>) -> String {
 }
 
 /// Entries of a session .jsonl; unreadable or broken lines are skipped.
-pub(super) fn read_transcript(path: &str) -> Vec<Map<String, Value>> {
+pub(super) fn read_transcript(path: &Path) -> Vec<Map<String, Value>> {
     let Ok(bytes) = fs::read(path) else { return Vec::new() };
     String::from_utf8_lossy(&bytes)
         .lines()

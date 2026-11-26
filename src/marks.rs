@@ -5,6 +5,7 @@
 //! chats alike and survives a chat being moved or renamed.
 
 use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
 
 use jiff::ZonedDateTime;
 use serde_json::{Value, json};
@@ -20,13 +21,13 @@ pub(crate) struct Mark {
 }
 
 /// The marks file that sits in the same folder as `any_config_file` (config.toml, sessions.json).
-pub(crate) fn path_near(any_config_file: &str) -> String {
+pub(crate) fn path_near(any_config_file: &Path) -> PathBuf {
     util::join(&util::dirname(any_config_file), "marks.json")
 }
 
 /// {chat id: mark}. A missing or unreadable file is an empty list (an unreadable one is set
 /// aside, like the other state files).
-pub(crate) fn load(path: &str) -> BTreeMap<String, Mark> {
+pub(crate) fn load(path: &Path) -> BTreeMap<String, Mark> {
     library::load_choices(path)
         .into_iter()
         .map(|(id, v)| {
@@ -36,7 +37,7 @@ pub(crate) fn load(path: &str) -> BTreeMap<String, Mark> {
         .collect()
 }
 
-fn save(path: &str, marks: &BTreeMap<String, Mark>) -> std::io::Result<()> {
+fn save(path: &Path, marks: &BTreeMap<String, Mark>) -> std::io::Result<()> {
     let all: Choices = marks.iter().map(|(id, m)| (id.clone(), json!({"at": m.at, "note": m.note}))).collect();
     library::save_choices(path, &all)
 }
@@ -51,7 +52,7 @@ pub(crate) fn clean_note(note: &str) -> String {
 ///
 /// # Errors
 /// The I/O error when the marks file can not be written.
-pub(crate) fn mark(path: &str, id: &str, note: &str) -> std::io::Result<bool> {
+pub(crate) fn mark(path: &Path, id: &str, note: &str) -> std::io::Result<bool> {
     let mut all = load(path);
     let note = clean_note(note);
     let at = ZonedDateTime::now().strftime("%Y-%m-%d %H:%M").to_string();
@@ -70,7 +71,7 @@ pub(crate) fn mark(path: &str, id: &str, note: &str) -> std::io::Result<bool> {
 ///
 /// # Errors
 /// The I/O error when the marks file can not be written.
-pub(crate) fn unmark(path: &str, id: &str) -> std::io::Result<bool> {
+pub(crate) fn unmark(path: &Path, id: &str) -> std::io::Result<bool> {
     let mut all = load(path);
     if all.remove(id).is_none() {
         return Ok(false);
@@ -84,7 +85,7 @@ pub(crate) fn unmark(path: &str, id: &str) -> std::io::Result<bool> {
 ///
 /// # Errors
 /// The I/O error when the marks file can not be written.
-pub(crate) fn apply(path: &str, changes: &BTreeMap<String, bool>) -> std::io::Result<()> {
+pub(crate) fn apply(path: &Path, changes: &BTreeMap<String, bool>) -> std::io::Result<()> {
     if changes.is_empty() {
         return Ok(());
     }
@@ -104,9 +105,9 @@ pub(crate) fn apply(path: &str, changes: &BTreeMap<String, bool>) -> std::io::Re
 mod tests {
     use super::*;
 
-    fn tmp() -> (tempfile::TempDir, String) {
+    fn tmp() -> (tempfile::TempDir, PathBuf) {
         let d = tempfile::tempdir().unwrap();
-        let p = d.path().join("marks.json").to_str().unwrap().to_string();
+        let p = d.path().join("marks.json");
         (d, p)
     }
 

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
 //! The `[sessions]` settings and the small constants the chat code shares.
 
+use std::path::PathBuf;
+
 use crate::library::Config;
 use crate::util::{self};
 use regex::Regex;
@@ -16,10 +18,10 @@ pub(super) const SESSION_LOAD_MAX: usize = 200_000;
 
 pub(crate) struct Settings {
     pub(super) idle_minutes: f64,
-    pub(super) projects_dir: String,
+    pub(super) projects_dir: PathBuf,
     /// More folders with moved chats (`extra_dirs`): each holds project folders, or folders that
     /// hold a `projects` folder (one per moved session).
-    pub(super) extra_dirs: Vec<String>,
+    pub(super) extra_dirs: Vec<PathBuf>,
     /// Also list opencode's chats (opt-in, asks the `opencode` program).
     pub(super) opencode: bool,
     pub(super) opencode_cmd: String,
@@ -54,7 +56,9 @@ pub(crate) fn settings(cfg: &Config) -> Option<Settings> {
     };
     let opencode = util::truthy_toml(sec.get("opencode"));
     let opencode_cmd = match sec.get("opencode_cmd") {
-        Some(toml::Value::String(c)) if !c.trim().is_empty() => util::expanduser(c.trim()),
+        Some(toml::Value::String(c)) if !c.trim().is_empty() => {
+            util::expanduser(c.trim()).to_string_lossy().into_owned()
+        }
         _ => "opencode".into(),
     };
     Some(Settings { idle_minutes, projects_dir: util::user_path(&dir), extra_dirs, opencode, opencode_cmd })

@@ -5,6 +5,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
+use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 use std::sync::{Arc, Mutex};
 
@@ -85,7 +86,7 @@ struct Args {
     init: Option<String>,
     /// config.toml path (default: researcher/config.toml in your config folder)
     #[arg(long)]
-    config: Option<String>,
+    config: Option<PathBuf>,
     /// library folder (overrides config and `RESEARCHER_LIBRARY`)
     #[arg(long)]
     library: Option<String>,
@@ -100,7 +101,7 @@ struct Args {
     usage: bool,
     /// write the anonymous usage records to FILE to look at; nothing is sent
     #[arg(long, value_name = "FILE", num_args = 0..=1, default_missing_value = "researcher-usage.json")]
-    usage_export: Option<String>,
+    usage_export: Option<PathBuf>,
     /// share the anonymous usage counts with the project (on) or not (off); saved in the config
     #[arg(long, value_name = "on|off", value_parser = ["on", "off"])]
     usage_share: Option<String>,
@@ -117,39 +118,38 @@ struct Args {
     /// the researcher's text folder (default: researcher/text in your data folder, or `text_dir` in the
     /// config); session loads go to researcher/ in your cache folder
     #[arg(long)]
-    out: Option<String>,
+    out: Option<PathBuf>,
     /// internal: the built-in PDF reader, run as its own process for each PDF
     #[arg(long, value_name = "FILE", hide = true)]
-    pdf_text: Option<String>,
+    pdf_text: Option<PathBuf>,
 }
 
-fn env_or_dir(var: &str, d: Option<std::path::PathBuf>, fallback: &str) -> String {
-    let base = util::xdg_override(var)
-        .or_else(|| d.map(|p| p.to_string_lossy().into_owned()))
-        .unwrap_or_else(|| util::expanduser(fallback));
+fn env_or_dir(var: &str, d: Option<PathBuf>, fallback: &str) -> PathBuf {
+    let base = util::xdg_override(var).map(PathBuf::from).or(d).unwrap_or_else(|| util::expanduser(fallback));
     util::join(&base, APP)
 }
 
-fn config_home() -> String {
+fn config_home() -> PathBuf {
     env_or_dir("XDG_CONFIG_HOME", dirs::config_dir(), "~/.config")
 }
 
-fn cache_home() -> String {
+fn cache_home() -> PathBuf {
     env_or_dir("XDG_CACHE_HOME", dirs::cache_dir(), "~/.cache")
 }
 
 /// The researcher's own folder: a plain-text copy of every library document.
-fn text_home() -> String {
+fn text_home() -> PathBuf {
     util::join(&usage::data_home(), "text")
 }
 
 /// First use (no library in the config): ask for the research folder, save it, then start
 /// again so the chooser opens (a process can open only one window loop).
-fn first_use(cfg_path: &str) -> i32 {
+fn first_use(cfg_path: &Path) -> i32 {
+    let shown = cfg_path.display();
     match popup::first_use(&util::expanduser("~/research"), cfg_path) {
         Err(e) => {
             println!(
-                "NO LIBRARY: set `library` in {cfg_path} (or run --init, or set RESEARCHER_LIBRARY); \
+                "NO LIBRARY: set `library` in {shown} (or run --init, or set RESEARCHER_LIBRARY); \
                  no window to ask ({e}); nothing loaded"
             );
             6
@@ -164,14 +164,14 @@ fn first_use(cfg_path: &str) -> i32 {
         }
         Ok(FirstUse::Folder(dir)) => {
             if let Err(e) = std::fs::create_dir_all(&dir) {
-                println!("NO LIBRARY: could not make {dir}: {e}; nothing loaded");
+                println!("NO LIBRARY: could not make {}: {e}; nothing loaded", dir.display());
                 return 6;
             }
             if let Err(e) = config_edit::set_library(cfg_path, &dir) {
-                println!("CONFIG ERROR: could not save `library` in {cfg_path}: {e}");
+                println!("CONFIG ERROR: could not save `library` in {shown}: {e}");
                 return 6;
             }
-            println!("LIBRARY SET: {dir} (saved as `library` in {cfg_path})");
+            println!("LIBRARY SET: {} (saved as `library` in {shown})", dir.display());
             let _ = std::io::stdout().flush();
             let me = std::env::current_exe();
             let status = me.and_then(|exe| {
@@ -259,6 +259,7 @@ fn run(args: &Args) -> i32 {
         util::close_own_dir(&own);
     }
     let cfg_path = args.config.clone().unwrap_or_else(|| util::join(&config_home(), "config.toml"));
+    let shown_cfg = cfg_path.display();
     let cfg_dir = util::dirname(&cfg_path);
     let state_path = util::join(&cfg_dir, "choices.json");
 
@@ -276,7 +277,7 @@ fn run(args: &Args) -> i32 {
             let code = match config_edit::set_share(&cfg_path, on) {
                 Ok(()) if on => {
                     println!(
-                        "USAGE SHARING: on (saved as `share = true` under [usage] in {cfg_path}); the anonymous \
+                        "USAGE SHARING: on (saved as `share = true` under [usage] in {shown_cfg}); the anonymous \
                          counts are sent to {} after each load. Undo: researcher --usage-share off",
                         usage::url(&cfg)
                     );
@@ -284,12 +285,12 @@ fn run(args: &Args) -> i32 {
                 }
                 Ok(()) => {
                     println!(
-                        "USAGE SHARING: off (saved as `share = false` under [usage] in {cfg_path}); nothing is sent"
+                        "USAGE SHARING: off (saved as `share = false` under [usage] in {shown_cfg}); nothing is sent"
                     );
                     0
                 }
                 Err(e) => {
-                    println!("CONFIG ERROR: could not save `share` under [usage] in {cfg_path}: {e}");
+                    println!("CONFIG ERROR: could not save `share` under [usage] in {shown_cfg}: {e}");
                     6
                 }
             };
@@ -301,20 +302,20 @@ fn run(args: &Args) -> i32 {
             let code = match config_edit::set_before(&cfg_path, form) {
                 Ok(()) if form == "none" => {
                     println!(
-                        "USAGE BEFORE: none (saved as `before = \"none\"` under [usage] in {cfg_path}); each \
+                        "USAGE BEFORE: none (saved as `before = \"none\"` under [usage] in {shown_cfg}); each \
                          document counts against the format of the file loaded"
                     );
                     0
                 }
                 Ok(()) => {
                     println!(
-                        "USAGE BEFORE: {form} (saved as `before = \"{form}\"` under [usage] in {cfg_path}); a \
+                        "USAGE BEFORE: {form} (saved as `before = \"{form}\"` under [usage] in {shown_cfg}); a \
                          document that also exists as {form} counts its conversion saving against {form}"
                     );
                     0
                 }
                 Err(e) => {
-                    println!("CONFIG ERROR: could not save `before` under [usage] in {cfg_path}: {e}");
+                    println!("CONFIG ERROR: could not save `before` under [usage] in {shown_cfg}: {e}");
                     6
                 }
             };
@@ -347,7 +348,7 @@ fn run(args: &Args) -> i32 {
     if let Some(dst) = &args.usage_export {
         return match usage::export(dst) {
             Ok(n) => {
-                println!("wrote {n} records to {}", util::abspath(dst));
+                println!("wrote {n} records to {}", util::abspath(dst).display());
                 println!(
                     "each record: day, random install id, document counts per format, character sums \
                      (source bytes, converted, squeezed, whole library). No titles, paths or set names. \
@@ -356,13 +357,14 @@ fn run(args: &Args) -> i32 {
                 0
             }
             Err(e) => {
-                println!("could not write {dst}: {e}");
+                println!("could not write {}: {e}", dst.display());
                 1
             }
         };
     }
     if let Some(lib) = &args.init {
-        let lib = if lib.is_empty() { util::expanduser("~/research") } else { lib.clone() };
+        let lib =
+            if lib.is_empty() { util::expanduser("~/research").to_string_lossy().into_owned() } else { lib.clone() };
         return config_edit::init_config(&cfg_path, &lib);
     }
 
@@ -404,7 +406,7 @@ fn run(args: &Args) -> i32 {
 /// The research side of a load, ready for the popup.
 struct Research {
     cfg: library::Config,
-    paths: BTreeMap<String, String>,
+    paths: BTreeMap<String, PathBuf>,
     conf: library::Choices,
     names: Vec<String>,
     sets: library::Sets,
@@ -419,7 +421,7 @@ struct Research {
 /// Find the research for `researcher SET ...` (or, as the second tab, the config's
 /// `default_set`). Err(code) = stop with that exit code (the message is printed, unless
 /// secondary).
-fn research_prep(args: &Args, cfg_path: &str, state_path: &str, secondary: bool) -> Result<Research, util::Exit> {
+fn research_prep(args: &Args, cfg_path: &Path, state_path: &Path, secondary: bool) -> Result<Research, util::Exit> {
     let say = |m: String| {
         if !secondary {
             println!("{m}");
@@ -443,12 +445,13 @@ fn research_prep(args: &Args, cfg_path: &str, state_path: &str, secondary: bool)
             return Err(util::Exit(first_use(cfg_path)));
         }
         say(format!(
-            "NO LIBRARY: set `library` in {cfg_path} (or run --init, or set RESEARCHER_LIBRARY); nothing loaded"
+            "NO LIBRARY: set `library` in {} (or run --init, or set RESEARCHER_LIBRARY); nothing loaded",
+            cfg_path.display()
         ));
         return Err(util::Exit(6));
     };
-    if !std::path::Path::new(&lib).is_dir() {
-        say(format!("NO LIBRARY: {lib} is not a folder; nothing loaded"));
+    if !lib.is_dir() {
+        say(format!("NO LIBRARY: {} is not a folder; nothing loaded", lib.display()));
         return Err(util::Exit(6));
     }
     let paths = library::scan(&lib, &library::str_list(cfg.get("exclude"), "exclude").map_err(cfg_err)?);
@@ -461,17 +464,16 @@ fn research_prep(args: &Args, cfg_path: &str, state_path: &str, secondary: bool)
     // the second tab keeps its text copy where it always is; --out is for the first tab
     let out = if secondary { None } else { args.out.clone() };
     let store = match out {
-        Some(o) => o,
+        Some(o) => util::user_path(&o.to_string_lossy()),
         None => library::cfg_str(&cfg, "text_dir")
             .map_err(cfg_err)?
             .filter(|s| !s.is_empty())
-            .map_or_else(text_home, str::to_string),
+            .map_or_else(text_home, util::user_path),
     };
-    let store = util::user_path(&store);
+    let store = util::abspath(&store);
     // like realpath: resolve the deepest part that exists, so a text folder not made yet is
     // still seen through a symlinked library
-    let real = |p: &str| {
-        let p = std::path::Path::new(p);
+    let real = |p: &Path| {
         p.ancestors()
             .find_map(|a| std::fs::canonicalize(a).ok().map(|r| r.join(p.strip_prefix(a).unwrap_or(p))))
             .unwrap_or_else(|| p.to_path_buf())
@@ -479,7 +481,9 @@ fn research_prep(args: &Args, cfg_path: &str, state_path: &str, secondary: bool)
     if real(&store).starts_with(real(&lib)) {
         // the copies would overwrite the user's own files, or be read as documents again
         return Err(cfg_err(ConfigError(format!(
-            "the text folder {store} is inside the library {lib}; set text_dir (or --out) to a folder outside it"
+            "the text folder {} is inside the library {}; set text_dir (or --out) to a folder outside it",
+            store.display(),
+            lib.display()
         ))));
     }
 
@@ -492,13 +496,14 @@ fn research_prep(args: &Args, cfg_path: &str, state_path: &str, secondary: bool)
         let chars: usize = ok.iter().map(|d| texts.len(d)).sum();
         for d in &catalog {
             if !texts.has(d) {
-                println!("UNREADABLE  {} ({})", paths[d], texts.error(d));
+                println!("UNREADABLE  {} ({})", paths[d].display(), texts.error(d));
             }
         }
         println!(
-            "text copy: {} of {} docs in {store}, {chars} chars (~{}k tokens)",
+            "text copy: {} of {} docs in {}, {chars} chars (~{}k tokens)",
             ok.len(),
             paths.len(),
+            store.display(),
             chars / CHARS_PER_K
         );
         if let Some(n) = pruned {
@@ -508,7 +513,7 @@ fn research_prep(args: &Args, cfg_path: &str, state_path: &str, secondary: bool)
     }
 
     if args.list && !secondary {
-        println!("library: {lib} ({} documents)", paths.len());
+        println!("library: {} ({} documents)", lib.display(), paths.len());
         for n in &sets.order {
             let kind = sets.kinds[n];
             if n == "all" || kind != SetKind::Custom || conf.contains_key(n) {
@@ -531,8 +536,9 @@ fn research_prep(args: &Args, cfg_path: &str, state_path: &str, secondary: bool)
 
     if paths.is_empty() {
         say(format!(
-            "EMPTY LIBRARY: {lib} has no documents yet (.html, .md, .txt, .pdf); save or copy research into it; \
-             nothing loaded"
+            "EMPTY LIBRARY: {} has no documents yet (.html, .md, .txt, .pdf); save or copy research into it; \
+             nothing loaded",
+            lib.display()
         ));
         return Err(util::Exit(6));
     }
@@ -556,9 +562,9 @@ fn research_prep(args: &Args, cfg_path: &str, state_path: &str, secondary: bool)
     let mut missing = Vec::new();
     for d in &alldocs {
         if !paths.contains_key(d) {
-            missing.push(format!("MISSING  {d} (not in {lib})"));
+            missing.push(format!("MISSING  {d} (not in {})", lib.display()));
         } else if !texts.has(d) {
-            missing.push(format!("UNREADABLE  {} ({})", paths[d], texts.error(d)));
+            missing.push(format!("UNREADABLE  {} ({})", paths[d].display(), texts.error(d)));
         }
     }
     let mut sections = library::sections_for(&names, &sets, &conf, &mut texts, args.setup && !secondary);
@@ -575,7 +581,7 @@ fn research_prep(args: &Args, cfg_path: &str, state_path: &str, secondary: bool)
 
 /// The popup tab of the research.
 /// `setup`: the preset window, which shows the saved ticks; a load window opens with none.
-fn research_tab(r: &mut Research, names_path: &str, setup: bool) -> popup::Tab {
+fn research_tab(r: &mut Research, names_path: &Path, setup: bool) -> popup::Tab {
     // always opens on All, grouped by folder: all research in view at once; the configured
     // sets are offered as topic chips instead of Day | Week | Month
     let mut look = popup::Look { chip: Chip::All, by_time: false, start_empty: !setup, ..popup::Look::default() };
@@ -614,10 +620,10 @@ fn research_finish(
     r: Research,
     picks: Option<TabPick>,
     setup: bool,
-    cfg_path: &str,
-    state_path: &str,
-    names_path: &str,
-    ui_path: &str,
+    cfg_path: &Path,
+    state_path: &Path,
+    names_path: &Path,
+    ui_path: &Path,
 ) -> i32 {
     let Research { cfg, paths, mut conf, names, sets, mut texts, alldocs, missing, secs, secondary } = r;
     let unsaved: Vec<&str> = names
@@ -635,13 +641,13 @@ fn research_finish(
     let picks = match picks {
         Some(t) => {
             if let Err(e) = state::save_ui(ui_path, false, t.chip, t.by_time) {
-                println!("could not save the window settings to {ui_path}: {e}");
+                println!("could not save the window settings to {}: {e}", ui_path.display());
             }
             let titles: BTreeMap<String, String> =
                 t.picks.iter().filter_map(|p| Some((p.name.clone(), p.title.clone()?))).collect();
             for (key, changes) in [("docs", &t.renames), ("sets", &titles)] {
                 if let Err(e) = state::rename(names_path, key, changes) {
-                    println!("could not save the names to {names_path}: {e}");
+                    println!("could not save the names to {}: {e}", names_path.display());
                 }
             }
             t.picks.into_iter().map(|p| (p.name, p.ticked, p.remember)).collect()
@@ -672,7 +678,7 @@ fn research_finish(
         }
     }
     if saved_any && let Err(e) = library::save_choices(state_path, &conf) {
-        println!("could not save the defaults to {state_path}: {e}");
+        println!("could not save the defaults to {}: {e}", state_path.display());
     }
     if setup {
         println!("setup only: nothing loaded");
@@ -685,7 +691,7 @@ fn research_finish(
         .into_iter()
         .filter(|d| chosen.contains(d) && texts.has(d))
         .collect();
-    let written: Vec<String> = docs.iter().map(|d| texts.path(d)).collect();
+    let written: Vec<PathBuf> = docs.iter().map(|d| texts.path(d)).collect();
     texts.flush();
     let mut share_note = None;
     if !docs.is_empty()
@@ -702,7 +708,7 @@ fn research_finish(
         if let Some(name) = shown_names.get(d) {
             println!("DOC \"{name}\" ({d})");
         }
-        println!("{n:>7} chars  {dst}");
+        println!("{n:>7} chars  {}", dst.display());
     }
     for line in &missing {
         println!("{line}");
@@ -727,7 +733,7 @@ fn research_finish(
 /// preset `default`, or the config's `default_set`) is only listed, and loads when the user clicks
 /// it, so a load never waits for a scan nobody asked for. Without a window only the own side
 /// loads. The tab the window opens on prints first.
-fn load_both(args: &Args, cfg_path: &str, state_path: &str) -> i32 {
+fn load_both(args: &Args, cfg_path: &Path, state_path: &Path) -> i32 {
     let cfg_dir = util::dirname(cfg_path);
     let names_path = util::join(&cfg_dir, "names.json");
     let ui_path = util::join(&cfg_dir, "ui.json");
@@ -786,7 +792,7 @@ fn load_both(args: &Args, cfg_path: &str, state_path: &str) -> i32 {
         } else if other_chats {
             let (got, cfg) = (Arc::clone(&later_chats), cfg.clone());
             let (reg, pre, out, cp, ui) =
-                (reg_path.clone(), presets_path.clone(), own_out.clone(), cfg_path.to_string(), ui_path.clone());
+                (reg_path.clone(), presets_path.clone(), own_out.clone(), cfg_path.to_path_buf(), ui_path.clone());
             let load = move || {
                 let none: Vec<String> = Vec::new();
                 let a = sessions::ContextArgs {
@@ -810,7 +816,7 @@ fn load_both(args: &Args, cfg_path: &str, state_path: &str) -> i32 {
             tabs.push(popup::TabSlot::Ready(Box::new(research_tab(r, &names_path, args.setup))));
         } else if other_research {
             let got = Arc::clone(&later_research);
-            let (a, cp, sp, np) = (args.clone(), cfg_path.to_string(), state_path.to_string(), names_path.clone());
+            let (a, cp, sp, np) = (args.clone(), cfg_path.to_path_buf(), state_path.to_path_buf(), names_path.clone());
             let load = move || {
                 let mut r = research_prep(&a, &cp, &sp, true).ok()?;
                 let tab = research_tab(&mut r, &np, false);
@@ -884,7 +890,7 @@ fn code_finish(files: &BTreeMap<String, code::File>, ticked: &BTreeSet<String>) 
     let mut n = 0;
     for (id, f) in files.iter().filter(|(id, _)| ticked.contains(*id)) {
         println!("CODE {id}");
-        println!("{:>7} bytes  {}", f.bytes, f.path);
+        println!("{:>7} bytes  {}", f.bytes, f.path.display());
         bytes += f.bytes;
         n += 1;
     }
@@ -897,7 +903,7 @@ fn code_finish(files: &BTreeMap<String, code::File>, ticked: &BTreeSet<String>) 
 }
 
 /// The popup tab of a profile's source files.
-fn code_tab(files: &BTreeMap<String, code::File>, ui_path: &str) -> popup::Tab {
+fn code_tab(files: &BTreeMap<String, code::File>, ui_path: &Path) -> popup::Tab {
     let (chip, by_time) = state::ui(ui_path, false);
     let mut look = popup::Look { code: true, no_remember: true, chip, by_time, ..popup::Look::default() };
     let mut sizes = BTreeMap::new();
@@ -921,7 +927,7 @@ fn code_tab(files: &BTreeMap<String, code::File>, ui_path: &str) -> popup::Tab {
 }
 
 /// A pick of exactly `ticked` in the one section of a profile tab.
-fn profile_pick(name: &str, ticked: BTreeSet<String>, ui_path: &str, chats: bool) -> TabPick {
+fn profile_pick(name: &str, ticked: BTreeSet<String>, ui_path: &Path, chats: bool) -> TabPick {
     let pick = popup::Pick { name: name.into(), ticked, remember: false, save_as: name.into(), title: None };
     // the window settings as saved: finishing the load saves them back unchanged
     let (chip, by_time) = state::ui(ui_path, chats);
@@ -929,7 +935,7 @@ fn profile_pick(name: &str, ticked: BTreeSet<String>, ui_path: &str, chats: bool
 }
 
 /// Research of a profile: the whole library in one section, nothing saved as a set default.
-fn profile_research(args: &Args, cfg_path: &str, state_path: &str) -> Option<Research> {
+fn profile_research(args: &Args, cfg_path: &Path, state_path: &Path) -> Option<Research> {
     let mut a = args.clone();
     a.sets = vec!["all".into()];
     (a.setup, a.list, a.sync, a.no_popup, a.out) = (false, false, false, true, None); // never the first-use window
@@ -945,7 +951,7 @@ fn profile_research(args: &Args, cfg_path: &str, state_path: &str) -> Option<Res
 /// `--profile NAME [PRESET]`: one window with Code | Chats | Research for a project, and presets
 /// that tick all three at once. Code is ready at once; chats and research load when their tab
 /// is clicked or a preset needs them. Without a window a named preset loads as saved.
-fn load_profile(args: &Args, name: &str, cfg_path: &str, state_path: &str) -> i32 {
+fn load_profile(args: &Args, name: &str, cfg_path: &Path, state_path: &Path) -> i32 {
     let cfg_dir = util::dirname(cfg_path);
     let (names_path, ui_path) = (util::join(&cfg_dir, "names.json"), util::join(&cfg_dir, "ui.json"));
     let (reg_path, presets_path) = (util::join(&cfg_dir, "sessions.json"), util::join(&cfg_dir, "contexts.json"));
@@ -985,8 +991,8 @@ fn load_profile(args: &Args, name: &str, cfg_path: &str, state_path: &str) -> i3
             return 6;
         }
     };
-    if let Some(r) = root.as_deref().filter(|r| !std::path::Path::new(r).is_dir()) {
-        println!("NO ROOT: [profiles.{name}] root = {r} is not a folder; nothing loaded");
+    if let Some(r) = root.as_deref().filter(|r| !r.is_dir()) {
+        println!("NO ROOT: [profiles.{name}] root = {} is not a folder; nothing loaded", r.display());
         return 6;
     }
     let presets = state::profile_presets(&profiles_path, &name);
@@ -1076,7 +1082,7 @@ fn load_profile(args: &Args, name: &str, cfg_path: &str, state_path: &str) -> i3
                 reg_path.clone(),
                 presets_path.clone(),
                 chat_out.clone(),
-                cfg_path.to_string(),
+                cfg_path.to_path_buf(),
                 ui_path.clone(),
                 pname.clone(),
             );
@@ -1107,8 +1113,8 @@ fn load_profile(args: &Args, name: &str, cfg_path: &str, state_path: &str) -> i3
             let got = Arc::clone(&later_research);
             let (a, cp, sp, np, title) = (
                 args.clone(),
-                cfg_path.to_string(),
-                state_path.to_string(),
+                cfg_path.to_path_buf(),
+                state_path.to_path_buf(),
                 names_path.clone(),
                 format!("research for {name}"),
             );
@@ -1184,7 +1190,7 @@ fn load_profile(args: &Args, name: &str, cfg_path: &str, state_path: &str) -> i3
                 lists["chats"].len(),
                 lists["research"].len()
             ),
-            Err(e) => println!("could not save the profile preset to {profiles_path}: {e}"),
+            Err(e) => println!("could not save the profile preset to {}: {e}", profiles_path.display()),
         }
     }
 

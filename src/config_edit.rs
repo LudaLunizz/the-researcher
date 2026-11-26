@@ -2,6 +2,8 @@
 //! Writing the config file: the starter config (`--init`, first use) and the single-line edits
 //! (`library`, `[usage] share|before`) that keep the user's comments.
 
+use std::path::Path;
+
 use crate::{library, usage, util};
 
 /// Why a config edit was not saved.
@@ -16,6 +18,9 @@ pub(crate) enum ConfigEditError {
     /// The edited config does not read back the value that was set (the carried word names it).
     #[error("the config would not read back the same {0}")]
     NotKept(&'static str),
+    /// The folder name is not valid UTF-8, which a TOML config can not hold.
+    #[error("the folder name is not valid UTF-8, which the config file needs")]
+    NotUtf8,
 }
 
 const STARTER: &str = r#"# The Researcher: config
@@ -56,9 +61,9 @@ library = "{library}"
 # before = "pdf"
 "#;
 
-pub(crate) fn init_config(path: &str, library: &str) -> i32 {
-    if std::path::Path::new(path).exists() {
-        println!("CONFIG ERROR: {path} already exists; not overwriting");
+pub(crate) fn init_config(path: &Path, library: &str) -> i32 {
+    if path.exists() {
+        println!("CONFIG ERROR: {} already exists; not overwriting", path.display());
         return 6;
     }
     let escaped = library.replace('\\', "\\\\").replace('"', "\\\"");
@@ -66,11 +71,11 @@ pub(crate) fn init_config(path: &str, library: &str) -> i32 {
         .and_then(|()| util::write_atomic(path, STARTER.replace("{library}", &escaped).as_bytes()));
     match res {
         Ok(()) => {
-            println!("wrote {path}");
+            println!("wrote {}", path.display());
             0
         }
         Err(e) => {
-            println!("CONFIG ERROR: {path}: {e}");
+            println!("CONFIG ERROR: {}: {e}", path.display());
             6
         }
     }
@@ -81,7 +86,8 @@ pub(crate) fn init_config(path: &str, library: &str) -> i32 {
 ///
 /// # Errors
 /// [`ConfigEditError`] when the config can't be read or written, or would not read back right.
-pub(crate) fn set_library(cfg_path: &str, dir: &str) -> Result<(), ConfigEditError> {
+pub(crate) fn set_library(cfg_path: &Path, dir: &Path) -> Result<(), ConfigEditError> {
+    let dir = dir.to_str().ok_or(ConfigEditError::NotUtf8)?;
     let line = format!("library = \"{}\"", dir.replace('\\', "\\\\").replace('"', "\\\""));
     let body = match std::fs::read_to_string(cfg_path) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => STARTER.replace("library = \"{library}\"", &line),
@@ -109,7 +115,7 @@ pub(crate) fn set_library(cfg_path: &str, dir: &str) -> Result<(), ConfigEditErr
 ///
 /// # Errors
 /// [`ConfigEditError`], as for [`set_library`].
-pub(crate) fn set_share(cfg_path: &str, on: bool) -> Result<(), ConfigEditError> {
+pub(crate) fn set_share(cfg_path: &Path, on: bool) -> Result<(), ConfigEditError> {
     let want = if on { usage::Share::On } else { usage::Share::Off };
     set_usage(cfg_path, "share", &on.to_string(), |c| usage::share(c) == want)
 }
@@ -118,7 +124,7 @@ pub(crate) fn set_share(cfg_path: &str, on: bool) -> Result<(), ConfigEditError>
 ///
 /// # Errors
 /// [`ConfigEditError`], as for [`set_library`].
-pub(crate) fn set_before(cfg_path: &str, form: &str) -> Result<(), ConfigEditError> {
+pub(crate) fn set_before(cfg_path: &Path, form: &str) -> Result<(), ConfigEditError> {
     let want = if form == "none" { None } else { Some(form) };
     set_usage(cfg_path, "before", &format!("\"{form}\""), |c| usage::before(c) == want)
 }
@@ -126,7 +132,7 @@ pub(crate) fn set_before(cfg_path: &str, form: &str) -> Result<(), ConfigEditErr
 /// Put `key = value` under `[usage]` in the config (comments and everything else kept);
 /// `check` must hold for the config as it would be written.
 fn set_usage(
-    cfg_path: &str,
+    cfg_path: &Path,
     key: &str,
     value: &str,
     check: impl Fn(&library::Config) -> bool,
@@ -176,15 +182,17 @@ fn set_usage(
 
 #[cfg(test)]
 mod tests {
+    use std::path::{Path, PathBuf};
+
     use super::set_library;
 
-    fn tmp() -> (tempfile::TempDir, String) {
+    fn tmp() -> (tempfile::TempDir, PathBuf) {
         let d = tempfile::tempdir().unwrap();
-        let p = d.path().join("config.toml").to_string_lossy().into_owned();
+        let p = d.path().join("config.toml");
         (d, p)
     }
 
-    fn lib_of(path: &str) -> String {
+    fn lib_of(path: &Path) -> String {
         let c: toml::Table = std::fs::read_to_string(path).unwrap().parse().unwrap();
         c["library"].as_str().unwrap().to_string()
     }
@@ -192,7 +200,7 @@ mod tests {
     #[test]
     fn new_config_is_the_starter() {
         let (_dir, p) = tmp();
-        set_library(&p, "/r/my \"odd\" \\ dir").unwrap();
+        set_library(&p, Path::new("/r/my \"odd\" \\ dir")).unwrap();
         assert_eq!(lib_of(&p), "/r/my \"odd\" \\ dir");
         assert!(std::fs::read_to_string(&p).unwrap().contains("# [sets.rust]"));
     }
@@ -202,7 +210,7 @@ mod tests {
         let (_dir, p) = tmp();
         std::fs::write(&p, "# mine\ndefault_set = \"a\"\n[sets.a]\ndocs = [\"x\"]\nlibrary = \"in a table\"\n")
             .unwrap();
-        set_library(&p, "/r").unwrap();
+        set_library(&p, Path::new("/r")).unwrap();
         let body = std::fs::read_to_string(&p).unwrap();
         assert!(body.starts_with("library = \"/r\"\n# mine"));
         assert!(body.contains("library = \"in a table\""));
@@ -213,7 +221,7 @@ mod tests {
     fn empty_library_line_is_replaced() {
         let (_dir, p) = tmp();
         std::fs::write(&p, "library = \"\"\ndefault_set = \"a\"\n").unwrap();
-        set_library(&p, "/r").unwrap();
+        set_library(&p, Path::new("/r")).unwrap();
         assert_eq!(std::fs::read_to_string(&p).unwrap(), "library = \"/r\"\ndefault_set = \"a\"\n");
     }
 }

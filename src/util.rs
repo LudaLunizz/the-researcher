@@ -105,24 +105,22 @@ pub(crate) fn xdg_override(_var: &str) -> Option<String> {
 }
 
 /// `os.path.expanduser` for `~` and `~/...` (not `~user`).
-pub(crate) fn expanduser(p: &str) -> String {
-    let home = || dirs::home_dir().map(|h| h.to_string_lossy().into_owned());
+pub(crate) fn expanduser(p: &str) -> PathBuf {
     if p == "~" {
-        return home().unwrap_or_else(|| p.to_string());
+        return dirs::home_dir().unwrap_or_else(|| PathBuf::from(p));
     }
     for sep in ["~/", "~\\"] {
         if let Some(rest) = p.strip_prefix(sep)
-            && let Some(h) = home()
+            && let Some(h) = dirs::home_dir()
         {
             return join(&h, rest);
         }
     }
-    p.to_string()
+    PathBuf::from(p)
 }
 
 /// `os.path.abspath`: absolute and lexically normalised (`.`, `..`, doubled separators).
-pub(crate) fn abspath(p: &str) -> String {
-    let path = Path::new(p);
+pub(crate) fn abspath(path: &Path) -> PathBuf {
     let full =
         if path.is_absolute() { path.to_path_buf() } else { std::env::current_dir().unwrap_or_default().join(path) };
     let mut out = PathBuf::new();
@@ -137,47 +135,45 @@ pub(crate) fn abspath(p: &str) -> String {
             other => out.push(other.as_os_str()),
         }
     }
-    out.to_string_lossy().into_owned()
+    out
 }
 
 /// A path for people to read: the home folder shown as `~`.
-pub(crate) fn tilde(p: &str) -> String {
+pub(crate) fn tilde(p: &Path) -> String {
+    let shown = p.to_string_lossy().into_owned();
     if let Some(home) = dirs::home_dir().map(|h| h.to_string_lossy().into_owned()).filter(|h| h.len() > 1) {
-        if p == home {
+        if shown == home {
             return "~".into();
         }
         for sep in ['/', std::path::MAIN_SEPARATOR] {
-            if let Some(rest) = p.strip_prefix(&format!("{home}{sep}")) {
+            if let Some(rest) = shown.strip_prefix(&format!("{home}{sep}")) {
                 return format!("~{sep}{rest}");
             }
         }
     }
-    p.to_string()
+    shown
 }
 
 /// `os.path.abspath(os.path.expanduser(p))`.
-pub(crate) fn user_path(p: &str) -> String {
+pub(crate) fn user_path(p: &str) -> PathBuf {
     abspath(&expanduser(p))
 }
 
-/// `os.path.join(a, b)` on strings: one separator between the parts.
-pub(crate) fn join(a: &str, b: &str) -> String {
-    if a.is_empty() || a.ends_with('/') || a.ends_with(std::path::MAIN_SEPARATOR) {
-        format!("{a}{b}")
-    } else {
-        format!("{a}{}{b}", std::path::MAIN_SEPARATOR)
-    }
+/// `os.path.join(a, b)` for a name or relative path `b`: a leading separator in `b` never makes
+/// the result leave `a` (`join("/out", "/x")` is `/out/x`, not `/x`).
+pub(crate) fn join(a: &Path, b: &str) -> PathBuf {
+    a.join(b.trim_start_matches(['/', std::path::MAIN_SEPARATOR]))
 }
 
-/// The folder part of a path string (`os.path.dirname`).
-pub(crate) fn dirname(p: &str) -> String {
-    Path::new(p).parent().map(|d| d.to_string_lossy().into_owned()).unwrap_or_default()
+/// The folder part of a path (`os.path.dirname`).
+pub(crate) fn dirname(p: &Path) -> PathBuf {
+    p.parent().map(Path::to_path_buf).unwrap_or_default()
 }
 
 /// Lower-case extension with its dot (`os.path.splitext(p)[1].lower()`), or "".
-pub(crate) fn ext_lower(p: &str) -> String {
-    let name = p.rsplit(['/', std::path::MAIN_SEPARATOR]).next().unwrap_or(p);
-    split_ext(name).1.to_lowercase()
+pub(crate) fn ext_lower(p: &Path) -> String {
+    let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    split_ext(&name).1.to_lowercase()
 }
 
 /// `os.path.splitext` of a file name: (stem, ".ext"); leading dots are not an extension.
@@ -194,11 +190,11 @@ pub(crate) fn split_ext(name: &str) -> (&str, &str) {
 ///
 /// # Errors
 /// The I/O error from writing the temporary file or renaming it over `path`.
-pub(crate) fn write_atomic(path: &str, data: &[u8]) -> io::Result<()> {
+pub(crate) fn write_atomic(path: &Path, data: &[u8]) -> io::Result<()> {
     // a symlinked file (dotfiles) stays a link: write where it points, and keep its permissions
-    let path = &fs::canonicalize(path).map_or_else(|_| path.to_string(), |p| p.to_string_lossy().into_owned());
+    let path = &fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
     let perms = fs::metadata(path).ok().map(|m| m.permissions());
-    let tmp = format!("{path}.{}.tmp", std::process::id());
+    let tmp = with_suffix(path, &format!(".{}.tmp", std::process::id()));
     {
         let mut f = fs::File::create(&tmp)?;
         if let Err(e) = f.write_all(data) {
@@ -217,11 +213,19 @@ pub(crate) fn write_atomic(path: &str, data: &[u8]) -> io::Result<()> {
     })
 }
 
+/// `path` with `suffix` appended to its last component (`a/b.json` + `.bad` = `a/b.json.bad`).
+pub(crate) fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
+    let mut os = path.as_os_str().to_os_string();
+    os.push(suffix);
+    PathBuf::from(os)
+}
+
 /// A state file that exists but does not parse is kept as `PATH.bad` before the next save
 /// overwrites it with an empty state.
-pub(crate) fn set_aside(path: &str) {
-    if fs::metadata(path).is_ok_and(|m| m.is_file()) && fs::rename(path, format!("{path}.bad")).is_ok() {
-        eprintln!("NOTE: {path} could not be read; kept as {path}.bad, starting empty");
+pub(crate) fn set_aside(path: &Path) {
+    let bad = with_suffix(path, ".bad");
+    if fs::metadata(path).is_ok_and(|m| m.is_file()) && fs::rename(path, &bad).is_ok() {
+        eprintln!("NOTE: {} could not be read; kept as {}, starting empty", path.display(), bad.display());
     }
 }
 
@@ -230,7 +234,7 @@ pub(crate) fn set_aside(path: &str) {
 ///
 /// # Errors
 /// The I/O error when the folder can not be made or its mode can not be set.
-pub(crate) fn private_dir(path: &str) -> io::Result<()> {
+pub(crate) fn private_dir(path: &Path) -> io::Result<()> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::DirBuilderExt;
@@ -245,7 +249,7 @@ pub(crate) fn private_dir(path: &str) -> io::Result<()> {
 /// The researcher's own folders (`<cache>/researcher`, `<data>/researcher`) hold text copies of
 /// private research and chats: an existing one that others could open is closed to 0700. Only a
 /// real folder is changed, never a link; one owned by someone else simply refuses.
-pub(crate) fn close_own_dir(path: &str) {
+pub(crate) fn close_own_dir(path: &Path) {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -262,7 +266,7 @@ pub(crate) fn close_own_dir(path: &str) {
 
 /// Whether `path` (followed through any links) lies inside `root` (also followed). A link in the
 /// library that points out of it is not read.
-pub(crate) fn inside(path: &str, root: &Path) -> bool {
+pub(crate) fn inside(path: &Path, root: &Path) -> bool {
     fs::canonicalize(path).is_ok_and(|p| p.starts_with(root))
 }
 
@@ -270,9 +274,9 @@ pub(crate) fn inside(path: &str, root: &Path) -> bool {
 ///
 /// # Errors
 /// The I/O error when the parent folder can not be made.
-pub(crate) fn make_parent(path: &str) -> io::Result<()> {
+pub(crate) fn make_parent(path: &Path) -> io::Result<()> {
     let d = dirname(path);
-    if d.is_empty() { Ok(()) } else { fs::create_dir_all(d) }
+    if d.as_os_str().is_empty() { Ok(()) } else { fs::create_dir_all(d) }
 }
 
 /// A copy of `v` with every object's keys in sorted order (Python's `sort_keys=True`).
@@ -360,11 +364,12 @@ pub(crate) fn shell_quote(s: &str) -> String {
 
 /// The line that goes to a folder and runs a command there: `cd DIR && CMD` for a Unix shell;
 /// on Windows `cd 'DIR'; CMD`, which works in PowerShell (5.1 has no `&&`) and in Git Bash.
-pub(crate) fn cd_then(dir: &str, cmd: &str) -> String {
+pub(crate) fn cd_then(dir: &Path, cmd: &str) -> String {
+    let dir = dir.to_string_lossy();
     if cfg!(windows) {
         format!("cd '{}'; {cmd}", dir.replace('\'', "''"))
     } else {
-        format!("cd {} && {cmd}", shell_quote(dir))
+        format!("cd {} && {cmd}", shell_quote(&dir))
     }
 }
 
@@ -415,13 +420,13 @@ mod tests {
     fn abspath_normalises() {
         #[cfg(unix)]
         {
-            assert_eq!(abspath("/a/./b//c/../d"), "/a/b/d");
-            assert_eq!(abspath("/.."), "/");
+            assert_eq!(abspath(Path::new("/a/./b//c/../d")), Path::new("/a/b/d"));
+            assert_eq!(abspath(Path::new("/..")), Path::new("/"));
         }
         #[cfg(windows)]
         {
-            assert_eq!(abspath(r"C:\a\.\b\\c\..\d"), r"C:\a\b\d");
-            assert_eq!(abspath(r"C:\.."), r"C:\");
+            assert_eq!(abspath(Path::new(r"C:\a\.\b\\c\..\d")), Path::new(r"C:\a\b\d"));
+            assert_eq!(abspath(Path::new(r"C:\..")), Path::new(r"C:\"));
         }
     }
 
@@ -434,9 +439,9 @@ mod tests {
     #[test]
     fn cd_then_per_platform() {
         if cfg!(windows) {
-            assert_eq!(cd_then(r"C:\my dir\it's", "claude"), r"cd 'C:\my dir\it''s'; claude");
+            assert_eq!(cd_then(Path::new(r"C:\my dir\it's"), "claude"), r"cd 'C:\my dir\it''s'; claude");
         } else {
-            assert_eq!(cd_then("/my dir", "claude"), "cd '/my dir' && claude");
+            assert_eq!(cd_then(Path::new("/my dir"), "claude"), "cd '/my dir' && claude");
         }
     }
 

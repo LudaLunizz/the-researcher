@@ -6,6 +6,7 @@ use crate::util::{self, py_strip};
 use regex::Regex;
 use serde_json::{Map, Value, json};
 use std::fs;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{LazyLock, Mutex};
@@ -93,7 +94,7 @@ pub(super) fn scan_opencode(
     reg: &mut Map<String, Value>,
     st: &Settings,
     idle_secs: f64,
-    reg_path: &str,
+    reg_path: &Path,
     in_opencode: bool,
     live_out: &mut Option<String>,
 ) -> usize {
@@ -121,8 +122,8 @@ pub(super) fn scan_opencode(
         None
     };
     *live_out = live.map(str::to_string); // an earlier scan from Claude Code may have registered it
-    let cache = util::join(&util::dirname(reg_path), "sessions-opencode");
-    let mut todo: Vec<(String, f64, String, String)> = Vec::new(); // id, mtime, directory, cache file
+    let cache = util::dirname(reg_path).join("sessions-opencode");
+    let mut todo: Vec<(String, f64, String, PathBuf)> = Vec::new(); // id, mtime, directory, cache file
     let mut added = 0;
     for v in &list {
         let Some(sid) = v.get("id").and_then(Value::as_str).filter(|i| OC_ID_RE.is_match(i)) else { continue };
@@ -130,7 +131,7 @@ pub(super) fn scan_opencode(
         if Some(sid) == live || now - mtime < idle_secs {
             continue;
         }
-        let path = util::join(&cache, &format!("{sid}.jsonl"));
+        let path = cache.join(format!("{sid}.jsonl"));
         if up_to_date(reg, sid, &path, mtime) && fs::metadata(&path).is_ok_and(|m| m.is_file()) {
             continue;
         }

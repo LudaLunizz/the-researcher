@@ -6,9 +6,10 @@ use crate::library::{self, ConfigError};
 use crate::util::{self, chars, py_strip};
 use serde_json::{Map, Value, json};
 use std::fs;
+use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-pub(super) fn load_registry(path: &str) -> Map<String, Value> {
+pub(super) fn load_registry(path: &Path) -> Map<String, Value> {
     let reg = library::load_choices(path);
     if reg.get("sessions").is_some_and(Value::is_object) {
         return reg;
@@ -24,13 +25,13 @@ pub(super) fn load_registry(path: &str) -> Map<String, Value> {
 
 /// Save the refreshed chat list before a command that only reads it. A failed write does not
 /// stop the command (the list is rebuilt from the transcripts next time) but is not silent.
-pub(super) fn save_registry_noted(path: &str, reg: &Map<String, Value>) {
+pub(super) fn save_registry_noted(path: &Path, reg: &Map<String, Value>) {
     if let Err(e) = save_registry(path, reg) {
-        eprintln!("NOTE: could not save the chat list {path}: {e}");
+        eprintln!("NOTE: could not save the chat list {}: {e}", path.display());
     }
 }
 
-pub(super) fn save_registry(path: &str, reg: &Map<String, Value>) -> std::io::Result<()> {
+pub(super) fn save_registry(path: &Path, reg: &Map<String, Value>) -> std::io::Result<()> {
     util::make_parent(path)?;
     util::write_atomic(path, util::json_indent1(&Value::Object(reg.clone())).as_bytes())
 }
@@ -54,7 +55,7 @@ pub(super) fn opt(v: Option<&str>) -> Value {
 pub(super) fn register(
     reg: &mut Map<String, Value>,
     sid: &str,
-    path: &str,
+    path: &Path,
     mtime: f64,
     proj: &str,
     source: Option<&str>,
@@ -84,7 +85,7 @@ pub(super) fn register(
     if s(&rec, "name_source") != Some("manual") {
         rec.insert("name".into(), Value::String(auto));
     }
-    rec.insert("file".into(), Value::String(path.to_string()));
+    rec.insert("file".into(), Value::String(path.to_string_lossy().into_owned()));
     rec.insert("mtime".into(), json!(mtime));
     rec.insert("project".into(), Value::String(proj.to_string()));
     rec.insert("cwd".into(), opt(info.cwd.as_deref()));
@@ -102,7 +103,7 @@ pub(super) fn register(
 
 /// The folders that hold project folders: `projects_dir`, then each of `extra_dirs` itself and
 /// every `<extra>/<name>/projects` in it (the layout of chats moved away on /clear).
-pub(super) fn project_bases(st: &Settings) -> Vec<String> {
+pub(super) fn project_bases(st: &Settings) -> Vec<PathBuf> {
     let mut out = vec![st.projects_dir.clone()];
     for x in &st.extra_dirs {
         out.push(x.clone());
@@ -111,7 +112,7 @@ pub(super) fn project_bases(st: &Settings) -> Vec<String> {
         subs.sort();
         subs.reverse(); // newest dated folder first, so its copy of a chat wins
         for d in subs {
-            let p = util::join(&util::join(x, &d), "projects");
+            let p = x.join(&d).join("projects");
             if fs::metadata(&p).is_ok_and(|m| m.is_dir()) {
                 out.push(p);
             }
@@ -121,10 +122,10 @@ pub(super) fn project_bases(st: &Settings) -> Vec<String> {
 }
 
 /// True when the registry already holds this version of the session's transcript.
-pub(super) fn up_to_date(reg: &Map<String, Value>, sid: &str, path: &str, mtime: f64) -> bool {
+pub(super) fn up_to_date(reg: &Map<String, Value>, sid: &str, path: &Path, mtime: f64) -> bool {
     sessions(reg).get(sid).and_then(Value::as_object).is_some_and(|r| {
         r.get("mtime").and_then(Value::as_f64) == Some(mtime)
-            && s(r, "file") == Some(path)
+            && s(r, "file") == Some(&*path.to_string_lossy())
             && r.contains_key("first")
             && r.contains_key("chars")
     })
@@ -139,7 +140,7 @@ pub(super) fn scan_sessions(
     st: &Settings,
     idle_secs: f64,
     skip: &str,
-    reg_path: &str,
+    reg_path: &Path,
     in_opencode: bool,
     live_out: &mut Option<String>,
 ) -> usize {
@@ -151,7 +152,7 @@ pub(super) fn scan_sessions(
         let mut projects: Vec<String> = rd.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
         projects.sort();
         for proj in projects {
-            let pdir = util::join(&base, &proj);
+            let pdir = base.join(&proj);
             let Ok(rd) = fs::read_dir(&pdir) else { continue };
             let mut files: Vec<String> = rd.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
             files.sort();
@@ -160,7 +161,7 @@ pub(super) fn scan_sessions(
                 if !SESSION_ID_RE.is_match(sid) || sid == skip || !seen.insert(sid.to_string()) {
                     continue; // the first copy wins: projects_dir before extra_dirs
                 }
-                let path = util::join(&pdir, &f);
+                let path = pdir.join(&f);
                 let Ok(meta) = fs::metadata(&path) else { continue };
                 let mtime = util::mtime_secs(&meta);
                 if now - mtime < idle_secs {
@@ -228,7 +229,7 @@ pub(super) fn reset_name(reg: &mut Map<String, Value>, sid: &str) {
     let Some(rec) = sessions_mut(reg).get_mut(sid).and_then(Value::as_object_mut) else { return };
     rec.insert("name_source".into(), "auto".into());
     let get = |k: &str| rec.get(k).and_then(Value::as_str).unwrap_or("").to_string();
-    let (file, proj, source) = (get("file"), get("project"), get("source"));
+    let (file, proj, source) = (PathBuf::from(get("file")), get("project"), get("source"));
     let mtime = rec.get("mtime").and_then(Value::as_f64).unwrap_or(0.0);
     let entries = read_transcript(&file);
     if entries.is_empty() {

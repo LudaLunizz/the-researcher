@@ -14,6 +14,7 @@ use regex::Regex;
 use serde_json::{Map, Value, json};
 use std::collections::BTreeSet;
 use std::fs;
+use std::path::Path;
 use std::sync::LazyLock;
 
 /// A preset name: lowercase letters, digits, `.`, `_`, `-` (like a set name).
@@ -60,7 +61,7 @@ pub(super) fn chat_label(sid: &str, rec: &Value) -> String {
 /// The heading a chat sits under: its project folder (~ for the home folder).
 pub(super) fn chat_folder(rec: &Value) -> String {
     match rec.get("cwd").and_then(Value::as_str).filter(|c| !c.is_empty()) {
-        Some(c) => util::tilde(c),
+        Some(c) => util::tilde(Path::new(c)),
         None => rec.get("project").and_then(Value::as_str).unwrap_or("").to_string(),
     }
 }
@@ -155,11 +156,11 @@ pub(crate) struct ContextArgs<'a> {
     pub names: &'a [String],
     pub setup: bool,
     pub list: bool,
-    pub reg_path: &'a str,
-    pub presets_path: &'a str,
-    pub out_dir: &'a str,
-    pub cfg_path: &'a str,
-    pub ui_path: &'a str,
+    pub reg_path: &'a Path,
+    pub presets_path: &'a Path,
+    pub out_dir: &'a Path,
+    pub cfg_path: &'a Path,
+    pub ui_path: &'a Path,
 }
 
 pub(super) fn chat_chars(rec: &Value) -> u64 {
@@ -169,7 +170,7 @@ pub(super) fn chat_chars(rec: &Value) -> u64 {
 /// Log a chat load (and send it when sharing is on). Returns the sharing note, if any.
 pub(super) fn usage_of_chats(
     cfg: &Config,
-    cfg_path: &str,
+    cfg_path: &Path,
     loaded: &[(usize, u64)],
     lib: (usize, usize),
 ) -> Option<&'static str> {
@@ -235,14 +236,17 @@ pub(crate) fn prep(cfg: &Config, a: &ContextArgs, secondary: bool) -> Result<Cha
     let mut live = None; // inside opencode: the opencode chat that runs this
     scan_sessions(&mut reg, &st, 0.0, &me, a.reg_path, std::env::var_os("OPENCODE").is_some(), &mut live);
     if let Err(e) = save_registry(a.reg_path, &reg) {
-        say(format!("could not save the session registry to {}: {e}", a.reg_path));
+        say(format!("could not save the session registry to {}: {e}", a.reg_path.display()));
     }
     let catalog = chat_catalog(&reg, &[&me, live.as_deref().unwrap_or("")]);
     if catalog.is_empty() {
         if st.opencode {
-            say(format!("NO CHATS: no earlier Claude Code ({}) or opencode chats; nothing loaded", st.projects_dir));
+            say(format!(
+                "NO CHATS: no earlier Claude Code ({}) or opencode chats; nothing loaded",
+                st.projects_dir.display()
+            ));
         } else {
-            say(format!("NO CHATS: no earlier Claude Code chats in {}; nothing loaded", st.projects_dir));
+            say(format!("NO CHATS: no earlier Claude Code chats in {}; nothing loaded", st.projects_dir.display()));
         }
         return Err(util::Exit(0));
     }
@@ -258,7 +262,7 @@ pub(crate) fn prep(cfg: &Config, a: &ContextArgs, secondary: bool) -> Result<Cha
 /// The popup tab of the chats.
 /// `setup`: the preset window, which shows the saved ticks; a load window always opens on All
 /// with nothing ticked and every chat in view (the grouping is remembered).
-pub(crate) fn tab(c: &Chats, ui_path: &str, setup: bool) -> popup::Tab {
+pub(crate) fn tab(c: &Chats, ui_path: &Path, setup: bool) -> popup::Tab {
     let (chip, by_time) = crate::state::ui(ui_path, true);
     let chip = if setup { chip } else { crate::bands::Chip::All };
     let mut look = popup::Look { chats: true, chip, by_time, start_empty: !setup, ..popup::Look::default() };
@@ -357,7 +361,7 @@ pub(crate) fn finish(c: Chats, cfg: &Config, a: &ContextArgs, picks: Option<popu
             // a load window always opens on All: only the setup window changes the saved chip
             let chip = if a.setup { t.chip } else { crate::state::ui(a.ui_path, true).0 };
             if let Err(e) = crate::state::save_ui(a.ui_path, true, chip, t.by_time) {
-                println!("could not save the window settings to {}: {e}", a.ui_path);
+                println!("could not save the window settings to {}: {e}", a.ui_path.display());
             }
             if !t.marks.is_empty() {
                 match marks::apply(&marks::path_near(a.reg_path), &t.marks) {
@@ -368,7 +372,7 @@ pub(crate) fn finish(c: Chats, cfg: &Config, a: &ContextArgs, picks: Option<popu
                             println!("{} {what}", if *on { "MARKED" } else { "UNMARKED" });
                         }
                     }
-                    Err(e) => println!("could not save the marks to {}: {e}", marks::path_near(a.reg_path)),
+                    Err(e) => println!("could not save the marks to {}: {e}", marks::path_near(a.reg_path).display()),
                 }
             }
             if !t.renames.is_empty() {
@@ -380,7 +384,7 @@ pub(crate) fn finish(c: Chats, cfg: &Config, a: &ContextArgs, picks: Option<popu
                     println!("RENAMED {}", chat_label(sid, &sessions(&reg)[sid]));
                 }
                 if let Err(e) = save_registry(a.reg_path, &fresh) {
-                    println!("could not save the session registry to {}: {e}", a.reg_path);
+                    println!("could not save the session registry to {}: {e}", a.reg_path.display());
                 }
             }
             t.picks
@@ -413,7 +417,7 @@ pub(crate) fn finish(c: Chats, cfg: &Config, a: &ContextArgs, picks: Option<popu
     };
     let saved_any = save_presets(&mut presets, &picks, &catalog, a.setup, &away);
     if saved_any && let Err(e) = library::save_choices(a.presets_path, &presets) {
-        println!("could not save the presets to {}: {e}", a.presets_path);
+        println!("could not save the presets to {}: {e}", a.presets_path.display());
     }
     if a.setup {
         println!("setup only: nothing loaded");
@@ -427,14 +431,14 @@ pub(crate) fn finish(c: Chats, cfg: &Config, a: &ContextArgs, picks: Option<popu
     for sid in catalog.iter().filter(|d| chosen.contains(d)) {
         let rec = &map[sid];
         let file = rec.get("file").and_then(Value::as_str).unwrap_or("").to_string();
-        let text = session_text(sid, rec, &read_transcript(&file));
+        let text = session_text(sid, rec, &read_transcript(Path::new(&file)));
         labels.push(chat_label(sid, rec));
         docs.push((format!("sessions/{sid}"), file, text));
     }
     let written = match write_outputs(a.out_dir, &docs) {
         Ok(w) => w,
         Err(e) => {
-            println!("SESSION ERROR: could not write to {}: {e}", a.out_dir);
+            println!("SESSION ERROR: could not write to {}: {e}", a.out_dir.display());
             return 8;
         }
     };
@@ -445,7 +449,7 @@ pub(crate) fn finish(c: Chats, cfg: &Config, a: &ContextArgs, picks: Option<popu
         total += n;
         loaded.push((n, fs::metadata(file).map_or(0, |m| m.len())));
         println!("CHAT {label}");
-        println!("{n:>7} chars  {path}");
+        println!("{n:>7} chars  {}", path.display());
     }
     for sid in gone {
         println!("MISSING  chat {sid} (its transcript is gone)");

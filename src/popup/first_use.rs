@@ -4,12 +4,13 @@
 use super::{PopupError, Shot, remaining, run, shot_taken};
 use crate::util;
 use eframe::egui::{self, Color32, RichText};
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 /// What the first-use window gives back.
 pub(crate) enum FirstUse {
-    Folder(String),
+    Folder(PathBuf),
     Cancelled,
     Timeout,
 }
@@ -39,8 +40,8 @@ impl FolderApp {
         let full = util::user_path(util::py_strip(&self.path));
         if util::py_strip(&self.path).is_empty() {
             self.error = Some("Type a folder or choose one.".into());
-        } else if std::path::Path::new(&full).exists() && !std::path::Path::new(&full).is_dir() {
-            self.error = Some(format!("{full} is a file, not a folder."));
+        } else if full.exists() && !full.is_dir() {
+            self.error = Some(format!("{} is a file, not a folder.", full.display()));
         } else {
             self.finish(ctx, FirstUse::Folder(full));
         }
@@ -96,7 +97,7 @@ impl eframe::App for FolderApp {
                         dialog = dialog.set_directory(dir);
                     }
                     if let Some(dir) = dialog.pick_folder() {
-                        self.path = util::tilde(&dir.to_string_lossy());
+                        self.path = util::tilde(&dir);
                         self.error = None;
                     }
                 }
@@ -140,7 +141,7 @@ impl eframe::App for FolderApp {
 ///
 /// # Errors
 /// [`PopupError`] when there is no display or the window can not start.
-pub(crate) fn first_use(default: &str, config: &str) -> Result<FirstUse, PopupError> {
+pub(crate) fn first_use(default: &Path, config: &Path) -> Result<FirstUse, PopupError> {
     let result = Arc::new(Mutex::new(None));
     let app = FolderApp {
         path: util::tilde(default),
