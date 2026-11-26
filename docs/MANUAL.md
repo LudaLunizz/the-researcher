@@ -1,6 +1,6 @@
 # The Researcher: user manual
 
-Version 0.7.15. This manual is for using the program day to day. The [README](../README.md) has the measurements, the install steps for opencode and Windows, and the reasons behind the design ("Why it is built this way").
+Version 0.7.16. This manual is for using the program day to day. The [README](../README.md) has the measurements, the install steps for opencode and Windows, and the reasons behind the design ("Why it is built this way").
 
 **Contents**
 
