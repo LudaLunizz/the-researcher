@@ -8,23 +8,23 @@ use std::path::{Component, Path, PathBuf};
 
 use serde_json::{Map, Value};
 
-/// Python's `str.isspace()` for one character: Unicode White_Space plus \x1c-\x1f.
-pub fn py_space(c: char) -> bool {
+/// Python's `str.isspace()` for one character: Unicode `White_Space` plus \x1c-\x1f.
+pub(crate) fn py_space(c: char) -> bool {
     c.is_whitespace() || ('\u{1c}'..='\u{1f}').contains(&c)
 }
 
 /// `str.strip()`.
-pub fn py_strip(s: &str) -> &str {
+pub(crate) fn py_strip(s: &str) -> &str {
     s.trim_matches(py_space)
 }
 
 /// `str.rstrip()`.
-pub fn py_rstrip(s: &str) -> &str {
+pub(crate) fn py_rstrip(s: &str) -> &str {
     s.trim_end_matches(py_space)
 }
 
 /// `str.splitlines()` (no line ends kept, no empty last item after a final break).
-pub fn py_splitlines(s: &str) -> Vec<&str> {
+pub(crate) fn py_splitlines(s: &str) -> Vec<&str> {
     let mut out = Vec::new();
     let mut start = 0;
     let mut it = s.char_indices().peekable();
@@ -52,20 +52,28 @@ pub fn py_splitlines(s: &str) -> Vec<&str> {
 }
 
 /// Number of characters (Python `len()` of a str).
-pub fn chars(s: &str) -> usize {
+pub(crate) fn chars(s: &str) -> usize {
     s.chars().count()
 }
 
 /// The first `n` characters of `s`.
-pub fn take_chars(s: &str, n: usize) -> &str {
+pub(crate) fn take_chars(s: &str, n: usize) -> &str {
     match s.char_indices().nth(n) {
         Some((i, _)) => &s[..i],
         None => s,
     }
 }
 
+/// A regex from a pattern that is known to be valid (a literal in the source, or a
+/// `regex::escape`d string); a bad pattern is a bug in this program, not bad input.
+#[expect(clippy::expect_used, reason = "the pattern is fixed in the source or escaped, so it always compiles")]
+pub(crate) fn regex(pattern: &str) -> regex::Regex {
+    regex::Regex::new(pattern).expect("static pattern is valid")
+}
+
 /// The last `n` characters of `s`.
-pub fn last_chars(s: &str, n: usize) -> &str {
+#[expect(clippy::expect_used, reason = "`total - n` is below the character count, so the index exists")]
+pub(crate) fn last_chars(s: &str, n: usize) -> &str {
     let total = chars(s);
     if n >= total {
         return s;
@@ -75,7 +83,7 @@ pub fn last_chars(s: &str, n: usize) -> &str {
 }
 
 /// Universal newlines, as Python's text mode reads a file: \r\n and \r become \n.
-pub fn universal_newlines(s: &str) -> String {
+pub(crate) fn universal_newlines(s: &str) -> String {
     if s.contains('\r') { s.replace("\r\n", "\n").replace('\r', "\n") } else { s.to_string() }
 }
 
@@ -87,12 +95,12 @@ pub fn xdg_override(var: &str) -> Option<String> {
 }
 
 #[cfg(not(windows))]
-pub fn xdg_override(_var: &str) -> Option<String> {
+pub(crate) fn xdg_override(_var: &str) -> Option<String> {
     None
 }
 
 /// `os.path.expanduser` for `~` and `~/...` (not `~user`).
-pub fn expanduser(p: &str) -> String {
+pub(crate) fn expanduser(p: &str) -> String {
     let home = || dirs::home_dir().map(|h| h.to_string_lossy().into_owned());
     if p == "~" {
         return home().unwrap_or_else(|| p.to_string());
@@ -108,7 +116,7 @@ pub fn expanduser(p: &str) -> String {
 }
 
 /// `os.path.abspath`: absolute and lexically normalised (`.`, `..`, doubled separators).
-pub fn abspath(p: &str) -> String {
+pub(crate) fn abspath(p: &str) -> String {
     let path = Path::new(p);
     let full =
         if path.is_absolute() { path.to_path_buf() } else { std::env::current_dir().unwrap_or_default().join(path) };
@@ -128,7 +136,7 @@ pub fn abspath(p: &str) -> String {
 }
 
 /// A path for people to read: the home folder shown as `~`.
-pub fn tilde(p: &str) -> String {
+pub(crate) fn tilde(p: &str) -> String {
     if let Some(home) = dirs::home_dir().map(|h| h.to_string_lossy().into_owned()).filter(|h| h.len() > 1) {
         if p == home {
             return "~".into();
@@ -143,12 +151,12 @@ pub fn tilde(p: &str) -> String {
 }
 
 /// `os.path.abspath(os.path.expanduser(p))`.
-pub fn user_path(p: &str) -> String {
+pub(crate) fn user_path(p: &str) -> String {
     abspath(&expanduser(p))
 }
 
 /// `os.path.join(a, b)` on strings: one separator between the parts.
-pub fn join(a: &str, b: &str) -> String {
+pub(crate) fn join(a: &str, b: &str) -> String {
     if a.is_empty() || a.ends_with('/') || a.ends_with(std::path::MAIN_SEPARATOR) {
         format!("{a}{b}")
     } else {
@@ -157,18 +165,18 @@ pub fn join(a: &str, b: &str) -> String {
 }
 
 /// The folder part of a path string (`os.path.dirname`).
-pub fn dirname(p: &str) -> String {
+pub(crate) fn dirname(p: &str) -> String {
     Path::new(p).parent().map(|d| d.to_string_lossy().into_owned()).unwrap_or_default()
 }
 
 /// Lower-case extension with its dot (`os.path.splitext(p)[1].lower()`), or "".
-pub fn ext_lower(p: &str) -> String {
+pub(crate) fn ext_lower(p: &str) -> String {
     let name = p.rsplit(['/', std::path::MAIN_SEPARATOR]).next().unwrap_or(p);
     split_ext(name).1.to_lowercase()
 }
 
 /// `os.path.splitext` of a file name: (stem, ".ext"); leading dots are not an extension.
-pub fn split_ext(name: &str) -> (&str, &str) {
+pub(crate) fn split_ext(name: &str) -> (&str, &str) {
     let lead = name.len() - name.trim_start_matches('.').len();
     match name[lead..].rfind('.') {
         Some(i) => (&name[..lead + i], &name[lead + i..]),
@@ -178,7 +186,7 @@ pub fn split_ext(name: &str) -> (&str, &str) {
 
 /// Write a file through a temporary name and a rename, so a reader never sees half of it. The
 /// temporary name holds the process id: two runs at once never write into the same one.
-pub fn write_atomic(path: &str, data: &[u8]) -> io::Result<()> {
+pub(crate) fn write_atomic(path: &str, data: &[u8]) -> io::Result<()> {
     // a symlinked file (dotfiles) stays a link: write where it points, and keep its permissions
     let path = &fs::canonicalize(path).map_or_else(|_| path.to_string(), |p| p.to_string_lossy().into_owned());
     let perms = fs::metadata(path).ok().map(|m| m.permissions());
@@ -203,7 +211,7 @@ pub fn write_atomic(path: &str, data: &[u8]) -> io::Result<()> {
 
 /// A state file that exists but does not parse is kept as `PATH.bad` before the next save
 /// overwrites it with an empty state.
-pub fn set_aside(path: &str) {
+pub(crate) fn set_aside(path: &str) {
     if fs::metadata(path).is_ok_and(|m| m.is_file()) && fs::rename(path, format!("{path}.bad")).is_ok() {
         eprintln!("NOTE: {path} could not be read; kept as {path}.bad, starting empty");
     }
@@ -211,7 +219,7 @@ pub fn set_aside(path: &str) {
 
 /// A folder only this user can open (0700 on Unix), made with its missing parents. A folder that
 /// already exists keeps its permissions: it may be one the user picked (`--out`, `text_dir`).
-pub fn private_dir(path: &str) -> io::Result<()> {
+pub(crate) fn private_dir(path: &str) -> io::Result<()> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::DirBuilderExt;
@@ -226,7 +234,7 @@ pub fn private_dir(path: &str) -> io::Result<()> {
 /// The researcher's own folders (`<cache>/researcher`, `<data>/researcher`) hold text copies of
 /// private research and chats: an existing one that others could open is closed to 0700. Only a
 /// real folder is changed, never a link; one owned by someone else simply refuses.
-pub fn close_own_dir(path: &str) {
+pub(crate) fn close_own_dir(path: &str) {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -243,18 +251,18 @@ pub fn close_own_dir(path: &str) {
 
 /// Whether `path` (followed through any links) lies inside `root` (also followed). A link in the
 /// library that points out of it is not read.
-pub fn inside(path: &str, root: &Path) -> bool {
+pub(crate) fn inside(path: &str, root: &Path) -> bool {
     fs::canonicalize(path).is_ok_and(|p| p.starts_with(root))
 }
 
 /// `os.makedirs(dirname(path), exist_ok=True)`.
-pub fn make_parent(path: &str) -> io::Result<()> {
+pub(crate) fn make_parent(path: &str) -> io::Result<()> {
     let d = dirname(path);
     if d.is_empty() { Ok(()) } else { fs::create_dir_all(d) }
 }
 
 /// A copy of `v` with every object's keys in sorted order (Python's `sort_keys=True`).
-pub fn sorted(v: &Value) -> Value {
+pub(crate) fn sorted(v: &Value) -> Value {
     match v {
         Value::Object(m) => {
             let mut keys: Vec<&String> = m.keys().collect();
@@ -271,7 +279,8 @@ pub fn sorted(v: &Value) -> Value {
 }
 
 /// JSON with a one-space indent, like Python's `json.dump(..., indent=1)`.
-pub fn json_indent1(v: &Value) -> String {
+#[expect(clippy::expect_used, reason = "a JSON value always serialises, and serde_json writes UTF-8")]
+pub(crate) fn json_indent1(v: &Value) -> String {
     let mut buf = Vec::new();
     let fmt = serde_json::ser::PrettyFormatter::with_indent(b" ");
     let mut ser = serde_json::Serializer::with_formatter(&mut buf, fmt);
@@ -280,7 +289,7 @@ pub fn json_indent1(v: &Value) -> String {
 }
 
 /// Python truthiness of a JSON value (`if x:`).
-pub fn truthy_json(v: Option<&Value>) -> bool {
+pub(crate) fn truthy_json(v: Option<&Value>) -> bool {
     match v {
         None | Some(Value::Null) => false,
         Some(Value::Bool(b)) => *b,
@@ -292,7 +301,7 @@ pub fn truthy_json(v: Option<&Value>) -> bool {
 }
 
 /// Python truthiness of a TOML value.
-pub fn truthy_toml(v: Option<&toml::Value>) -> bool {
+pub(crate) fn truthy_toml(v: Option<&toml::Value>) -> bool {
     match v {
         None => false,
         Some(toml::Value::Boolean(b)) => *b,
@@ -306,7 +315,7 @@ pub fn truthy_toml(v: Option<&toml::Value>) -> bool {
 }
 
 /// Modification time in nanoseconds since the epoch (`st_mtime_ns`).
-pub fn mtime_ns(meta: &fs::Metadata) -> i64 {
+pub(crate) fn mtime_ns(meta: &fs::Metadata) -> i64 {
     use std::time::UNIX_EPOCH;
     match meta.modified() {
         Ok(t) => match t.duration_since(UNIX_EPOCH) {
@@ -318,14 +327,14 @@ pub fn mtime_ns(meta: &fs::Metadata) -> i64 {
 }
 
 /// Modification time in seconds as a float (`os.path.getmtime`).
-pub fn mtime_secs(meta: &fs::Metadata) -> f64 {
+pub(crate) fn mtime_secs(meta: &fs::Metadata) -> f64 {
     let ns = mtime_ns(meta);
     let (sec, nsec) = (ns.div_euclid(1_000_000_000), ns.rem_euclid(1_000_000_000));
     sec as f64 + nsec as f64 * 1e-9
 }
 
 /// `shlex.quote`.
-pub fn shell_quote(s: &str) -> String {
+pub(crate) fn shell_quote(s: &str) -> String {
     if s.is_empty() {
         return "''".to_string();
     }
@@ -337,7 +346,7 @@ pub fn shell_quote(s: &str) -> String {
 
 /// The line that goes to a folder and runs a command there: `cd DIR && CMD` for a Unix shell;
 /// on Windows `cd 'DIR'; CMD`, which works in PowerShell (5.1 has no `&&`) and in Git Bash.
-pub fn cd_then(dir: &str, cmd: &str) -> String {
+pub(crate) fn cd_then(dir: &str, cmd: &str) -> String {
     if cfg!(windows) {
         format!("cd '{}'; {cmd}", dir.replace('\'', "''"))
     } else {
@@ -348,7 +357,7 @@ pub fn cd_then(dir: &str, cmd: &str) -> String {
 /// The program to start for `cmd`. On Windows a bare name is looked up on PATH with the PATHEXT
 /// endings (.exe, .cmd, ...), because npm installs tools such as opencode as `opencode.cmd` and
 /// `Command::new` only tries `.exe`. Elsewhere, or when nothing is found, `cmd` itself.
-pub fn program(cmd: &str) -> String {
+pub(crate) fn program(cmd: &str) -> String {
     if !cfg!(windows) || cmd.contains(['/', '\\']) || !split_ext(cmd).1.is_empty() {
         return cmd.to_string();
     }

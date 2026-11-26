@@ -49,13 +49,17 @@ pub const EXIT_NAME: i32 = 10;
     version,
     about = "A research and context loader for AI agents: load saved research and past chats into an agent session."
 )]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each flag is an independent on/off option of the window or the command line"
+)]
 struct Args {
     #[arg(value_name = "SET")]
     sets: Vec<String>,
     /// change saved defaults, load nothing
     #[arg(long)]
     setup: bool,
-    /// use the saved defaults, ask nothing (same as RESEARCHER_NO_POPUP=1)
+    /// use the saved defaults, ask nothing (same as `RESEARCHER_NO_POPUP=1`)
     #[arg(long)]
     no_popup: bool,
     /// list sets and saved defaults
@@ -104,7 +108,7 @@ struct Args {
     /// config.toml path (default: <config dir>/researcher/config.toml)
     #[arg(long)]
     config: Option<String>,
-    /// library folder (overrides config and RESEARCHER_LIBRARY)
+    /// library folder (overrides config and `RESEARCHER_LIBRARY`)
     #[arg(long)]
     library: Option<String>,
     /// make or refresh the plain-text copy of the whole library, load nothing
@@ -132,7 +136,7 @@ struct Args {
     /// with --usage-send: print what would be sent, send nothing
     #[arg(long, requires = "usage_send")]
     dry_run: bool,
-    /// the researcher's text folder (default <data dir>/researcher/text, or text_dir in the
+    /// the researcher's text folder (default <data dir>/researcher/text, or `text_dir` in the
     /// config); session loads go to <cache dir>/researcher
     #[arg(long)]
     out: Option<String>,
@@ -206,7 +210,7 @@ fn init_config(path: &str, library: &str) -> i32 {
     }
     let escaped = library.replace('\\', "\\\\").replace('"', "\\\"");
     let res = util::make_parent(path)
-        .and_then(|_| util::write_atomic(path, STARTER.replace("{library}", &escaped).as_bytes()));
+        .and_then(|()| util::write_atomic(path, STARTER.replace("{library}", &escaped).as_bytes()));
     match res {
         Ok(()) => {
             println!("wrote {path}");
@@ -251,7 +255,11 @@ fn first_use(cfg_path: &str) -> i32 {
             let _ = std::io::stdout().flush();
             let me = std::env::current_exe();
             let status = me.and_then(|exe| {
-                Command::new(exe).args(std::env::args_os().skip(1)).env("RESEARCHER_FIRST_USE_DONE", "1").status()
+                Command::new(exe)
+                    .args(std::env::args_os().skip(1))
+                    .env("RESEARCHER_FIRST_USE_DONE", "1")
+                    .env("RESEARCHER_DEADLINE", popup::deadline_secs().to_string())
+                    .status()
             });
             match status {
                 Ok(st) => st.code().unwrap_or(1),
@@ -272,7 +280,7 @@ fn set_library(cfg_path: &str, dir: &str) -> Result<(), String> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => STARTER.replace("library = \"{library}\"", &line),
         Err(e) => return Err(e.to_string()),
         Ok(old) => {
-            let re = regex::Regex::new(r"(?m)^[ \t]*library[ \t]*=.*$").expect("valid");
+            let re = util::regex(r"(?m)^[ \t]*library[ \t]*=.*$");
             let top_level = old.parse::<library::Config>().is_ok_and(|c| c.contains_key("library"));
             if top_level && re.is_match(&old) {
                 re.replace(&old, regex::NoExpand(&line)).into_owned()
@@ -309,7 +317,7 @@ fn set_usage(cfg_path: &str, key: &str, value: &str, check: impl Fn(&library::Co
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => format!("[usage]\n{line}\n"),
         Err(e) => return Err(e.to_string()),
         Ok(old) => {
-            let header = regex::Regex::new(r"(?m)^[ \t]*\[usage\][ \t]*(#[^\r\n]*)?\r?$").expect("valid");
+            let header = util::regex(r"(?m)^[ \t]*\[usage\][ \t]*(#[^\r\n]*)?\r?$");
             match header.find(&old) {
                 // no [usage] table yet: a new one at the end, after a blank line
                 None if old.trim().is_empty() => format!("[usage]\n{line}\n"),
@@ -318,9 +326,9 @@ fn set_usage(cfg_path: &str, key: &str, value: &str, check: impl Fn(&library::Co
                 }
                 Some(h) => {
                     let start = old[h.end()..].find('\n').map_or(old.len(), |i| h.end() + i + 1);
-                    let next = regex::Regex::new(r"(?m)^[ \t]*\[").expect("valid");
+                    let next = util::regex(r"(?m)^[ \t]*\[");
                     let end = next.find(&old[start..]).map_or(old.len(), |m| start + m.start());
-                    let key = regex::Regex::new(&format!(r"(?m)^[ \t]*{key}[ \t]*=.*$")).expect("valid");
+                    let key = util::regex(&format!(r"(?m)^[ \t]*{}[ \t]*=.*$", regex::escape(key)));
                     let section = &old[start..end];
                     let section = if key.is_match(section) {
                         key.replace(section, regex::NoExpand(&line)).into_owned()
@@ -378,15 +386,15 @@ fn usage_send(cfg: &toml::Table, dry_run: bool) -> i32 {
             } else {
                 String::new()
             };
-            println!("SENT: {} records to {url} ({} new there{refused})", d.sent, d.new);
+            println!("SENT: {} records to {url} ({} new there{refused})", d.taken, d.new);
             usage::mark_sent_now();
             0
         }
         Err((d, why)) => {
             println!(
                 "SEND FAILED: {why}; {} records sent before that, {} stay queued for the next try",
-                d.sent,
-                recs.len() - d.sent - d.refused
+                d.taken,
+                recs.len() - d.taken - d.refused
             );
             1
         }
@@ -397,11 +405,11 @@ fn main() -> ExitCode {
     // the popup deadline counts from the start, before any scan: the skill's 600 s limit does too
     let _ = popup::remaining();
     let args = Args::parse();
-    let code = run(args);
+    let code = run(&args);
     ExitCode::from(code.clamp(0, 255) as u8)
 }
 
-fn run(args: Args) -> i32 {
+fn run(args: &Args) -> i32 {
     if let Some(pdf) = &args.pdf_text {
         return text::pdf_text_main(pdf);
     }
@@ -545,13 +553,13 @@ fn run(args: Args) -> i32 {
             }
         };
         let out = args.out.clone().unwrap_or_else(cache_home);
-        return sessions::main(action, &cfg, &cfg_path, &util::join(&cfg_dir, "sessions.json"), &out);
+        return sessions::main(&action, &cfg, &cfg_path, &util::join(&cfg_dir, "sessions.json"), &out);
     }
 
     if let Some(name) = &args.profile {
-        return load_profile(&args, name, &cfg_path, &state_path);
+        return load_profile(args, name, &cfg_path, &state_path);
     }
-    load_both(&args, &cfg_path, &state_path)
+    load_both(args, &cfg_path, &state_path)
 }
 
 /// The research side of a load, ready for the popup.
@@ -570,7 +578,7 @@ struct Research {
 }
 
 /// Find the research for `researcher SET ...` (or, as the second tab, the config's
-/// default_set). Err(code) = stop with that exit code (the message is printed, unless
+/// `default_set`). Err(code) = stop with that exit code (the message is printed, unless
 /// secondary).
 fn research_prep(args: &Args, cfg_path: &str, state_path: &str, secondary: bool) -> Result<Research, i32> {
     let say = |m: String| {
@@ -714,16 +722,16 @@ fn research_prep(args: &Args, cfg_path: &str, state_path: &str, secondary: bool)
             missing.push(format!("UNREADABLE  {} ({})", paths[d], texts.error(d)));
         }
     }
-    let mut secs = library::sections_for(&names, &sets, &conf, &mut texts, args.setup && !secondary);
+    let mut sections = library::sections_for(&names, &sets, &conf, &mut texts, args.setup && !secondary);
     if secondary {
-        for s in &mut secs {
+        for s in &mut sections {
             s.remember = false; // a second tab never saves a preset unless the user asks
             if s.first {
                 s.ticked.clear(); // nor loads a whole set nobody chose yet
             }
         }
     }
-    Ok(Research { cfg, paths, conf, names, sets, texts, alldocs, missing, secs, secondary })
+    Ok(Research { cfg, paths, conf, names, sets, texts, alldocs, missing, secs: sections, secondary })
 }
 
 /// The popup tab of the research.
@@ -877,7 +885,7 @@ fn research_finish(
 
 /// A load: research (`researcher SET ...`) or chats (`--context PRESET ...`) in one window with
 /// a tab for each. The command's own side is ready when the window opens; the other tab (the
-/// preset `default`, or the config's default_set) is only listed, and loads when the user clicks
+/// preset `default`, or the config's `default_set`) is only listed, and loads when the user clicks
 /// it, so a load never waits for a scan nobody asked for. Without a window only the own side
 /// loads. The tab the window opens on prints first.
 fn load_both(args: &Args, cfg_path: &str, state_path: &str) -> i32 {
@@ -1160,14 +1168,15 @@ fn load_profile(args: &Args, name: &str, cfg_path: &str, state_path: &str) -> i3
     let wanted = args.sets.first().map(|p| p.trim().to_lowercase());
     let selected = match &wanted {
         None => None,
-        Some(w) => match presets.iter().position(|(p, _)| p == w) {
-            Some(i) => Some(i),
-            None => {
+        Some(w) => {
+            if let Some(i) = presets.iter().position(|(p, _)| p == w) {
+                Some(i)
+            } else {
                 let known: Vec<&str> = presets.iter().map(|(p, _)| p.as_str()).collect();
                 println!("unknown preset {w} for profile {name}; known: {}", known.join(", "));
                 return EXIT_NAME;
             }
-        },
+        }
     };
     let files = root.as_deref().map(|r| code::scan(r, &globs));
     let chat_out = args.out.clone().unwrap_or_else(cache_home);

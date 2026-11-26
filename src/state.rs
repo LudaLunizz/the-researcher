@@ -10,7 +10,7 @@ use crate::bands::Chip;
 use crate::library::{self, Choices};
 
 /// {id: name} under `key` ("docs" or "sets") of names.json.
-pub fn names(path: &str, key: &str) -> BTreeMap<String, String> {
+pub(crate) fn names(path: &str, key: &str) -> BTreeMap<String, String> {
     library::load_choices(path)
         .get(key)
         .and_then(Value::as_object)
@@ -19,7 +19,8 @@ pub fn names(path: &str, key: &str) -> BTreeMap<String, String> {
 }
 
 /// Apply renames under `key` ("" removes the name) and save.
-pub fn rename(path: &str, key: &str, changes: &BTreeMap<String, String>) -> std::io::Result<()> {
+#[expect(clippy::expect_used, reason = "the entry was just made an object")]
+pub(crate) fn rename(path: &str, key: &str, changes: &BTreeMap<String, String>) -> std::io::Result<()> {
     if changes.is_empty() {
         return Ok(());
     }
@@ -41,7 +42,7 @@ pub fn rename(path: &str, key: &str, changes: &BTreeMap<String, String>) -> std:
 
 /// (chip, group by time) last used in a tab; first run: chats on Week by time, research on All
 /// by folder.
-pub fn ui(path: &str, chats: bool) -> (Chip, bool) {
+pub(crate) fn ui(path: &str, chats: bool) -> (Chip, bool) {
     let all: Choices = library::load_choices(path);
     let rec = all.get(if chats { "chats" } else { "research" });
     let chip = rec.and_then(|r| r.get("chip")).and_then(Value::as_str).and_then(Chip::from_key);
@@ -49,7 +50,7 @@ pub fn ui(path: &str, chats: bool) -> (Chip, bool) {
     (chip.unwrap_or(if chats { Chip::Week } else { Chip::All }), by_time.unwrap_or(chats))
 }
 
-pub fn save_ui(path: &str, chats: bool, chip: Chip, by_time: bool) -> std::io::Result<()> {
+pub(crate) fn save_ui(path: &str, chats: bool, chip: Chip, by_time: bool) -> std::io::Result<()> {
     let mut all = library::load_choices(path);
     all.insert(
         (if chats { "chats" } else { "research" }).to_string(),
@@ -60,7 +61,7 @@ pub fn save_ui(path: &str, chats: bool, chip: Chip, by_time: bool) -> std::io::R
 
 /// The presets of a project profile in profiles.json, in saved order: name → {"code" |
 /// "chats" | "research" → row ids}.
-pub fn profile_presets(path: &str, profile: &str) -> Vec<(String, BTreeMap<String, Vec<String>>)> {
+pub(crate) fn profile_presets(path: &str, profile: &str) -> Vec<(String, BTreeMap<String, Vec<String>>)> {
     let all = library::load_choices(path);
     let Some(presets) = all.get(profile).and_then(|p| p.get("presets")).and_then(Value::as_object) else {
         return Vec::new();
@@ -84,7 +85,7 @@ pub fn profile_presets(path: &str, profile: &str) -> Vec<(String, BTreeMap<Strin
 }
 
 /// Save (or replace) one preset of a profile.
-pub fn save_profile_preset(
+pub(crate) fn save_profile_preset(
     path: &str,
     profile: &str,
     preset: &str,
@@ -123,14 +124,20 @@ mod tests {
         assert_eq!(names(n, "sets"), ch("rust", "Rust"));
         let p = d.join("profiles.json");
         let p = p.to_str().unwrap();
-        assert!(profile_presets(p, "app").is_empty());
+        assert_eq!(
+            profile_presets(p, "app"),
+            [] as [(
+                std::string::String,
+                std::collections::BTreeMap<std::string::String, std::vec::Vec<std::string::String>>
+            ); 0]
+        );
         let lists = BTreeMap::from([("code".to_string(), vec!["src/gui.rs".to_string()])]);
         save_profile_preset(p, "app", "gui", &lists).unwrap();
         save_profile_preset(p, "app", "full", &BTreeMap::new()).unwrap();
         let got = profile_presets(p, "app");
         assert_eq!(got.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>(), ["gui", "full"]);
         assert_eq!(got[0].1["code"], ["src/gui.rs"]);
-        assert!(got[0].1["chats"].is_empty());
+        assert_eq!(got[0].1["chats"], [] as [std::string::String; 0]);
         let _ = std::fs::remove_dir_all(&d);
     }
 }

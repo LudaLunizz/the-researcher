@@ -13,10 +13,10 @@ use serde_json::{Map, Value, json};
 use crate::util::{self, chars, py_rstrip, py_splitlines, py_strip};
 
 /// Bump when `html_text`, `drop_comments`, `free_store_name`, `convert` or `squeeze` changes: every stored copy is made again.
-pub const TEXT_VERSION: i64 = 5;
+pub(crate) const TEXT_VERSION: i64 = 5;
 
 fn re(p: &str) -> Regex {
-    Regex::new(p).expect("valid built-in pattern")
+    util::regex(p)
 }
 
 // Comments and `<script>`/`<style>`/`<svg>` in one left-to-right pass, so a `<!--` inside a script
@@ -44,12 +44,12 @@ static SPACE_RUN: LazyLock<Regex> = LazyLock::new(|| re(r"[ \t]{2,}"));
 
 /// Remove `<!-- ... -->` comments of a Markdown file as a unit, so nothing hidden in one reaches
 /// the model.
-pub fn drop_comments(raw: &str) -> String {
+pub(crate) fn drop_comments(raw: &str) -> String {
     MD_COMMENT.replace_all(raw, " ").into_owned()
 }
 
 /// HTML → plain text (block tags become line breaks, table cells " | ", list items "- ").
-pub fn html_text(raw: &str) -> String {
+pub(crate) fn html_text(raw: &str) -> String {
     // before the tag step: a `>` inside a comment must not end it early
     let t = HIDDEN.replace_all(raw, " ");
     let t = BREAKS.replace_all(&t, "\n");
@@ -65,7 +65,7 @@ pub fn html_text(raw: &str) -> String {
 
 /// How to squeeze a converted document.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Kind {
+pub(crate) enum Kind {
     Pdf,
     Html,
     /// Markdown and plain text: only tidied, indentation and code are kept.
@@ -135,7 +135,7 @@ fn plain_rule(s: &str) -> bool {
 }
 
 /// Fewer tokens, same content.
-pub fn squeeze(text: &str, kind: Kind) -> String {
+pub(crate) fn squeeze(text: &str, kind: Kind) -> String {
     let text: String = text
         .replace("\r\n", "\n")
         .replace('\r', "\n")
@@ -185,7 +185,7 @@ pub fn squeeze(text: &str, kind: Kind) -> String {
 }
 
 /// (text before squeezing, squeezed text) of one document.
-pub fn convert(path: &str) -> Result<(String, String), String> {
+pub(crate) fn convert(path: &str) -> Result<(String, String), String> {
     let ext = util::ext_lower(path);
     if ext == ".pdf" {
         let raw = util::universal_newlines(&String::from_utf8_lossy(&pdf_raw(path)?));
@@ -312,7 +312,7 @@ fn run_capped(mut cmd: Command) -> Result<Vec<u8>, Capped> {
 
 /// `researcher --pdf-text FILE`: the built-in PDF reader, run by `pdf_raw` as its own process.
 /// Prints the text; a PDF it can't read gives exit code 1 and a reason on standard error.
-pub fn pdf_text_main(path: &str) -> i32 {
+pub(crate) fn pdf_text_main(path: &str) -> i32 {
     use std::io::Write;
     std::panic::set_hook(Box::new(|_| {})); // a panic is reported below, without a backtrace
     let bytes = match fs::read(path) {
@@ -342,7 +342,7 @@ pub fn pdf_text_main(path: &str) -> i32 {
 }
 
 /// File name of a document's copy: `rust/memory` → `rust - memory.txt`.
-pub fn store_name(d: &str) -> String {
+pub(crate) fn store_name(d: &str) -> String {
     format!("{}.txt", d.replace('/', " - "))
 }
 
@@ -378,9 +378,9 @@ const LONGEST_NAME: usize = 200;
 /// Lazy {doc id: plain text}, kept as a persistent copy in the researcher's own folder.
 ///
 /// A document is converted once and again only when its source file changed (size, mtime) or
-/// TEXT_VERSION went up. The library itself is only ever read. Copies of documents that left
+/// `TEXT_VERSION` went up. The library itself is only ever read. Copies of documents that left
 /// the library stay until `--sync --prune`. The index is written when the value is dropped (or on `flush`).
-pub struct Texts {
+pub(crate) struct Texts {
     paths: BTreeMap<String, String>,
     store: String,
     cache: HashMap<String, String>,
@@ -399,7 +399,7 @@ fn safe_file(file: &str) -> bool {
 }
 
 impl Texts {
-    pub fn new(paths: &BTreeMap<String, String>, store: &str) -> Self {
+    pub(crate) fn new(paths: &BTreeMap<String, String>, store: &str) -> Self {
         let index = fs::read_to_string(util::join(store, ".index.json"))
             .ok()
             .and_then(|s| serde_json::from_str::<Value>(&s).ok())
@@ -490,7 +490,7 @@ impl Texts {
     }
 
     /// True when `d` is in the library and readable; converts it on first use.
-    pub fn has(&mut self, d: &str) -> bool {
+    pub(crate) fn has(&mut self, d: &str) -> bool {
         if self.cache.contains_key(d) {
             return true;
         }
@@ -505,28 +505,27 @@ impl Texts {
             self.errors.insert(d.to_string(), why.to_string());
             return false;
         }
-        let text = match self.stored(d) {
-            Some(t) => t,
-            None => {
-                let src = self.paths[d].clone();
-                let st = match fs::metadata(&src) {
-                    Ok(st) => st,
-                    Err(e) => {
-                        self.errors.insert(d.to_string(), e.to_string());
-                        return false;
-                    }
-                };
-                let res = convert(&src).and_then(|(raw, text)| {
-                    self.save(d, &text, chars(&raw), &st).map_err(|e| e.to_string())?;
-                    Ok(text)
-                });
-                match res {
-                    Ok(t) => t,
-                    Err(e) => {
-                        self.remember_failure(d, &e, &st);
-                        self.errors.insert(d.to_string(), e);
-                        return false;
-                    }
+        let text = if let Some(t) = self.stored(d) {
+            t
+        } else {
+            let src = self.paths[d].clone();
+            let st = match fs::metadata(&src) {
+                Ok(st) => st,
+                Err(e) => {
+                    self.errors.insert(d.to_string(), e.to_string());
+                    return false;
+                }
+            };
+            let res = convert(&src).and_then(|(raw, text)| {
+                self.save(d, &text, chars(&raw), &st).map_err(|e| e.to_string())?;
+                Ok(text)
+            });
+            match res {
+                Ok(t) => t,
+                Err(e) => {
+                    self.remember_failure(d, &e, &st);
+                    self.errors.insert(d.to_string(), e);
+                    return false;
                 }
             }
         };
@@ -537,17 +536,17 @@ impl Texts {
     }
 
     /// The text of a readable document ("" otherwise).
-    pub fn get(&mut self, d: &str) -> &str {
+    pub(crate) fn get(&mut self, d: &str) -> &str {
         if self.has(d) { &self.cache[d] } else { "" }
     }
 
     /// Characters of the text of a readable document.
-    pub fn len(&mut self, d: &str) -> usize {
+    pub(crate) fn len(&mut self, d: &str) -> usize {
         chars(self.get(d))
     }
 
     /// Characters of the converted text before squeezing.
-    pub fn raw_chars(&mut self, d: &str) -> usize {
+    pub(crate) fn raw_chars(&mut self, d: &str) -> usize {
         if !self.has(d) {
             return 0;
         }
@@ -555,12 +554,12 @@ impl Texts {
     }
 
     /// The stored .txt of a readable document.
-    pub fn path(&self, d: &str) -> String {
+    pub(crate) fn path(&self, d: &str) -> String {
         let file = self.index.get(d).and_then(|r| r.get("file")).and_then(Value::as_str).unwrap_or_default();
         util::join(&self.store, file)
     }
 
-    pub fn error(&self, d: &str) -> &str {
+    pub(crate) fn error(&self, d: &str) -> &str {
         self.errors.get(d).map_or("", String::as_str)
     }
 
@@ -569,7 +568,7 @@ impl Texts {
     /// is really missing counts (not "no permission", not a folder that is not mounted: a
     /// library that is empty never gets here), and only files named in the index go. Returns
     /// how many copies were removed.
-    pub fn prune(&mut self) -> usize {
+    pub(crate) fn prune(&mut self) -> usize {
         let gone: Vec<(String, String)> = self
             .index
             .iter()
@@ -593,7 +592,7 @@ impl Texts {
         gone.len()
     }
 
-    pub fn flush(&mut self) {
+    pub(crate) fn flush(&mut self) {
         if !self.dirty {
             return;
         }
@@ -653,7 +652,7 @@ mod tests {
         let mut t = Texts::new(&paths, &p("store"));
         assert!(!t.has("bad"));
         let why = t.error("bad").to_string();
-        assert!(!why.is_empty());
+        assert_ne!(why, "");
         drop(t);
         let mut t = Texts::new(&paths, &p("store"));
         assert_eq!(t.index["bad"]["failed"], why.as_str());
@@ -665,7 +664,7 @@ mod tests {
         fs::write(p("lib/bad.pdf"), "still not a pdf").unwrap();
         let mut t = Texts::new(&paths, &p("store"));
         assert!(!t.has("bad"));
-        assert!(t.index["bad"]["size"] == json!(15));
+        assert_eq!(t.index["bad"]["size"], json!(15));
         let mut t = Texts::new(&paths, &p("store"));
         t.retry_failed = true;
         assert!(!t.has("bad"));
@@ -780,12 +779,12 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("researcher-comments-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
         let body = "one\n<!-- hidden > tail -->\ntwo <!--\nmulti\n--> three\n";
-        let (md, txt) = (dir.join("n.md"), dir.join("n.txt"));
+        let (md, plain) = (dir.join("n.md"), dir.join("n.txt"));
         fs::write(&md, body).unwrap();
-        fs::write(&txt, body).unwrap();
+        fs::write(&plain, body).unwrap();
         let text = convert(md.to_str().unwrap()).unwrap().1;
         assert!(!text.contains("hidden") && text.contains("one") && text.contains("three"), "{text}");
-        assert!(convert(txt.to_str().unwrap()).unwrap().1.contains("hidden")); // a .txt has no comments
+        assert!(convert(plain.to_str().unwrap()).unwrap().1.contains("hidden")); // a .txt has no comments
         fs::remove_dir_all(&dir).unwrap();
     }
 

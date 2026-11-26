@@ -12,12 +12,12 @@ use crate::text::Texts;
 use crate::util;
 
 /// Preference order when two files have the same id (`x.html` wins over `x.pdf`).
-pub const DOC_EXTS: [&str; 5] = [".html", ".htm", ".md", ".txt", ".pdf"];
+pub(crate) const DOC_EXTS: [&str; 5] = [".html", ".htm", ".md", ".txt", ".pdf"];
 
-static NAME_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[a-z0-9][a-z0-9._-]*$").expect("valid"));
+static NAME_RE: LazyLock<Regex> = LazyLock::new(|| util::regex(r"^[a-z0-9][a-z0-9._-]*$"));
 
 #[derive(Debug)]
-pub struct ConfigError(pub String);
+pub(crate) struct ConfigError(pub String);
 
 impl std::fmt::Display for ConfigError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -25,10 +25,10 @@ impl std::fmt::Display for ConfigError {
     }
 }
 
-pub type Config = toml::Table;
+pub(crate) type Config = toml::Table;
 
 /// config.toml as a table; empty when the file does not exist.
-pub fn load_config(path: &str) -> Result<Config, ConfigError> {
+pub(crate) fn load_config(path: &str) -> Result<Config, ConfigError> {
     let raw = match fs::read(path) {
         Ok(b) => b,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Config::new()),
@@ -39,7 +39,7 @@ pub fn load_config(path: &str) -> Result<Config, ConfigError> {
 }
 
 /// A string value of the config, or an error naming the key.
-pub fn cfg_str<'a>(cfg: &'a Config, key: &str) -> Result<Option<&'a str>, ConfigError> {
+pub(crate) fn cfg_str<'a>(cfg: &'a Config, key: &str) -> Result<Option<&'a str>, ConfigError> {
     match cfg.get(key) {
         None => Ok(None),
         Some(toml::Value::String(s)) => Ok(Some(s)),
@@ -48,7 +48,7 @@ pub fn cfg_str<'a>(cfg: &'a Config, key: &str) -> Result<Option<&'a str>, Config
 }
 
 /// A list of strings from the config (`exclude`, `docs`, `include`).
-pub fn str_list(v: Option<&toml::Value>, what: &str) -> Result<Vec<String>, ConfigError> {
+pub(crate) fn str_list(v: Option<&toml::Value>, what: &str) -> Result<Vec<String>, ConfigError> {
     match v {
         None => Ok(Vec::new()),
         Some(toml::Value::Array(a)) => a
@@ -64,10 +64,11 @@ pub fn str_list(v: Option<&toml::Value>, what: &str) -> Result<Vec<String>, Conf
 // ---------------------------------------------------------------- globs
 
 /// A compiled `fnmatch.fnmatchcase` pattern: `*` and `?` also match `/`, `[seq]` and `[!seq]`.
-pub struct Glob(Regex);
+pub(crate) struct Glob(Regex);
 
 impl Glob {
-    pub fn new(pat: &str) -> Glob {
+    #[expect(clippy::many_single_char_names, reason = "a port of fnmatch.translate keeps its short names")]
+    pub(crate) fn new(pat: &str) -> Glob {
         let p: Vec<char> = pat.chars().collect();
         let (n, mut i) = (p.len(), 0);
         let mut out = String::from("(?s)^(?:");
@@ -123,15 +124,15 @@ impl Glob {
             }
         }
         out.push_str(")$");
-        Glob(Regex::new(&out).unwrap_or_else(|_| Regex::new(&format!("^{}$", regex::escape(pat))).expect("escaped")))
+        Glob(Regex::new(&out).unwrap_or_else(|_| util::regex(&format!("^{}$", regex::escape(pat)))))
     }
 
-    pub fn matches(&self, s: &str) -> bool {
+    pub(crate) fn matches(&self, s: &str) -> bool {
         self.0.is_match(s)
     }
 }
 
-pub fn is_glob(pat: &str) -> bool {
+pub(crate) fn is_glob(pat: &str) -> bool {
     pat.contains(['*', '?', '['])
 }
 
@@ -143,7 +144,7 @@ pub fn is_glob(pat: &str) -> bool {
 /// `index.*` file counts as one document named after the folder. Hidden files and folders are
 /// skipped, links to folders are not followed, and a linked file counts only when it points inside the
 /// library.
-pub fn scan(library: &str, exclude: &[String]) -> BTreeMap<String, String> {
+pub(crate) fn scan(library: &str, exclude: &[String]) -> BTreeMap<String, String> {
     let mut found: BTreeMap<String, (usize, String)> = BTreeMap::new();
     let mut offer = |id: String, path: String, ext: &str| {
         let pref = DOC_EXTS.iter().position(|e| *e == ext).unwrap_or(DOC_EXTS.len());
@@ -204,7 +205,7 @@ pub fn scan(library: &str, exclude: &[String]) -> BTreeMap<String, String> {
 // ---------------------------------------------------------------- sets
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum SetKind {
+pub(crate) enum SetKind {
     /// Defined in config.toml.
     Set,
     /// The whole library.
@@ -214,7 +215,7 @@ pub enum SetKind {
 }
 
 impl SetKind {
-    pub fn label(self) -> &'static str {
+    pub(crate) fn label(self) -> &'static str {
         match self {
             SetKind::Set => "set",
             SetKind::All => "all",
@@ -224,7 +225,7 @@ impl SetKind {
 }
 
 /// Every set that may be asked for, in order: config sets, `all`, then custom ones.
-pub struct Sets {
+pub(crate) struct Sets {
     pub order: Vec<String>,
     pub docs: BTreeMap<String, Vec<String>>,
     pub kinds: BTreeMap<String, SetKind>,
@@ -237,7 +238,7 @@ impl Sets {
         self.kinds.insert(name.to_string(), kind);
     }
 
-    pub fn contains(&self, name: &str) -> bool {
+    pub(crate) fn contains(&self, name: &str) -> bool {
         self.docs.contains_key(name)
     }
 }
@@ -251,7 +252,7 @@ fn set_defs(cfg: &Config) -> Result<toml::Table, ConfigError> {
 }
 
 /// Document ids of a configured set: includes first, then its own docs, globs expanded.
-pub fn expand(
+pub(crate) fn expand(
     name: &str,
     defs: &toml::Table,
     catalog: &[String],
@@ -291,13 +292,13 @@ pub fn expand(
 }
 
 /// Keep the first of each item, in order.
-pub fn dedupe<T: Clone + Eq + std::hash::Hash>(items: impl IntoIterator<Item = T>) -> Vec<T> {
+pub(crate) fn dedupe<T: Clone + Eq + std::hash::Hash>(items: impl IntoIterator<Item = T>) -> Vec<T> {
     let mut seen = HashSet::new();
     items.into_iter().filter(|x| seen.insert(x.clone())).collect()
 }
 
 /// Saved choices (`choices.json`): set name → {selected, known, custom}.
-pub type Choices = Map<String, Value>;
+pub(crate) type Choices = Map<String, Value>;
 
 fn saved<'a>(conf: &'a Choices, name: &str) -> Option<&'a Map<String, Value>> {
     conf.get(name).map(|v| v.as_object().unwrap_or(&EMPTY))
@@ -312,18 +313,23 @@ fn saved_list(rec: Option<&Map<String, Value>>, key: &str) -> BTreeSet<String> {
         .unwrap_or_default()
 }
 
-pub fn build_sets(cfg: &Config, catalog: &[String], conf: &Choices, names: &[String]) -> Result<Sets, ConfigError> {
+pub(crate) fn build_sets(
+    cfg: &Config,
+    catalog: &[String],
+    conf: &Choices,
+    names: &[String],
+) -> Result<Sets, ConfigError> {
     let defs = set_defs(cfg)?;
     let mut sets = Sets { order: Vec::new(), docs: BTreeMap::new(), kinds: BTreeMap::new() };
     for n in defs.keys() {
         let docs = expand(n, &defs, catalog, &[])?;
         sets.add(n, docs, SetKind::Set);
     }
-    if !sets.contains("all") {
-        sets.add("all", catalog.to_vec(), SetKind::All);
-    } else {
+    if sets.contains("all") {
         sets.docs.insert("all".into(), catalog.to_vec());
         sets.kinds.insert("all".into(), SetKind::All);
+    } else {
+        sets.add("all", catalog.to_vec(), SetKind::All);
     }
     for n in conf.keys().chain(names.iter()) {
         if sets.contains(n) {
@@ -341,8 +347,8 @@ pub fn build_sets(cfg: &Config, catalog: &[String], conf: &Choices, names: &[Str
     Ok(sets)
 }
 
-/// Set names from the command line (aliases applied, lower case), or the config's default_set.
-pub fn resolve_names(argv: &[String], cfg: &Config) -> Vec<String> {
+/// Set names from the command line (aliases applied, lower case), or the config's `default_set`.
+pub(crate) fn resolve_names(argv: &[String], cfg: &Config) -> Vec<String> {
     let aliases: BTreeMap<String, String> = match cfg.get("aliases") {
         Some(toml::Value::Table(t)) => {
             t.iter().filter_map(|(k, v)| v.as_str().map(|v| (k.to_lowercase(), v.to_string()))).collect()
@@ -375,7 +381,7 @@ pub fn resolve_names(argv: &[String], cfg: &Config) -> Vec<String> {
 
 /// One requested set as the popup shows it.
 #[derive(Debug, Clone)]
-pub struct Section {
+pub(crate) struct Section {
     pub name: String,
     pub kind: SetKind,
     /// What the set is made of (for a custom set: the whole library).
@@ -393,7 +399,13 @@ pub struct Section {
     pub first: bool,
 }
 
-pub fn sections_for(names: &[String], sets: &Sets, conf: &Choices, texts: &mut Texts, setup: bool) -> Vec<Section> {
+pub(crate) fn sections_for(
+    names: &[String],
+    sets: &Sets,
+    conf: &Choices,
+    texts: &mut Texts,
+    setup: bool,
+) -> Vec<Section> {
     let catalog = &sets.docs["all"];
     let mut out = Vec::new();
     for n in names {
@@ -431,7 +443,7 @@ pub fn sections_for(names: &[String], sets: &Sets, conf: &Choices, texts: &mut T
     out
 }
 
-pub fn load_choices(path: &str) -> Choices {
+pub(crate) fn load_choices(path: &str) -> Choices {
     let bytes = match fs::read(path) {
         Ok(b) => b,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Choices::default(),
@@ -441,16 +453,15 @@ pub fn load_choices(path: &str) -> Choices {
             return Choices::default();
         }
     };
-    match serde_json::from_slice::<Value>(&bytes) {
-        Ok(Value::Object(m)) => m,
-        _ => {
-            util::set_aside(path);
-            Choices::default()
-        }
+    if let Ok(Value::Object(m)) = serde_json::from_slice::<Value>(&bytes) {
+        m
+    } else {
+        util::set_aside(path);
+        Choices::default()
     }
 }
 
-pub fn save_choices(path: &str, conf: &Choices) -> std::io::Result<()> {
+pub(crate) fn save_choices(path: &str, conf: &Choices) -> std::io::Result<()> {
     util::make_parent(path)?;
     util::write_atomic(path, util::json_indent1(&Value::Object(conf.clone())).as_bytes())
 }
@@ -487,7 +498,8 @@ mod tests {
                            docs = []\n[sets.web]\ndocs = []\n"
                 .parse()
                 .unwrap();
-        let names = |a: &[&str]| resolve_names(&a.iter().map(|s| s.to_string()).collect::<Vec<_>>(), &cfg);
+        let names =
+            |a: &[&str]| resolve_names(&a.iter().map(std::string::ToString::to_string).collect::<Vec<_>>(), &cfg);
         assert_eq!(names(&["MyRust", "mr"]), vec!["MyRust"]);
         assert_eq!(names(&[]), vec!["MyRust"]);
         assert_eq!(names(&["web"]), vec!["web"]); // an exact name wins

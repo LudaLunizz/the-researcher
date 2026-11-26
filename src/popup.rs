@@ -4,6 +4,7 @@
 //! names; one Load button loads what is ticked in both.
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::fmt::Write as _;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -17,10 +18,10 @@ use crate::usage::CHARS_PER_K;
 use crate::util;
 
 /// Seconds for the whole load; the skill runs the program with a 600 s Bash timeout.
-pub const POPUP_TIMEOUT: u64 = 540;
+pub(crate) const POPUP_TIMEOUT: u64 = 540;
 
 /// What the user picked in one section.
-pub struct Pick {
+pub(crate) struct Pick {
     pub name: String,
     pub ticked: BTreeSet<String>,
     pub remember: bool,
@@ -31,7 +32,7 @@ pub struct Pick {
 }
 
 /// What the user did in one tab.
-pub struct TabPick {
+pub(crate) struct TabPick {
     pub picks: Vec<Pick>,
     /// Row id → new name ("" = back to the automatic name).
     pub renames: BTreeMap<String, String>,
@@ -41,9 +42,9 @@ pub struct TabPick {
     pub by_time: bool,
 }
 
-/// What the user did: one TabPick per tab, in the order the tabs were given (None: a tab
+/// What the user did: one `TabPick` per tab, in the order the tabs were given (None: a tab
 /// that was never opened, so never loaded).
-pub enum Outcome {
+pub(crate) enum Outcome {
     /// The picks, and the name of the profile preset to save them as (if asked).
     Picked(Vec<Option<TabPick>>, Option<String>),
     Cancelled,
@@ -51,11 +52,15 @@ pub enum Outcome {
 }
 
 /// Size (characters of the squeezed text) of each readable document; absent = unreadable.
-pub type Sizes = BTreeMap<String, usize>;
+pub(crate) type Sizes = BTreeMap<String, usize>;
 
 /// How the rows of a tab read. The default shows research documents by their id; the chats tab
 /// shows earlier chats by their first prompt, under their project folder.
-pub struct Look {
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each flag is an independent on/off option of the window or the command line"
+)]
+pub(crate) struct Look {
     /// Shown instead of the id.
     pub labels: BTreeMap<String, String>,
     /// Shown again when a row's name is cleared (default: from its id).
@@ -111,7 +116,7 @@ impl Default for Look {
 }
 
 /// One tab of the window.
-pub struct Tab {
+pub(crate) struct Tab {
     pub sections: Vec<Section>,
     pub sizes: Sizes,
     pub look: Look,
@@ -119,7 +124,7 @@ pub struct Tab {
 
 /// A project profile: named presets that tick all tabs at once. Each preset holds one set of
 /// row ids per tab, in the order of the tabs.
-pub struct ProfileUi {
+pub(crate) struct ProfileUi {
     pub name: String,
     pub presets: Vec<(String, Vec<BTreeSet<String>>)>,
     /// The preset to apply when the window opens.
@@ -128,10 +133,10 @@ pub struct ProfileUi {
 
 /// Makes a tab when it is first opened (it may take a while: chats are scanned then). None =
 /// nothing to show.
-pub type Loader = Box<dyn FnOnce() -> Option<Tab> + Send>;
+pub(crate) type Loader = Box<dyn FnOnce() -> Option<Tab> + Send>;
 
 /// A tab ready to show, or one that loads only when the user clicks it.
-pub enum TabSlot {
+pub(crate) enum TabSlot {
     Ready(Box<Tab>),
     Later { chats: bool, code: bool, load: Loader },
 }
@@ -195,14 +200,13 @@ impl Slot {
     /// Tick exactly `want` (a profile preset); a tab not loaded yet keeps it for later and loads
     /// now when the preset needs it.
     fn apply(&mut self, want: &BTreeSet<String>) {
-        match self.state.as_mut() {
-            Some(t) => t.tick_only(want),
-            None => {
-                if !want.is_empty() {
-                    self.open();
-                }
-                self.want = Some(want.clone());
+        if let Some(t) = self.state.as_mut() {
+            t.tick_only(want);
+        } else {
+            if !want.is_empty() {
+                self.open();
             }
+            self.want = Some(want.clone());
         }
     }
 
@@ -228,11 +232,15 @@ impl Slot {
 }
 
 /// A preset name: lowercase letters, digits, `.`, `_`, `-`.
-pub fn valid_preset(n: &str) -> bool {
-    static RE: LazyLock<regex::Regex> = LazyLock::new(|| regex::Regex::new(r"^[a-z0-9][a-z0-9._-]*$").expect("valid"));
+pub(crate) fn valid_preset(n: &str) -> bool {
+    static RE: LazyLock<regex::Regex> = LazyLock::new(|| crate::util::regex(r"^[a-z0-9][a-z0-9._-]*$"));
     RE.is_match(n)
 }
 
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each flag is an independent on/off option of the window or the command line"
+)]
 struct Row {
     doc: String,
     label: Option<String>,
@@ -290,6 +298,10 @@ impl SectionState {
     }
 }
 
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each flag is an independent on/off option of the window or the command line"
+)]
 struct TabState {
     chats: bool,
     code: bool,
@@ -430,7 +442,7 @@ fn subtitle(sec: &Section, chats: bool) -> String {
         let kept = sec.ticked.difference(&sec.new).count();
         let mut s = format!("saved preset: {kept} documents");
         if !sec.new.is_empty() {
-            s.push_str(&format!(", {} new in the library", sec.new.len()));
+            let _ = write!(s, ", {} new in the library", sec.new.len());
         }
         s
     }
@@ -640,7 +652,7 @@ struct App {
 
 impl App {
     fn finish(&mut self, ctx: &egui::Context, value: Outcome) {
-        let mut slot = self.result.lock().expect("not poisoned");
+        let mut slot = self.result.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if slot.is_none() {
             *slot = Some(value);
         }
@@ -959,8 +971,8 @@ impl eframe::App for App {
                 for (si, sec) in tab.sections.iter_mut().enumerate() {
                     let mut editing = self.edit.as_mut().filter(|e| e.tab == active && e.sec == si);
                     ui.add_space(12.0);
-                    ui.horizontal(|ui| match editing.as_deref_mut().filter(|e| e.doc.is_empty()) {
-                        Some(e) => {
+                    ui.horizontal(|ui| {
+                        if let Some(e) = editing.as_deref_mut().filter(|e| e.doc.is_empty()) {
                             let resp = ui.add(
                                 egui::TextEdit::singleline(&mut e.buf)
                                     .hint_text("empty = its own name again")
@@ -974,8 +986,7 @@ impl eframe::App for App {
                                 sec.title = util::py_strip(&e.buf).to_string();
                                 commit = Some((si, String::new(), String::new()));
                             }
-                        }
-                        None => {
+                        } else {
                             let shown = if sec.title.is_empty() { &sec.name } else { &sec.title };
                             ui.label(RichText::new(shown).heading().strong());
                             if !sec.title.is_empty() {
@@ -1210,7 +1221,7 @@ fn new_app(
 }
 
 /// Show the chooser on tab `start` and wait for the user. Err when no window can be shown.
-pub fn popup(
+pub(crate) fn popup(
     tabs: Vec<TabSlot>,
     start: usize,
     setup: bool,
@@ -1229,7 +1240,7 @@ pub fn popup(
     let title = format!("The Researcher - {}", if setup { "change saved presets" } else { what });
     let size = if app.shot.is_some() { [720.0, 560.0] } else { [760.0, 800.0] };
     run(&title, size, Box::new(app))?;
-    let out = result.lock().expect("not poisoned").take();
+    let out = result.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take();
     Ok(out.unwrap_or(Outcome::Cancelled))
 }
 
@@ -1398,7 +1409,7 @@ mod tab_tests {
     }
 
     fn section(name: &str, docs: &[&str], ticked: &[&str]) -> Section {
-        let docs: Vec<String> = docs.iter().map(|d| d.to_string()).collect();
+        let docs: Vec<String> = docs.iter().map(std::string::ToString::to_string).collect();
         Section {
             name: name.into(),
             kind: SetKind::Set,
@@ -1406,7 +1417,7 @@ mod tab_tests {
             docs,
             other: Vec::new(),
             new: BTreeSet::new(),
-            ticked: ticked.iter().map(|d| d.to_string()).collect(),
+            ticked: ticked.iter().map(std::string::ToString::to_string).collect(),
             remember: false,
             first: false,
         }
@@ -1586,7 +1597,7 @@ mod tab_tests {
             sizes: [("src/gui.rs".to_string(), 100), ("src/main.rs".to_string(), 100)].into(),
             look: Look { code: true, no_remember: true, ..Look::default() },
         };
-        let set = |ids: &[&str]| ids.iter().map(|d| d.to_string()).collect::<BTreeSet<String>>();
+        let set = |ids: &[&str]| ids.iter().map(std::string::ToString::to_string).collect::<BTreeSet<String>>();
         let profile = ProfileUi {
             name: "app".into(),
             presets: vec![("gui".into(), vec![set(&["src/gui.rs"]), set(&["chat-1"])])],
@@ -1655,23 +1666,26 @@ mod tab_tests {
 
 // ---------------------------------------------------------------- shared window plumbing
 
-/// Seconds since the epoch at which every popup of this load gives up. Kept in
-/// RESEARCHER_DEADLINE, so a restarted run (after the first-use window) shares it.
+/// Seconds since the epoch at which every popup of this load gives up. A restarted run
+/// (after the first-use window) is handed the value in `RESEARCHER_DEADLINE`, see
+/// [`deadline_secs`]; the process environment itself is never changed.
 static DEADLINE: LazyLock<u64> = LazyLock::new(|| {
     let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
-    let d = std::env::var("RESEARCHER_DEADLINE")
+
+    std::env::var("RESEARCHER_DEADLINE")
         .ok()
         .and_then(|v| v.parse::<u64>().ok())
         .filter(|d| *d > now && *d <= now + POPUP_TIMEOUT)
-        .unwrap_or(now + POPUP_TIMEOUT);
-    // SAFETY: called before any window or thread of ours exists; nothing else reads the
-    // environment concurrently at this point.
-    unsafe { std::env::set_var("RESEARCHER_DEADLINE", d.to_string()) };
-    d
+        .unwrap_or(now + POPUP_TIMEOUT)
 });
 
+/// The deadline as epoch seconds, to hand to a restarted run through `Command::env`.
+pub(crate) fn deadline_secs() -> u64 {
+    *DEADLINE
+}
+
 /// Time left until the deadline (fixes the deadline on first use).
-pub fn remaining() -> Duration {
+pub(crate) fn remaining() -> Duration {
     let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
     Duration::from_secs(DEADLINE.saturating_sub(now))
 }
@@ -1701,7 +1715,7 @@ fn run(title: &str, size: [f32; 2], app: Box<dyn eframe::App>) -> Result<(), Str
     .map_err(|e| e.to_string())
 }
 
-/// RESEARCHER_SCREENSHOT=FILE.png: save the window as a PNG after it has settled, then close
+/// `RESEARCHER_SCREENSHOT=FILE.png`: save the window as a PNG after it has settled, then close
 /// it as Cancel (nothing loaded, nothing saved). Used by tools/screenshots.sh for the README.
 struct Shot {
     path: String,
@@ -1741,14 +1755,14 @@ fn save_png(path: &str, img: &egui::ColorImage) -> Result<(), String> {
     let mut enc = png::Encoder::new(std::io::BufWriter::new(file), w as u32, h as u32);
     enc.set_color(png::ColorType::Rgba);
     enc.set_depth(png::BitDepth::Eight);
-    let data: Vec<u8> = img.pixels.iter().flat_map(|c| c.to_array()).collect();
+    let data: Vec<u8> = img.pixels.iter().flat_map(eframe::egui::Color32::to_array).collect();
     enc.write_header().and_then(|mut wr| wr.write_image_data(&data)).map_err(|e| e.to_string())
 }
 
 // ---------------------------------------------------------------- first use: the research folder
 
 /// What the first-use window gives back.
-pub enum FirstUse {
+pub(crate) enum FirstUse {
     Folder(String),
     Cancelled,
     Timeout,
@@ -1766,7 +1780,7 @@ struct FolderApp {
 
 impl FolderApp {
     fn finish(&mut self, ctx: &egui::Context, value: FirstUse) {
-        let mut slot = self.result.lock().expect("not poisoned");
+        let mut slot = self.result.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if slot.is_none() {
             *slot = Some(value);
         }
@@ -1877,7 +1891,7 @@ impl eframe::App for FolderApp {
 }
 
 /// Ask for the research folder on first use. Err when no window can be shown.
-pub fn first_use(default: &str, config: &str) -> Result<FirstUse, String> {
+pub(crate) fn first_use(default: &str, config: &str) -> Result<FirstUse, String> {
     let result = Arc::new(Mutex::new(None));
     let app = FolderApp {
         path: util::tilde(default),
@@ -1889,13 +1903,13 @@ pub fn first_use(default: &str, config: &str) -> Result<FirstUse, String> {
         closing: false,
     };
     run("The Researcher - choose your research folder", [640.0, 270.0], Box::new(app))?;
-    let out = result.lock().expect("not poisoned").take();
+    let out = result.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take();
     Ok(out.unwrap_or(FirstUse::Cancelled))
 }
 
 /// The program that asked for the load, for the popup text: `RESEARCHER_HOST` if set, `opencode` when
 /// opencode started us (it sets `OPENCODE=1` for its tools), otherwise Claude Code.
-pub fn host_name() -> String {
+pub(crate) fn host_name() -> String {
     host_from(std::env::var("RESEARCHER_HOST").ok(), std::env::var_os("OPENCODE").is_some())
 }
 

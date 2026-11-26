@@ -21,15 +21,15 @@ use crate::usage::CHARS_PER_K;
 use crate::util::{self, chars, py_strip};
 
 static SESSION_ID_RE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$").expect("valid"));
+    LazyLock::new(|| util::regex(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"));
 /// opencode session ids: `ses_` and letters/digits (case matters).
-static OC_ID_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^ses_[A-Za-z0-9]+$").expect("valid"));
-static WS_RUN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[\s\x1c-\x1f]+").expect("valid"));
+static OC_ID_RE: LazyLock<Regex> = LazyLock::new(|| util::regex(r"^ses_[A-Za-z0-9]+$"));
+static WS_RUN: LazyLock<Regex> = LazyLock::new(|| util::regex(r"[\s\x1c-\x1f]+"));
 const NAME_MAX: usize = 80;
 /// Characters; a longer session keeps its start and its end.
 const SESSION_LOAD_MAX: usize = 200_000;
 
-pub struct Settings {
+pub(crate) struct Settings {
     idle_minutes: f64,
     projects_dir: String,
     /// More folders with moved chats (`extra_dirs`): each holds project folders, or folders that
@@ -41,7 +41,7 @@ pub struct Settings {
 }
 
 /// The `[sessions]` settings, or None when sessions are off.
-pub fn settings(cfg: &Config) -> Option<Settings> {
+pub(crate) fn settings(cfg: &Config) -> Option<Settings> {
     let Some(toml::Value::Table(sec)) = cfg.get("sessions") else { return None };
     if !util::truthy_toml(sec.get("enabled")) {
         return None;
@@ -119,13 +119,14 @@ fn message_text(e: &Map<String, Value>) -> String {
     block_text(e.get("message").and_then(Value::as_object).and_then(|m| m.get("content")))
 }
 
-static PASTE_TAG: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"</?pasted_content[^>]*>").unwrap());
+static PASTE_TAG: LazyLock<Regex> = LazyLock::new(|| util::regex(r"</?pasted_content[^>]*>"));
 /// The tags Claude Code wraps its own text in when it stores it as a user turn (slash commands,
 /// `!` shell lines and their output, background-task notices). A prompt that only starts with
 /// `<` (pasted HTML or XML, a log line) is the user's own and stays.
 static TOOL_TEXT: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"^<(command-|local-command-|bash-|task-notification|system-reminder|user-memory-input|user-prompt-submit-hook)")
-        .unwrap()
+    util::regex(
+        r"^<(command-|local-command-|bash-|task-notification|system-reminder|user-memory-input|user-prompt-submit-hook)",
+    )
 });
 
 /// The user's own prompt of an entry, or "" (tool results, meta and system text, commands).
@@ -186,7 +187,10 @@ fn load_registry(path: &str) -> Map<String, Value> {
     if !reg.is_empty() {
         util::set_aside(path);
     }
-    json!({"version": 1, "sessions": {}}).as_object().cloned().expect("object")
+    let mut fresh = Map::new();
+    fresh.insert("version".into(), json!(1));
+    fresh.insert("sessions".into(), json!({}));
+    fresh
 }
 
 fn save_registry(path: &str, reg: &Map<String, Value>) -> std::io::Result<()> {
@@ -194,16 +198,18 @@ fn save_registry(path: &str, reg: &Map<String, Value>) -> std::io::Result<()> {
     util::write_atomic(path, util::json_indent1(&Value::Object(reg.clone())).as_bytes())
 }
 
+#[expect(clippy::expect_used, reason = "load_registry always leaves `sessions` as an object")]
 fn sessions_mut(reg: &mut Map<String, Value>) -> &mut Map<String, Value> {
     reg.get_mut("sessions").and_then(Value::as_object_mut).expect("checked by load_registry")
 }
 
+#[expect(clippy::expect_used, reason = "load_registry always leaves `sessions` as an object")]
 fn sessions(reg: &Map<String, Value>) -> &Map<String, Value> {
     reg.get("sessions").and_then(Value::as_object).expect("checked by load_registry")
 }
 
-fn opt(v: &Option<String>) -> Value {
-    v.as_ref().map_or(Value::Null, |s| Value::String(s.clone()))
+fn opt(v: Option<&str>) -> Value {
+    v.map_or(Value::Null, |s| Value::String(s.to_string()))
 }
 
 /// Add or refresh the registry record of one session from its transcript. Returns 1 when the
@@ -228,33 +234,32 @@ fn register(
     }
     let auto = clean_name(&base);
     let map = sessions_mut(reg);
-    let mut added = 0;
-    let rec = match map.get_mut(sid).and_then(Value::as_object_mut) {
-        Some(rec) => {
-            if s(rec, "name_source") != Some("manual") {
-                rec.insert("name".into(), Value::String(auto));
-            }
-            rec
-        }
-        None => {
-            added = 1;
-            let registered = chrono::Local::now().format("%Y-%m-%d %H:%M").to_string();
-            map.insert(sid.to_string(), json!({"name": auto, "name_source": "auto", "registered": registered}));
-            map.get_mut(sid).and_then(Value::as_object_mut).expect("just inserted")
-        }
-    };
+    let existing = map.get(sid).and_then(Value::as_object).cloned();
+    let added = usize::from(existing.is_none());
+    let mut rec = existing.unwrap_or_else(|| {
+        let registered = chrono::Local::now().format("%Y-%m-%d %H:%M").to_string();
+        let mut fresh = Map::new();
+        fresh.insert("name".into(), Value::Null); // keeps `name` first; set just below
+        fresh.insert("name_source".into(), Value::String("auto".into()));
+        fresh.insert("registered".into(), Value::String(registered));
+        fresh
+    });
+    if s(&rec, "name_source") != Some("manual") {
+        rec.insert("name".into(), Value::String(auto));
+    }
     rec.insert("file".into(), Value::String(path.to_string()));
     rec.insert("mtime".into(), json!(mtime));
     rec.insert("project".into(), Value::String(proj.to_string()));
-    rec.insert("cwd".into(), opt(&info.cwd));
-    rec.insert("started".into(), opt(&info.started));
-    rec.insert("last".into(), opt(&info.last));
-    rec.insert("first".into(), opt(&info.first.as_deref().map(clean_name)));
+    rec.insert("cwd".into(), opt(info.cwd.as_deref()));
+    rec.insert("started".into(), opt(info.started.as_deref()));
+    rec.insert("last".into(), opt(info.last.as_deref()));
+    rec.insert("first".into(), opt(info.first.as_deref().map(clean_name).as_deref()));
     if let Some(src) = source {
         rec.insert("source".into(), Value::String(src.to_string()));
     }
     let n = chars(&session_text(sid, &Value::Object(rec.clone()), entries));
     rec.insert("chars".into(), json!(n));
+    map.insert(sid.to_string(), Value::Object(rec));
     added
 }
 
@@ -588,7 +593,7 @@ fn write_outputs(out_dir: &str, docs: &[(String, String, String)]) -> std::io::R
     Ok(written.iter().map(|f| util::join(out_dir, f)).collect())
 }
 
-pub enum Action {
+pub(crate) enum Action {
     List {
         limit: usize,
     },
@@ -613,7 +618,7 @@ pub enum Action {
     Marked,
 }
 
-pub fn main(action: Action, cfg: &Config, cfg_path: &str, reg_path: &str, out_dir: &str) -> i32 {
+pub(crate) fn main(action: &Action, cfg: &Config, cfg_path: &str, reg_path: &str, out_dir: &str) -> i32 {
     let Some(st) = settings(cfg) else {
         println!(
             "SESSIONS OFF: add `[sessions]` with `enabled = true` to the config to track closed sessions; nothing done"
@@ -625,7 +630,7 @@ pub fn main(action: Action, cfg: &Config, cfg_path: &str, reg_path: &str, out_di
     let added = scan_sessions(&mut reg, &st, st.idle_minutes * 60.0, "", reg_path, in_oc, &mut None);
     let result = (|| -> Result<Option<i32>, ConfigError> {
         let io = |e: std::io::Error| ConfigError(e.to_string());
-        match &action {
+        match action {
             Action::Rename { id, name } => {
                 let sid = find_session(&reg, id)?;
                 set_name(&mut reg, &sid, name); // an empty name gives it its automatic name back
@@ -751,7 +756,7 @@ pub fn main(action: Action, cfg: &Config, cfg_path: &str, reg_path: &str, out_di
             return 8;
         }
     }
-    let Action::List { limit } = action else { return 0 };
+    let Action::List { limit } = *action else { return 0 };
     // --context also registers sessions that were open a moment ago; the list shows closed ones
     let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64());
     let closed = |r: &Value| r.get("mtime").and_then(Value::as_f64).is_none_or(|m| now - m >= st.idle_minutes * 60.0);
@@ -778,9 +783,9 @@ pub fn main(action: Action, cfg: &Config, cfg_path: &str, reg_path: &str, out_di
 // ---------------------------------------------------------------- --context: earlier chats
 
 /// A preset name: lowercase letters, digits, `.`, `_`, `-` (like a set name).
-static PRESET_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[a-z0-9][a-z0-9._-]*$").expect("valid"));
+static PRESET_RE: LazyLock<Regex> = LazyLock::new(|| util::regex(r"^[a-z0-9][a-z0-9._-]*$"));
 /// The preset used when none is named.
-pub const DEFAULT_PRESET: &str = "default";
+pub(crate) const DEFAULT_PRESET: &str = "default";
 
 /// What a chat is called in the picker: a name the user gave it, otherwise its first prompt.
 fn shown_name(rec: &Value) -> String {
@@ -911,7 +916,7 @@ fn chat_sections(names: &[String], catalog: &[String], presets: &Choices, setup:
         .collect()
 }
 
-pub struct ContextArgs<'a> {
+pub(crate) struct ContextArgs<'a> {
     pub names: &'a [String],
     pub setup: bool,
     pub list: bool,
@@ -936,7 +941,7 @@ fn usage_of_chats(cfg: &Config, cfg_path: &str, loaded: &[(usize, u64)], lib: (u
 }
 
 /// The chats side of a load, ready for the popup.
-pub struct Chats {
+pub(crate) struct Chats {
     presets: Choices,
     names: Vec<String>,
     reg: Map<String, Value>,
@@ -948,7 +953,7 @@ pub struct Chats {
 
 /// Find the chats for `--context [PRESET ...]` (or, as the second tab, the preset `default`).
 /// Err(code) = stop with that exit code (the message is printed, unless secondary).
-pub fn prep(cfg: &Config, a: &ContextArgs, secondary: bool) -> Result<Chats, i32> {
+pub(crate) fn prep(cfg: &Config, a: &ContextArgs, secondary: bool) -> Result<Chats, i32> {
     let say = |m: String| {
         if !secondary {
             println!("{m}");
@@ -1010,7 +1015,7 @@ pub fn prep(cfg: &Config, a: &ContextArgs, secondary: bool) -> Result<Chats, i32
 /// The popup tab of the chats.
 /// `setup`: the preset window, which shows the saved ticks; a load window always opens on All
 /// with nothing ticked and every chat in view (the grouping is remembered).
-pub fn tab(c: &Chats, ui_path: &str, setup: bool) -> popup::Tab {
+pub(crate) fn tab(c: &Chats, ui_path: &str, setup: bool) -> popup::Tab {
     let (chip, by_time) = crate::state::ui(ui_path, true);
     let chip = if setup { chip } else { crate::bands::Chip::All };
     let mut look = popup::Look { chats: true, chip, by_time, start_empty: !setup, ..popup::Look::default() };
@@ -1106,7 +1111,7 @@ fn save_presets(
 
 /// Save and load what was picked (`picks` None: no popup, the saved presets). Returns the exit
 /// code.
-pub fn finish(c: Chats, cfg: &Config, a: &ContextArgs, picks: Option<popup::TabPick>) -> i32 {
+pub(crate) fn finish(c: Chats, cfg: &Config, a: &ContextArgs, picks: Option<popup::TabPick>) -> i32 {
     let Chats { mut presets, names, mut reg, catalog, secs, secondary } = c;
     // marks or names changed in a tab where no chat was ticked: save those, load nothing
     let edits_only = picks
