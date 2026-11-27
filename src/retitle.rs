@@ -177,8 +177,8 @@ fn settings(cfg: &Config) -> Result<Option<Settings>, library::ConfigError> {
     let keep = regex_of(&get_str(t, "keep")?.unwrap_or_else(|| DEFAULT_KEEP.into()), "keep")?;
     let folders = library::str_list(t.get("folders"), "[retitle] folders")?
         .into_iter()
-        .map(|f| f.trim_matches('/').to_string())
-        .collect();
+        .map(|f| inside_library(&f, "[retitle] folders"))
+        .collect::<Result<Vec<_>, _>>()?;
     let strip = library::str_list(t.get("strip"), "[retitle] strip")?
         .iter()
         .map(|p| regex_of(p, "strip"))
@@ -207,6 +207,17 @@ fn settings(cfg: &Config) -> Result<Option<Settings>, library::ConfigError> {
     }))
 }
 
+/// A library folder from the config, as a clean relative path with `/`. A `..` part or a drive
+/// or root start would reach outside the library: a config error.
+fn inside_library(dir: &str, what: &str) -> Result<String, library::ConfigError> {
+    let parts: Vec<&str> = dir.split(['/', '\\']).filter(|p| !p.is_empty() && *p != ".").collect();
+    let drive = parts.first().is_some_and(|p| p.contains(':'));
+    if parts.contains(&"..") || drive {
+        return Err(err(format!("{what} must stay inside the library (no `..`, no drive)")));
+    }
+    Ok(parts.join("/"))
+}
+
 fn inbox_of(v: &toml::Value) -> Result<Inbox, library::ConfigError> {
     let toml::Value::Table(t) = v else { return Err(err("[[retitle.inbox]] must be a table")) };
     let files = get_str(t, "files")?.ok_or_else(|| err("[[retitle.inbox]] needs `files`"))?;
@@ -215,10 +226,7 @@ fn inbox_of(v: &toml::Value) -> Result<Inbox, library::ConfigError> {
     if !import && archive.is_none() {
         return Err(err(format!("[[retitle.inbox]] {files}: `import = false` needs an `archive` folder")));
     }
-    let to = get_str(t, "to")?.unwrap_or_default().trim_matches('/').to_string();
-    if to.split('/').any(|p| p == "..") {
-        return Err(err(format!("[[retitle.inbox]] {files}: `to` must stay inside the library")));
-    }
+    let to = inside_library(&get_str(t, "to")?.unwrap_or_default(), &format!("[[retitle.inbox]] {files}: `to`"))?;
     Ok(Inbox {
         files,
         to,
@@ -684,26 +692,60 @@ impl Run<'_> {
     }
 
     fn inbox(&mut self, ib: &Inbox) {
+        // archive_folder: the folders to move once every matching file in them is dealt with
+        // (folder → (all files done, id of the last copy)); a folder with a file still waiting,
+        // failed or unclear stays where it is
+        let mut units: BTreeMap<PathBuf, (bool, String)> = BTreeMap::new();
         for src in fs_glob(&ib.files) {
-            if util::inside(&src, &self.lib)
-                || (self.ledger.done(&src) && (ib.archive.is_none() || self.ledger.unclear(&src)))
-            {
-                continue;
-            }
             let unit = if ib.archive_folder {
                 src.parent().map_or_else(|| src.clone(), Path::to_path_buf)
             } else {
                 src.clone()
             };
+            let mut hold = |ok: bool, id: Option<&str>| {
+                if ib.archive_folder {
+                    let e = units.entry(unit.clone()).or_insert((true, String::new()));
+                    e.0 &= ok;
+                    if let Some(id) = id {
+                        e.1 = id.to_string();
+                    }
+                }
+            };
+            if util::inside(&src, &self.lib) {
+                continue;
+            }
+            if self.ledger.done(&src) && (ib.archive.is_none() || self.ledger.unclear(&src)) {
+                hold(!self.ledger.unclear(&src), None);
+                continue;
+            }
+            // a link could pull in a file from anywhere (a key, a password list): not followed
+            if fs::symlink_metadata(&src).is_ok_and(|m| m.file_type().is_symlink()) {
+                self.rep.lines.push(format!("SKIPPED: {} is a link, not brought in", util::tilde(&src)));
+                if !self.dry {
+                    self.ledger.mark_done(&src, UNCLEAR_MARK);
+                }
+                hold(false, None);
+                continue;
+            }
             if !settled(&unit, self.s.min_age) {
                 self.rep.lines.push(format!(
                     "WAITING: {} (changed less than {} s ago)",
                     util::tilde(&src),
                     self.s.min_age.as_secs()
                 ));
+                hold(false, None);
                 continue;
             }
             let mut to_id = String::new();
+            if ib.import && !self.ledger.done(&src) && !library::DOC_EXTS.contains(&util::ext_lower(&src).as_str()) {
+                // said once, then left where it is (like a file with nothing to name it by)
+                self.rep.lines.push(format!("SKIPPED: {} is not a document type the library reads", util::tilde(&src)));
+                if !self.dry {
+                    self.ledger.mark_done(&src, UNCLEAR_MARK);
+                }
+                hold(false, None);
+                continue;
+            }
             if ib.import && !self.ledger.done(&src) {
                 match self.import(ib, &src) {
                     Ok(Some(id)) => to_id = id,
@@ -716,20 +758,30 @@ impl Run<'_> {
                         if !self.dry {
                             self.ledger.mark_done(&src, UNCLEAR_MARK);
                         }
+                        hold(false, None);
                         continue;
                     }
                     Err(e) => {
                         self.rep.failed += 1;
                         self.rep.lines.push(format!("FAILED: {}: {e}", util::tilde(&src)));
+                        hold(false, None);
                         continue;
                     }
                 }
             }
-            if let Some(arch) = &ib.archive {
-                self.archive(&unit, arch, &to_id);
-            }
             if !self.dry {
                 self.ledger.mark_done(&src, &to_id);
+            }
+            hold(true, Some(&to_id));
+            if let (Some(arch), false) = (&ib.archive, ib.archive_folder) {
+                self.archive(&unit, arch, &to_id);
+            }
+        }
+        if let Some(arch) = &ib.archive {
+            for (unit, (all_done, id)) in units {
+                if all_done {
+                    self.archive(&unit, arch, &id);
+                }
             }
         }
     }
@@ -737,6 +789,7 @@ impl Run<'_> {
     /// Copy one inbox file into the library under its new name; returns the new doc id, or
     /// None when the file has nothing to name it by.
     fn import(&mut self, ib: &Inbox, src: &Path) -> Result<Option<String>, String> {
+        let ext = util::ext_lower(src);
         let found = find_title(src);
         if found.unclear {
             return Ok(None);
@@ -744,7 +797,6 @@ impl Run<'_> {
         let (title, round, how) = self.new_title(&found);
         let (year, month) = when(src, fs::metadata(src).and_then(|m| m.modified()).ok());
         let stem = render_name(self.s, &title, year, month, round);
-        let ext = util::ext_lower(src);
         let dest_dir = if ib.to.is_empty() { self.lib.clone() } else { util::join(&self.lib, &ib.to) };
         let is_html = ext == ".html" || ext == ".htm";
         let mut exts = vec![ext.clone()];
@@ -846,7 +898,11 @@ impl Run<'_> {
         }
         for (stem, mut exts) in docs {
             let id = id_of(folder, &stem);
-            if self.s.keep.is_match(&stem) || exclude.iter().any(|g| g.matches(&id)) {
+            // `index.*` stands for the folder it sits in: renaming it would change that document
+            if stem.eq_ignore_ascii_case("index")
+                || self.s.keep.is_match(&stem)
+                || exclude.iter().any(|g| g.matches(&id))
+            {
                 continue;
             }
             exts.sort_by_key(|e| library::DOC_EXTS.iter().position(|d| *d == e.to_lowercase()).unwrap_or(9));
@@ -965,7 +1021,7 @@ fn rename_in_state(cfg_dir: &Path, ids: &BTreeMap<String, String>) -> Vec<String
             notes.push(format!("NOTE: {} not read, renames not put in it", path.display()));
             continue;
         };
-        if replace_ids(&mut v, ids) > 0
+        if replace_ids(file, &mut v, ids) > 0
             && let Err(e) = util::write_atomic(&path, util::json_indent1(&v).as_bytes())
         {
             notes.push(format!("NOTE: {}: {e}", path.display()));
@@ -974,30 +1030,56 @@ fn rename_in_state(cfg_dir: &Path, ids: &BTreeMap<String, String>) -> Vec<String
     notes
 }
 
-/// Replace every string and object key equal to an old id; returns how many.
-fn replace_ids(v: &mut Value, ids: &BTreeMap<String, String>) -> usize {
-    match v {
-        Value::String(s) => match ids.get(s.as_str()) {
-            Some(n) => {
-                *s = n.clone();
-                1
+/// Rename document ids where `file` keeps them, and nowhere else: a set called like an old id,
+/// a chat id or a display name stays as it is. Returns how many ids changed.
+fn replace_ids(file: &str, v: &mut Value, ids: &BTreeMap<String, String>) -> usize {
+    #[expect(clippy::needless_pass_by_value, reason = "the callers hand over `get_mut(..)` as it comes")]
+    fn list(v: Option<&mut Value>, ids: &BTreeMap<String, String>) -> usize {
+        let Some(Value::Array(a)) = v else { return 0 };
+        let mut n = 0;
+        for x in a {
+            if let Value::String(s) = x
+                && let Some(new) = ids.get(s.as_str())
+            {
+                *s = new.clone();
+                n += 1;
             }
-            None => 0,
-        },
-        Value::Array(a) => a.iter_mut().map(|x| replace_ids(x, ids)).sum(),
-        Value::Object(m) => {
-            let mut n = 0;
-            let keys: Vec<String> = m.keys().filter(|k| ids.contains_key(k.as_str())).cloned().collect();
-            for k in keys {
-                if let Some(val) = m.remove(&k) {
-                    m.insert(ids[&k].clone(), val);
-                    n += 1;
+        }
+        n
+    }
+    let mut n = 0;
+    match file {
+        // {SET: {"selected": [ids], "known": [ids]}}
+        "choices.json" => {
+            for rec in v.as_object_mut().into_iter().flat_map(|m| m.values_mut()) {
+                n += list(rec.get_mut("selected"), ids) + list(rec.get_mut("known"), ids);
+            }
+        }
+        // {"docs": {id: name}, "sets": {set: name}}
+        "names.json" => {
+            if let Some(Value::Object(docs)) = v.get_mut("docs") {
+                let keys: Vec<String> = docs.keys().filter(|k| ids.contains_key(k.as_str())).cloned().collect();
+                for k in keys {
+                    if let Some(name) = docs.remove(&k) {
+                        docs.insert(ids[&k].clone(), name);
+                        n += 1;
+                    }
                 }
             }
-            n + m.values_mut().map(|x| replace_ids(x, ids)).sum::<usize>()
         }
-        _ => 0,
+        // {PROFILE: {"presets": {PRESET: {"research": [ids], ...}}}}
+        "profiles.json" => {
+            for profile in v.as_object_mut().into_iter().flat_map(|m| m.values_mut()) {
+                if let Some(Value::Object(presets)) = profile.get_mut("presets") {
+                    for preset in presets.values_mut() {
+                        n += list(preset.get_mut("research"), ids);
+                    }
+                }
+            }
+        }
+        _ => {}
     }
+    n
 }
 
 /// `researcher --retitle [--dry-run]`. Exit 0 = done (or nothing to do), 1 = something failed,
@@ -1150,13 +1232,28 @@ mod tests {
     }
 
     #[test]
-    fn ids_are_replaced_in_state() {
-        let mut v = json!({"s": {"selected": ["R/a", "R/b"], "known": ["R/a"]}, "docs": {"R/a": "name"}});
-        let ids: BTreeMap<String, String> = [("R/a".to_string(), "R/A 2026".to_string())].into();
-        assert_eq!(replace_ids(&mut v, &ids), 3);
-        assert_eq!(
-            v,
-            json!({"s": {"selected": ["R/A 2026", "R/b"], "known": ["R/A 2026"]}, "docs": {"R/A 2026": "name"}})
-        );
+    fn ids_are_replaced_only_where_ids_live() {
+        let ids: BTreeMap<String, String> = [("wireguard".to_string(), "WireGuard 2026".to_string())].into();
+        // a set that is called like the old id keeps its name; its lists follow
+        let mut c = json!({"wireguard": {"selected": ["wireguard", "x"], "known": ["wireguard"]}});
+        assert_eq!(replace_ids("choices.json", &mut c, &ids), 2);
+        assert_eq!(c, json!({"wireguard": {"selected": ["WireGuard 2026", "x"], "known": ["WireGuard 2026"]}}));
+        // display names: the key under "docs" follows, a set name and a name text do not
+        let mut n = json!({"docs": {"wireguard": "wireguard"}, "sets": {"wireguard": "wireguard"}});
+        assert_eq!(replace_ids("names.json", &mut n, &ids), 1);
+        assert_eq!(n, json!({"docs": {"WireGuard 2026": "wireguard"}, "sets": {"wireguard": "wireguard"}}));
+        let mut p = json!({"wireguard": {"presets": {"a": {"research": ["wireguard"], "chats": ["wireguard"]}}}});
+        assert_eq!(replace_ids("profiles.json", &mut p, &ids), 1);
+        assert_eq!(p["wireguard"]["presets"]["a"], json!({"research": ["WireGuard 2026"], "chats": ["wireguard"]}));
+    }
+
+    #[test]
+    fn config_folders_stay_inside_the_library() {
+        assert_eq!(inside_library("/Research/", "x").unwrap(), "Research");
+        assert_eq!(inside_library("a\\b/./c", "x").unwrap(), "a/b/c");
+        assert_eq!(inside_library("", "x").unwrap(), "");
+        assert!(inside_library("../out", "x").is_err());
+        assert!(inside_library("a\\..\\..", "x").is_err());
+        assert!(inside_library("C:\\data", "x").is_err());
     }
 }

@@ -2054,3 +2054,112 @@ fn retitle_asks_the_endpoint_for_long_titles() {
     assert!(req.to_lowercase().contains("authorization: bearer k-test"), "{req}");
     assert!(req.contains("\"model\":\"m1\""), "{req}");
 }
+
+#[test]
+fn retitle_leaves_index_files_and_escaping_folders_alone() {
+    let e = Env::new();
+    write(&e.lib.join("notes/index.html"), "<h1>Whole Folder Document</h1><p>a</p>");
+    write(&e.lib.join("notes/plain_note.md"), "# Plain Note About Things");
+    e.append_cfg("[retitle]\nfolders = [\"notes\"]\nmin_age = 0\n");
+    let (code, out) = e.run(&["--retitle"]);
+    assert_eq!(code, 0, "{out}");
+    assert!(e.lib.join("notes/index.html").exists(), "{out}");
+    assert!(!out.contains("index"), "{out}");
+    assert!(names_in(&e.lib.join("notes")).iter().any(|n| n.starts_with("Plain Note About Things 20")));
+
+    let e = Env::new();
+    e.append_cfg("[retitle]\nfolders = [\"../outside\"]\n");
+    let (code, out) = e.run(&["--retitle"]);
+    assert_eq!(code, 6, "{out}");
+    assert!(out.contains("must stay inside the library"), "{out}");
+    let e = Env::new();
+    e.append_cfg("[retitle]\n[[retitle.inbox]]\nfiles = \"/nowhere/*.md\"\nto = \"a/../../b\"\n");
+    assert_eq!(e.run(&["--retitle"]).0, 6);
+}
+
+#[test]
+fn retitle_state_files_keep_set_names() {
+    let e = Env::new();
+    write(&e.lib.join("wire_guard.md"), "# Wire Guard Notes For Home");
+    e.append_cfg("[sets.wire_guard]\ndocs = [\"wire_guard\"]\n[retitle]\nfolders = [\"\"]\nmin_age = 0\n");
+    write(
+        &e.conf_dir.join("choices.json"),
+        r#"{"wire_guard": {"selected": ["wire_guard"], "known": ["wire_guard"], "custom": true}}"#,
+    );
+    write(&e.conf_dir.join("names.json"), r#"{"docs": {"wire_guard": "my name"}, "sets": {"wire_guard": "set name"}}"#);
+    let (code, out) = e.run(&["--retitle"]);
+    assert_eq!(code, 0, "{out}");
+    let choices: Value = serde_json::from_str(&read(&e.conf_dir.join("choices.json"))).unwrap();
+    assert!(choices.get("wire_guard").is_some(), "the set keeps its name: {choices}");
+    assert_eq!(choices["wire_guard"]["selected"][0].as_str().unwrap().split(' ').next(), Some("Wire"));
+    let names: Value = serde_json::from_str(&read(&e.conf_dir.join("names.json"))).unwrap();
+    assert_eq!(names["sets"]["wire_guard"], "set name");
+    assert_eq!(names["docs"].as_object().unwrap().len(), 1);
+    assert!(names["docs"].get("wire_guard").is_none(), "{names}");
+}
+
+#[cfg(unix)]
+#[test]
+fn retitle_inbox_skips_links_and_non_documents() {
+    let e = Env::new();
+    let inbox = e.tmp.join("inbox");
+    write(&e.tmp.join("secret/key.md"), "# Secret Key Material For Things");
+    write(&inbox.join("data.json"), "{}");
+    write(&inbox.join("real.md"), "# A Real Note About Something");
+    std::os::unix::fs::symlink(e.tmp.join("secret/key.md"), inbox.join("linked.md")).unwrap();
+    e.append_cfg(&format!(
+        "[retitle]\nmin_age = 0\n[[retitle.inbox]]\nfiles = {}\nto = \"in\"\n[[retitle.inbox]]\nfiles = {}\nto = \"in\"\n",
+        toml_path(&inbox.join("*.md")),
+        toml_path(&inbox.join("*.json"))
+    ));
+    let (code, out) = e.run(&["--retitle"]);
+    assert_eq!(code, 0, "{out}");
+    assert!(out.contains("SKIPPED") && out.contains("is a link"), "{out}");
+    assert!(out.contains("not a document type"), "{out}");
+    let (_, again) = e.run(&["--retitle"]);
+    assert!(!again.contains("not a document type") && !again.contains("is a link"), "said once: {again}");
+    let got = names_in(&e.lib.join("in"));
+    assert_eq!(got.len(), 1, "{got:?}");
+    assert!(got[0].starts_with("A Real Note About Something"), "{got:?}");
+}
+
+#[cfg(unix)]
+#[test]
+fn retitle_archives_a_folder_only_after_all_its_files_came_in() {
+    let e = Env::new();
+    let run = e.tmp.join("inbox/run1");
+    write(&run.join("a.md"), "# First Report On Topic One");
+    write(&run.join("b.md"), "# Second Report On Topic Two");
+    e.append_cfg(&format!(
+        "[retitle]\nmin_age = 0\n[[retitle.inbox]]\nfiles = {}\nto = \"in\"\narchive = {}\narchive_folder = true\n",
+        toml_path(&e.tmp.join("inbox/*/*.md")),
+        toml_path(&e.tmp.join("arch"))
+    ));
+    let (code, out) = e.run(&["--retitle"]);
+    assert_eq!(code, 0, "{out}");
+    let got = names_in(&e.lib.join("in"));
+    assert_eq!(got.len(), 2, "both files came in: {got:?} {out}");
+    assert!(!run.exists());
+    assert!(e.tmp.join("arch/run1/a.md").exists() && e.tmp.join("arch/run1/b.md").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn retitle_keeps_a_folder_with_a_skipped_file() {
+    let e = Env::new();
+    let run = e.tmp.join("inbox/run2");
+    write(&run.join("c.md"), "# Third Report On Topic Three");
+    write(&run.join("d.json"), "{}");
+    e.append_cfg(&format!(
+        "[retitle]\nmin_age = 0\n[[retitle.inbox]]\nfiles = {}\nto = \"in\"\narchive = {}\narchive_folder = true\n",
+        toml_path(&e.tmp.join("inbox/*/*")),
+        toml_path(&e.tmp.join("arch"))
+    ));
+    let (code, out) = e.run(&["--retitle"]);
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(names_in(&e.lib.join("in")).len(), 1, "the good file still came in: {out}");
+    assert!(run.join("d.json").exists() && run.join("c.md").exists(), "the folder stays: {out}");
+    let (code, out) = e.run(&["--retitle"]);
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(names_in(&e.lib.join("in")).len(), 1, "not brought in twice: {out}");
+}
