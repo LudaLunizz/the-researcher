@@ -1,18 +1,19 @@
-New: `researcher --retitle` gives research from other tools a name in your own style. (#172)
+Fixes for `--retitle`, and an example hook for it. (#175, #176)
 
-- **Off until you ask.** It only runs when the config has a `[retitle]` section; it is the one command that renames files in your library. `--dry-run` shows what it would do and changes nothing.
-- **Inbox folders.** Files from another tool's output folder (for example opencode deep-research runs) are copied in under a name like `Albert Einstein 2026`, with that name set as the page title; an optional command makes the PDF and the original can be moved to an archive folder.
-- **Odd names in the library** are renamed too, with the HTML and PDF of a paper kept together. Your sets, saved choices and display names follow the new names, so nothing turns MISSING.
-- **Short titles.** A long question-title is shortened by any OpenAI-compatible endpoint you set (only the title and the first lines are sent), or by simple rules when there is none.
-- **Safe by design.** Nothing is written over, files still being written are left for the next run, one run at a time, and every change is logged in `retitle.jsonl`. Exit code 11 = another run is busy. See "Renaming documents" in the manual.
+- **Safer renames in your state files.** Only document ids are renamed in `choices.json`, `names.json` and `profiles.json`. Before, a set, chat or display name that equalled an old document id could be renamed too.
+- **`index.html` stays.** A folder's `index.*` file stands for the whole folder, so it is no longer renamed.
+- **Inbox:** links are not followed and files the library cannot read (a stray `.json`) are skipped; both are reported once instead of on every run.
+- **Paths stay inside the library.** `to` and `folders` may not use `..` or a drive.
+- **`archive_folder`** moves a folder only after every matching file in it has been brought in. A folder with a file that waits, was skipped or failed stays where it is.
+- **New example:** `examples/retitle-after.py`, an `after` hook that repeats renames in a second copy of the library (queued while that copy is away) and lists new papers under "New arrivals" in an HTML list. Both jobs are off until you set their environment variables.
 
-Install (Linux): download `researcher-v0.7.20-x86_64-linux`, check it against `SHA256SUMS.txt`, and put it on your PATH as `researcher`:
+Install (Linux): download `researcher-v0.7.21-x86_64-linux`, check it against `SHA256SUMS.txt`, and put it on your PATH as `researcher`:
 
 ```bash
 sha256sum -c SHA256SUMS.txt
-install -m 755 researcher-v0.7.20-x86_64-linux ~/.local/bin/researcher
+install -m 755 researcher-v0.7.21-x86_64-linux ~/.local/bin/researcher
 ```
 
-Install (Windows): download `researcher-v0.7.20-x86_64-windows.exe` and `install.ps1`, then run `.\install.ps1` in PowerShell.
+Install (Windows): download `researcher-v0.7.21-x86_64-windows.exe` and `install.ps1`, then run `.\install.ps1` in PowerShell.
 
 Or build it yourself with `cargo install --locked --path .`. Then install the skills as described in the README.
