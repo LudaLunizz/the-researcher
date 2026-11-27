@@ -576,6 +576,9 @@ pub(crate) fn send(url: &str, recs: &[Value]) -> Result<Sent, SendError> {
     let mut done = Sent::default();
     for batch in recs.chunks(SEND_BATCH) {
         let mut left: Vec<&Value> = batch.iter().collect();
+        // counted only once the batch went through: a batch that fails is sent whole next time
+        // (its marker did not move), refused records included, so they still wait in the queue
+        let mut refused = 0;
         while !left.is_empty() {
             let body = serde_json::to_string(&payload(&left.iter().map(|v| (*v).clone()).collect::<Vec<_>>()))
                 .unwrap_or_default();
@@ -609,7 +612,7 @@ pub(crate) fn send(url: &str, recs: &[Value]) -> Result<Sent, SendError> {
                     for n in bad.iter().rev() {
                         left.remove(*n);
                     }
-                    done.refused += bad.len();
+                    refused += bad.len();
                 }
                 _ => {
                     let why = if err.is_empty() { util::py_strip(&text).chars().take(200).collect() } else { err };
@@ -617,6 +620,7 @@ pub(crate) fn send(url: &str, recs: &[Value]) -> Result<Sent, SendError> {
                 }
             }
         }
+        done.refused += refused;
         if let Some(last) = batch.last().and_then(|r| r.get("seq")).and_then(Value::as_u64) {
             // best effort by design: if the marker can't be written the batch is sent again next
             // time, and the receiver stores a record once
