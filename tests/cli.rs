@@ -313,6 +313,7 @@ fn usage_share_writes_one_line_and_keeps_the_rest() {
     let (code, out) = e.run(&["--usage-share", "on"]);
     assert_eq!(code, 0, "{out}");
     assert!(out.starts_with("USAGE SHARING: on"), "{out}");
+    assert!(out.contains("at most once a day"), "{out}");
     let body = read(&e.cfg);
     assert!(body.contains("# my note\n[usage] # counts\nshare = true\nlog = true\n[sets.web]"), "{body}");
     e.run(&["--usage-share", "off"]);

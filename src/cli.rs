@@ -284,8 +284,12 @@ fn run(args: &Args) -> i32 {
                 Ok(()) if on => {
                     println!(
                         "USAGE SHARING: on (saved as `share = true` under [usage] in {shown_cfg}); the anonymous \
-                         counts are sent to {} after each load. Undo: researcher --usage-share off",
-                        usage::url(&cfg)
+                         counts are sent to {} {}. Undo: researcher --usage-share off",
+                        usage::url(&cfg),
+                        match usage::every(&cfg) {
+                            usage::Every::Change => "after every load",
+                            usage::Every::Day => "at most once a day, after a load",
+                        }
                     );
                     0
                 }
