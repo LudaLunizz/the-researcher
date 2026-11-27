@@ -193,7 +193,7 @@ enabled = true
 
 **Presets.** `/load-context noname` is a preset named `noname`. The first time everything is unticked; tick what belongs there and keep **Remember** ticked. The window always opens on **All** with nothing ticked and every chat in view; **Back to saved preset** ticks the preset's chats in one click, `--context --setup NAME` shows them ticked, and `--no-popup` loads them. A chat started since shows NEW and is never ticked on its own. With no name the preset is `default`. A preset name uses lowercase letters, digits, `.`, `_` and `-`. The name field next to **Remember** renames a preset and moves its ticks.
 
-**What is loaded.** Prompts and replies only, no tool calls or their output. A chat longer than 200,000 characters keeps its start and its end. The text goes to `~/.cache/researcher/`.
+**What is loaded.** Prompts and replies only, no tool calls or their output. A chat longer than 200,000 characters keeps its start and its end. The text goes to `~/.cache/researcher/`. A file of an earlier load stays there for an hour, so another session that is still reading it is not cut off; after that the next load removes it.
 
 **Other commands.**
 

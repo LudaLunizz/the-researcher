@@ -33,7 +33,38 @@ pub(super) fn save_registry_noted(path: &Path, reg: &Map<String, Value>) {
 
 pub(super) fn save_registry(path: &Path, reg: &Map<String, Value>) -> std::io::Result<()> {
     util::make_parent(path)?;
-    util::write_atomic(path, util::json_indent1(&Value::Object(reg.clone())).as_bytes())
+    let mut reg = reg.clone();
+    keep_newer_names(&mut reg, &library::load_choices(path));
+    util::write_atomic(path, util::json_indent1(&Value::Object(reg)).as_bytes())
+}
+
+/// A name given in another run while this one scanned (a scan of many chats takes minutes) is
+/// newer than the copy this run loaded: it is kept instead of written over.
+fn keep_newer_names(reg: &mut Map<String, Value>, disk: &Map<String, Value>) {
+    let Some(theirs) = disk.get("sessions").and_then(Value::as_object) else { return };
+    let at = |r: &Value| r.get("named_at").and_then(Value::as_f64).unwrap_or(0.0);
+    for (sid, rec) in sessions_mut(reg).iter_mut() {
+        let (Some(t), Some(mine)) = (theirs.get(sid), rec.as_object_mut()) else { continue };
+        if at(t) > mine.get("named_at").and_then(Value::as_f64).unwrap_or(0.0) {
+            for k in ["name", "name_source", "named_at"] {
+                match t.get(k) {
+                    Some(v) => mine.insert(k.into(), v.clone()),
+                    None => mine.remove(k),
+                };
+            }
+        }
+    }
+}
+
+/// Seconds since the epoch, for `named_at`.
+fn now_secs() -> f64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64())
+}
+
+fn stamp_name(reg: &mut Map<String, Value>, sid: &str) {
+    if let Some(rec) = sessions_mut(reg).get_mut(sid).and_then(Value::as_object_mut) {
+        rec.insert("named_at".into(), json!(now_secs()));
+    }
 }
 
 #[expect(clippy::expect_used, reason = "load_registry always leaves `sessions` as an object")]
@@ -238,9 +269,11 @@ pub(super) fn reset_name(reg: &mut Map<String, Value>, sid: &str) {
         if !first.is_empty() {
             rec.insert("name".into(), Value::String(first));
         }
+        stamp_name(reg, sid);
         return;
     }
     register(reg, sid, &file, mtime, &proj, Some(source.as_str()).filter(|s| !s.is_empty()), &entries);
+    stamp_name(reg, sid);
 }
 
 /// Name a chat (an empty name gives it its automatic name back).
@@ -253,5 +286,23 @@ pub(super) fn set_name(reg: &mut Map<String, Value>, sid: &str, name: &str) {
     if let Some(rec) = sessions_mut(reg).get_mut(sid).and_then(Value::as_object_mut) {
         rec.insert("name".into(), Value::String(name));
         rec.insert("name_source".into(), "manual".into());
+    }
+    stamp_name(reg, sid);
+}
+
+#[cfg(test)]
+mod name_race_tests {
+    use super::*;
+
+    #[test]
+    fn a_name_given_meanwhile_is_kept() {
+        let mut mine = Map::new();
+        mine.insert("sessions".into(), json!({"a": {"name": "auto a"}, "b": {"name": "mine", "named_at": 9.0}}));
+        let disk = json!({"sessions": {"a": {"name": "given", "name_source": "manual", "named_at": 5.0},
+                                       "b": {"name": "older", "name_source": "manual", "named_at": 2.0}}});
+        keep_newer_names(&mut mine, disk.as_object().unwrap_or_else(|| unreachable!()));
+        assert_eq!(sessions(&mine)["a"]["name"], "given");
+        assert_eq!(sessions(&mine)["a"]["name_source"], "manual");
+        assert_eq!(sessions(&mine)["b"]["name"], "mine");
     }
 }

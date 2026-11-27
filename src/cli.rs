@@ -1225,10 +1225,40 @@ fn load_profile(args: &Args, name: &str, cfg_path: &Path, state_path: &Path) -> 
         let ticked = |p: &Option<TabPick>| -> Vec<String> {
             p.as_ref().map_or_else(Vec::new, |t| t.picks.iter().flat_map(|p| p.ticked.iter().cloned()).collect())
         };
+        // what the preset held: the one saved over, else the one the window opened with
+        let old = presets.iter().find(|(p, _)| p == preset).or_else(|| selected.and_then(|i| presets.get(i)));
+        let old_list = |k: &str| -> Vec<String> { old.map(|(_, l)| l[k].clone()).unwrap_or_default() };
+        // a tab that never loaded keeps its list; a saved id the window could not show (a chat
+        // on a drive that is away, a paper that is not there) keeps its tick, as the user could
+        // not untick it
+        let merged = |pick: &Option<TabPick>, k: &str, shown: &BTreeSet<String>, gone: &[String]| -> Vec<String> {
+            if pick.is_none() {
+                return old_list(k);
+            }
+            let mut v = ticked(pick);
+            for d in old_list(k) {
+                if (!shown.contains(&d) || gone.contains(&d)) && !v.contains(&d) {
+                    v.push(d);
+                }
+            }
+            v
+        };
+        let rows_of = |secs: &[library::Section]| -> BTreeSet<String> {
+            secs.iter().flat_map(|s| s.main.iter().chain(&s.other).chain(&s.docs)).cloned().collect()
+        };
+        let chat_rows = chats.as_ref().map(|c| rows_of(&c.secs)).unwrap_or_default();
+        let (doc_rows, doc_gone) = research
+            .as_ref()
+            .map(|r| (r.paths.keys().cloned().collect::<BTreeSet<_>>(), r.missing.clone()))
+            .unwrap_or_default();
+        let code_list = match &code_pick {
+            Some(c) => c.iter().cloned().collect::<Vec<_>>(),
+            None => old_list("code"),
+        };
         let lists = BTreeMap::from([
-            ("code".to_string(), code_pick.iter().flatten().cloned().collect::<Vec<_>>()),
-            ("chats".to_string(), ticked(&chat_pick)),
-            ("research".to_string(), ticked(&research_pick)),
+            ("code".to_string(), code_list),
+            ("chats".to_string(), merged(&chat_pick, "chats", &chat_rows, &[])),
+            ("research".to_string(), merged(&research_pick, "research", &doc_rows, &doc_gone)),
         ]);
         match state::save_profile_preset(&profiles_path, &name, preset, &lists) {
             Ok(()) => println!(

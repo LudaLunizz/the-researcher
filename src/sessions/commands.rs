@@ -15,6 +15,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+/// How long a chat file of an earlier load is left for a session that may still be reading it.
+const KEEP_FRESH: std::time::Duration = std::time::Duration::from_secs(3600);
+
 /// Write one .txt per (name, text); only files this tool wrote earlier are removed first.
 pub(super) fn write_outputs(out_dir: &Path, docs: &[(String, String, String)]) -> std::io::Result<Vec<PathBuf>> {
     util::private_dir(out_dir)?;
@@ -23,15 +26,29 @@ pub(super) fn write_outputs(out_dir: &Path, docs: &[(String, String, String)]) -
         .ok()
         .and_then(|t| serde_json::from_str::<Vec<String>>(&t).ok())
         .unwrap_or_default();
+    let written: Vec<String> = docs.iter().map(|(d, _, _)| crate::text::store_name(d)).collect();
+    // A file of an earlier load that is still fresh may be read right now by another session
+    // (a big chat is read in parts over minutes): it stays, and the next load looks again.
+    let mut listed = written.clone();
     for f in old {
-        if !f.contains(['/', '\\']) && !f.is_empty() && f != "." && f != ".." {
-            let _ = fs::remove_file(out_dir.join(&f)); // never follow a path out of the folder
+        if f.contains(['/', '\\']) || f.is_empty() || f == "." || f == ".." || written.contains(&f) {
+            continue; // never follow a path out of the folder
+        }
+        let path = out_dir.join(&f);
+        let fresh = fs::metadata(&path)
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|t| t.elapsed().ok())
+            .is_some_and(|age| age < KEEP_FRESH);
+        if fresh {
+            listed.push(f);
+        } else {
+            let _ = fs::remove_file(path);
         }
     }
     // The manifest comes first: it lists the files about to be written, so a crash half way
     // leaves names that the next load removes, never files nobody knows about.
-    let written: Vec<String> = docs.iter().map(|(d, _, _)| crate::text::store_name(d)).collect();
-    util::write_atomic(&manifest, serde_json::to_string(&written).unwrap_or_default().as_bytes())?;
+    util::write_atomic(&manifest, serde_json::to_string(&listed).unwrap_or_default().as_bytes())?;
     for ((_, src, text), f) in docs.iter().zip(&written) {
         util::write_atomic(&out_dir.join(f), format!("SOURCE: {src}\n\n{text}\n").as_bytes())?;
     }
@@ -226,4 +243,25 @@ pub(crate) fn main(action: &Action, cfg: &Config, cfg_path: &Path, reg_path: &Pa
         println!("... {} more (--limit N)", items.len() - limit);
     }
     0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_fresh_file_of_another_load_stays_an_old_one_goes() {
+        let d = std::env::temp_dir().join(format!("rs-out-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        let doc = |n: &str| (n.to_string(), "src".to_string(), "text".to_string());
+        let a = write_outputs(&d, &[doc("sessions - a")]).unwrap_or_default();
+        let b = write_outputs(&d, &[doc("sessions - b")]).unwrap_or_default();
+        assert!(a[0].is_file() && b[0].is_file(), "a is fresh: another session may be reading it");
+        let old = SystemTime::now() - KEEP_FRESH - std::time::Duration::from_secs(60);
+        fs::File::options().write(true).open(&a[0]).and_then(|f| f.set_modified(old)).unwrap_or_default();
+        write_outputs(&d, &[doc("sessions - c")]).unwrap_or_default();
+        assert!(!a[0].exists(), "an old file of an earlier load is removed");
+        assert!(b[0].is_file());
+        let _ = fs::remove_dir_all(&d);
+    }
 }

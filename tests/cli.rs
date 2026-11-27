@@ -413,6 +413,19 @@ fn a_refused_record_is_skipped_not_stuck() {
 }
 
 #[test]
+fn a_failed_batch_counts_its_refused_records_as_queued() {
+    let e = Env::new();
+    let (url, _got) = receiver(vec![(400, r#"{"ok":false,"error":"record 1: bad day"}"#), (500, "oops")]);
+    e.share_on(&url);
+    e.log_lines(3);
+    let (code, out) = e.run(&["--usage-send"]);
+    assert_eq!(code, 1, "{out}");
+    // the batch never went through, so all three are sent again next time
+    assert!(out.contains("0 records sent before that, 3 stay queued"), "{out}");
+    assert!(e.sent_marker().is_none());
+}
+
+#[test]
 fn a_failed_send_keeps_the_queue() {
     let e = Env::new();
     let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
