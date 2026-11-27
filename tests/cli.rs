@@ -1995,7 +1995,8 @@ fn retitle_brings_in_an_inbox_and_archives_it() {
     let research = names_in(&e.lib.join("Research"));
     assert_eq!(research.len(), 2, "{research:?}");
     let html = research.iter().find(|n| Path::new(n).extension().is_some_and(|x| x == "html")).unwrap();
-    assert!(html.starts_with("Wireguard Setup 20"), "{html}");
+    // the date comes from the run folder's name, not from today's file time
+    assert!(html.starts_with("Wireguard Setup 2025"), "{html}");
     let body = read(&e.lib.join("Research").join(html));
     assert!(body.contains(&format!("<title>{}</title>", html.trim_end_matches(".html"))), "{body}");
     assert!(body.contains(&format!("<h1>{}</h1>", html.trim_end_matches(".html"))), "{body}");
@@ -2004,6 +2005,77 @@ fn retitle_brings_in_an_inbox_and_archives_it() {
     assert!(e.tmp.join("arch/pdfs/2025-06-02_deep-research_wireguard.pdf").exists());
     let (_, out) = e.run(&["--retitle"]);
     assert!(out.contains("nothing to rename"), "{out}");
+}
+
+#[cfg(unix)]
+#[test]
+fn retitle_tries_a_failed_render_again() {
+    let e = Env::new();
+    let run = e.tmp.join("inbox/2025-06-02-run");
+    write(&run.join("report.html"), "<html><title>Wireguard setup notes</title><body>body</body>");
+    let flag = e.tmp.join("render-ok");
+    let tp = |p: &Path| toml_path(p);
+    e.append_cfg(&format!(
+        "[retitle]\nmin_age = 0\n[[retitle.inbox]]\nfiles = {}\nto = \"Research\"\narchive = {}\narchive_folder = true\n\
+         render = \"test -e {} && cp {{html}} {{pdf}}\"\n",
+        tp(&e.tmp.join("inbox/*/report.html")),
+        tp(&e.tmp.join("arch/runs")),
+        flag.display(),
+    ));
+    let (_, out) = e.run(&["--retitle"]);
+    assert!(out.contains("FAILED:"), "{out}");
+    assert!(names_in(&e.lib.join("Research")).is_empty(), "nothing half brought in");
+    assert!(run.join("report.html").exists(), "the run stays in the inbox");
+    write(&flag, "");
+    let (code, out) = e.run(&["--retitle"]);
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(names_in(&e.lib.join("Research")).len(), 2, "{out}");
+    assert!(!run.exists(), "{out}");
+}
+
+#[test]
+fn retitle_does_not_swap_numbers_of_twin_titles() {
+    let e = Env::new();
+    write(&e.lib.join("notes/a_one.md"), "# snake_case Patterns In Rust Code Today 2025");
+    write(&e.lib.join("notes/b_two.md"), "# snake_case Patterns In Rust Code Today 2025");
+    e.append_cfg("[retitle]\nfolders = [\"notes\"]\nmin_age = 0\npattern = \"{year} - {title}\"\n");
+    let (code, out) = e.run(&["--retitle"]);
+    assert_eq!(code, 0, "{out}");
+    let first = names_in(&e.lib.join("notes"));
+    assert!(first.iter().any(|n| n.ends_with(" (2).md")), "{first:?}");
+    let (_, out) = e.run(&["--retitle"]);
+    assert!(out.contains("nothing to rename"), "{out}");
+    assert_eq!(names_in(&e.lib.join("notes")), first);
+}
+
+#[test]
+fn retitle_leaves_the_parts_of_an_index_folder_alone() {
+    let e = Env::new();
+    write(&e.lib.join("notes/index.html"), "<title>Report</title><a href=part_two.html>2</a>");
+    write(&e.lib.join("notes/part_two.html"), "<title>Part Two of the Report</title>");
+    e.append_cfg("[retitle]\nfolders = [\"notes\"]\nmin_age = 0\n");
+    let (code, out) = e.run(&["--retitle"]);
+    assert_eq!(code, 0, "{out}");
+    assert!(e.lib.join("notes/part_two.html").exists(), "{out}");
+}
+
+#[cfg(unix)]
+#[test]
+fn retitle_inbox_inside_a_linked_library_is_not_brought_in_again() {
+    let e = Env::new();
+    write(&e.lib.join("R/first_report_here.html"), "<title>Wireguard setup notes</title>body");
+    let link = e.tmp.join("liblink");
+    std::os::unix::fs::symlink(&e.lib, &link).unwrap();
+    e.append_cfg(&format!(
+        "[retitle]\nmin_age = 0\n[[retitle.inbox]]\nfiles = {}\nto = \"R\"\n",
+        toml_path(&link.join("R/*.html"))
+    ));
+    let lib = link.to_string_lossy().into_owned();
+    for _ in 0..2 {
+        let (code, out) = e.run(&["--library", &lib, "--retitle"]);
+        assert_eq!(code, 0, "{out}");
+    }
+    assert!(names_in(&e.lib.join("R")).len() <= 2, "{:?}", names_in(&e.lib.join("R")));
 }
 
 #[test]
@@ -2065,7 +2137,8 @@ fn retitle_leaves_index_files_and_escaping_folders_alone() {
     assert_eq!(code, 0, "{out}");
     assert!(e.lib.join("notes/index.html").exists(), "{out}");
     assert!(!out.contains("index"), "{out}");
-    assert!(names_in(&e.lib.join("notes")).iter().any(|n| n.starts_with("Plain Note About Things 20")));
+    // the folder is one document (its index); the note is a part of it and keeps its name
+    assert!(e.lib.join("notes/plain_note.md").exists(), "{out}");
 
     let e = Env::new();
     e.append_cfg("[retitle]\nfolders = [\"../outside\"]\n");
