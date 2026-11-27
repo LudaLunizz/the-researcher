@@ -1,0 +1,1162 @@
+// SPDX-License-Identifier: MIT
+//! `--retitle`: give documents a house-style file name.
+//!
+//! Off unless the config has a `[retitle]` section; it is the one command that changes the
+//! library. Two jobs, in this order:
+//!
+//! 1. **Inbox**: files that match a `[[retitle.inbox]]` glob outside the library (another tool's
+//!    output folder) are copied into the library under a new name. HTML gets the new title in
+//!    `<title>` and the first `<h1>`, and a `render` command can make the PDF. The source (or the
+//!    folder that holds it) can then be moved to an `archive` folder.
+//! 2. **Library**: a document in one of the `folders` whose name does not match `keep` is
+//!    renamed; every file of that document (`x.html` and `x.pdf`) moves together.
+//!
+//! A new title is the found title (HTML `<title>`/`<h1>`, Markdown `# `, the first line of a PDF
+//! or text file, else the file name), cleaned by `strip`, dates and "round N" taken out, then
+//! shortened: by an OpenAI-compatible endpoint when `[retitle.llm]` is set, else by rules. The
+//! pattern (`{title} {year}`) makes the name. Document ids in config.toml sets, choices.json,
+//! names.json and profiles.json follow a rename. Everything done is written to `retitle.jsonl`
+//! in the data folder, and `retitle.json` remembers inbox files already brought in.
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::LazyLock;
+use std::time::{Duration, SystemTime};
+
+use regex::Regex;
+use serde_json::{Value, json};
+
+use crate::library::{self, Config, Glob};
+use crate::{config_edit, text, usage, util};
+
+/// The pattern when the config gives none.
+const DEFAULT_PATTERN: &str = "{title} {year}";
+/// Names that already fit when the config gives no `keep`: a space, then a year, no underscore.
+const DEFAULT_KEEP: &str = r"^[^_]* (19|20)\d\d\b";
+/// Added for "round N" in the found title, after the pattern.
+const DEFAULT_ROUND: &str = " - Round {n}";
+/// The longest file name made (characters, without the extension).
+const LONGEST: usize = 120;
+/// Characters of opening text sent with the title to the endpoint, by default.
+const DEFAULT_SEND_TEXT: usize = 600;
+/// The ledger's `to` for an inbox file that had nothing to name it by.
+const UNCLEAR_MARK: &str = "?unclear";
+/// A lock older than this is from a run that died.
+const STALE_LOCK: Duration = Duration::from_secs(3600);
+
+const MONTHS: [&str; 12] = [
+    "January",
+    "February",
+    "March",
+    "April",
+    "May",
+    "June",
+    "July",
+    "August",
+    "September",
+    "October",
+    "November",
+    "December",
+];
+
+/// Words dropped from the end of a title cut short by the rules.
+const TAIL_WORDS: [&str; 23] = [
+    "what", "how", "why", "when", "where", "which", "who", "a", "an", "and", "as", "at", "by", "for", "from", "in",
+    "of", "on", "or", "the", "to", "with", "vs",
+];
+/// Words that stay lower case inside a title made by the rules.
+const SMALL_WORDS: [&str; 14] = ["a", "an", "and", "as", "at", "by", "for", "in", "of", "on", "or", "the", "to", "vs"];
+/// Question openings dropped by the rules ("What are the ...", "How do I ...").
+static QUESTION_RE: LazyLock<Regex> = LazyLock::new(|| {
+    util::regex(
+        r"(?i)^(what|which|how|why|when|where|who|is|are|was|were|will|would|can|could|should|do|does|did)\b(\s+(is|are|was|were|do|does|did|i|we|you|the|a|an|to|it|they|can|should|would|will|have|has))*\s+",
+    )
+});
+static DATE_RE: LazyLock<Regex> = LazyLock::new(|| {
+    util::regex(
+        r"(?:^|[\s_-])((?:19|20)\d\d)(?:[-_. ](?:0[1-9]|1[0-2]))?(?:[-_. ](?:0[1-9]|[12]\d|3[01]))?(?:[-_ ]\d{4,6})?(?:$|[\s_,-])",
+    )
+});
+static ROUND_RE: LazyLock<Regex> = LazyLock::new(|| util::regex(r"(?i)[\s,(_-]*\bround[\s_-]*(\d{1,2})\b\)?"));
+static TITLE_RE: LazyLock<Regex> = LazyLock::new(|| util::regex(r"(?is)<title[^>]*>(.*?)</title\s*>"));
+static H1_RE: LazyLock<Regex> = LazyLock::new(|| util::regex(r"(?is)(<h1\b[^>]*>)(.*?)(</h1\s*>)"));
+static YMD: LazyLock<Regex> = LazyLock::new(|| util::regex(r"((?:19|20)\d\d)[-_.](\d\d)"));
+static TAG_RE: LazyLock<Regex> = LazyLock::new(|| util::regex(r"<[^>]*>"));
+static SPACES_RE: LazyLock<Regex> = LazyLock::new(|| util::regex(r"\s+"));
+static BAD_CHARS_RE: LazyLock<Regex> = LazyLock::new(|| util::regex(r#"[/\\:*?"<>|\x00-\x1f]"#));
+
+// ---------------------------------------------------------------- settings
+
+/// One `[[retitle.inbox]]` entry.
+#[derive(Debug, Clone)]
+struct Inbox {
+    /// Glob of files outside the library (`*` stays inside one folder name).
+    files: String,
+    /// Library folder the new copy goes to ("" = the library itself).
+    to: String,
+    /// Where the source goes after it was brought in; None = it stays (and is remembered).
+    archive: Option<PathBuf>,
+    /// Move the folder that holds the source instead of the file alone.
+    archive_folder: bool,
+    /// Copy into the library (false = only move it to `archive`, for duplicates of another inbox).
+    import: bool,
+    /// Command run after an HTML copy is made; `{html}` and `{pdf}` are replaced (quoted).
+    render: Option<String>,
+}
+
+/// The endpoint that shortens titles.
+#[derive(Debug, Clone)]
+struct Llm {
+    url: String,
+    model: String,
+    key: Option<String>,
+    timeout: Duration,
+    send_text: usize,
+}
+
+/// The `[retitle]` section, checked.
+#[derive(Debug)]
+struct Settings {
+    pattern: String,
+    round: String,
+    keep: Regex,
+    folders: Vec<String>,
+    strip: Vec<Regex>,
+    max_words: usize,
+    min_age: Duration,
+    inbox: Vec<Inbox>,
+    llm: Option<Llm>,
+    after: Option<String>,
+}
+
+fn err(msg: impl Into<String>) -> library::ConfigError {
+    library::ConfigError(msg.into())
+}
+
+fn get_str(t: &toml::Table, key: &str) -> Result<Option<String>, library::ConfigError> {
+    match t.get(key) {
+        None => Ok(None),
+        Some(toml::Value::String(s)) => Ok(Some(s.clone())),
+        Some(_) => Err(err(format!("[retitle] `{key}` must be a string"))),
+    }
+}
+
+fn get_int(t: &toml::Table, key: &str, default: u64) -> Result<u64, library::ConfigError> {
+    match t.get(key) {
+        None => Ok(default),
+        Some(toml::Value::Integer(n)) if *n >= 0 => Ok(n.cast_unsigned()),
+        Some(_) => Err(err(format!("[retitle] `{key}` must be a whole number, 0 or more"))),
+    }
+}
+
+fn get_bool(t: &toml::Table, key: &str, default: bool) -> Result<bool, library::ConfigError> {
+    match t.get(key) {
+        None => Ok(default),
+        Some(toml::Value::Boolean(b)) => Ok(*b),
+        Some(_) => Err(err(format!("[retitle] `{key}` must be true or false"))),
+    }
+}
+
+fn regex_of(pat: &str, key: &str) -> Result<Regex, library::ConfigError> {
+    Regex::new(pat).map_err(|e| err(format!("[retitle] `{key}`: {e}")))
+}
+
+/// Read `[retitle]`. Ok(None) = no section: the command is off.
+fn settings(cfg: &Config) -> Result<Option<Settings>, library::ConfigError> {
+    let t = match cfg.get("retitle") {
+        None => return Ok(None),
+        Some(toml::Value::Table(t)) => t,
+        Some(_) => return Err(err("[retitle] must be a table")),
+    };
+    let pattern = get_str(t, "pattern")?.unwrap_or_else(|| DEFAULT_PATTERN.into());
+    if !pattern.contains("{title}") {
+        return Err(err("[retitle] `pattern` must hold {title}"));
+    }
+    let keep = regex_of(&get_str(t, "keep")?.unwrap_or_else(|| DEFAULT_KEEP.into()), "keep")?;
+    let folders = library::str_list(t.get("folders"), "[retitle] folders")?
+        .into_iter()
+        .map(|f| f.trim_matches('/').to_string())
+        .collect();
+    let strip = library::str_list(t.get("strip"), "[retitle] strip")?
+        .iter()
+        .map(|p| regex_of(p, "strip"))
+        .collect::<Result<Vec<_>, _>>()?;
+    let inbox = match t.get("inbox") {
+        None => Vec::new(),
+        Some(toml::Value::Array(a)) => a.iter().map(inbox_of).collect::<Result<Vec<_>, _>>()?,
+        Some(_) => return Err(err("[retitle] `inbox` must be a list of tables ([[retitle.inbox]])")),
+    };
+    let llm = match t.get("llm") {
+        None => None,
+        Some(toml::Value::Table(l)) => Some(llm_of(l)?),
+        Some(_) => return Err(err("[retitle.llm] must be a table")),
+    };
+    Ok(Some(Settings {
+        pattern,
+        round: get_str(t, "round")?.unwrap_or_else(|| DEFAULT_ROUND.into()),
+        keep,
+        folders,
+        strip,
+        max_words: usize::try_from(get_int(t, "max_words", 8)?.clamp(1, 30)).unwrap_or(8),
+        min_age: Duration::from_secs(get_int(t, "min_age", 120)?),
+        inbox,
+        llm,
+        after: get_str(t, "after")?,
+    }))
+}
+
+fn inbox_of(v: &toml::Value) -> Result<Inbox, library::ConfigError> {
+    let toml::Value::Table(t) = v else { return Err(err("[[retitle.inbox]] must be a table")) };
+    let files = get_str(t, "files")?.ok_or_else(|| err("[[retitle.inbox]] needs `files`"))?;
+    let import = get_bool(t, "import", true)?;
+    let archive = get_str(t, "archive")?.map(|a| util::user_path(&a));
+    if !import && archive.is_none() {
+        return Err(err(format!("[[retitle.inbox]] {files}: `import = false` needs an `archive` folder")));
+    }
+    let to = get_str(t, "to")?.unwrap_or_default().trim_matches('/').to_string();
+    if to.split('/').any(|p| p == "..") {
+        return Err(err(format!("[[retitle.inbox]] {files}: `to` must stay inside the library")));
+    }
+    Ok(Inbox {
+        files,
+        to,
+        archive,
+        archive_folder: get_bool(t, "archive_folder", false)?,
+        import,
+        render: get_str(t, "render")?,
+    })
+}
+
+fn llm_of(t: &toml::Table) -> Result<Llm, library::ConfigError> {
+    let url = get_str(t, "url")?.ok_or_else(|| err("[retitle.llm] needs `url`"))?;
+    let key = match (get_str(t, "key_file")?, std::env::var("RESEARCHER_LLM_KEY").ok()) {
+        (_, Some(k)) if !k.trim().is_empty() => Some(k.trim().to_string()),
+        (Some(f), _) => {
+            let p = util::user_path(&f);
+            let k = fs::read_to_string(&p).map_err(|e| err(format!("[retitle.llm] key_file {}: {e}", p.display())))?;
+            Some(k.trim().to_string())
+        }
+        _ => None,
+    };
+    Ok(Llm {
+        url,
+        model: get_str(t, "model")?.unwrap_or_else(|| "auto".into()),
+        key,
+        timeout: Duration::from_secs(get_int(t, "timeout", 60)?.max(1)),
+        send_text: usize::try_from(get_int(t, "send_text", DEFAULT_SEND_TEXT as u64)?).unwrap_or(DEFAULT_SEND_TEXT),
+    })
+}
+
+// ---------------------------------------------------------------- titles
+
+/// What a document says it is called, and its opening text (for the endpoint).
+struct Found {
+    title: String,
+    opening: String,
+    /// Nothing to go on: no heading, no text, a one-word file name ("supp2"). Left alone.
+    unclear: bool,
+}
+
+fn clean_space(s: &str) -> String {
+    SPACES_RE.replace_all(s, " ").trim().to_string()
+}
+
+fn html_inner(s: &str) -> String {
+    clean_space(&htmlize::unescape(TAG_RE.replace_all(s, " ").as_ref()))
+}
+
+/// The file name as words: `GNOME-Stability_Research` → `GNOME Stability Research`.
+fn stem_words(stem: &str) -> String {
+    clean_space(&stem.replace(['_', '-', '.'], " "))
+}
+
+fn find_title(path: &Path) -> Found {
+    let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    let ext = util::ext_lower(path);
+    let mut title = String::new();
+    if ext == ".html" || ext == ".htm" {
+        if let Ok(raw) = fs::read_to_string(path) {
+            let t = TITLE_RE.captures(&raw).map(|c| html_inner(&c[1])).unwrap_or_default();
+            let h = H1_RE.captures(&raw).map(|c| html_inner(&c[2])).unwrap_or_default();
+            // the longer of the two: a <title> is sometimes cut short, an <h1> sometimes a logo
+            title = if h.chars().count() > t.chars().count() { h } else { t };
+        }
+    } else if ext == ".md"
+        && let Ok(raw) = fs::read_to_string(path)
+    {
+        title = raw.lines().find_map(|l| l.strip_prefix("# ")).map(clean_space).unwrap_or_default();
+    }
+    let opening = text::convert(path).map(|(_, t)| t).unwrap_or_default();
+    if title.is_empty() && (ext == ".txt" || ext == ".pdf") {
+        title = opening.lines().map(clean_space).find(|l| l.chars().count() >= 3).unwrap_or_default();
+        if title.chars().count() > 160 {
+            title.clear(); // a paragraph, not a heading
+        }
+    }
+    // a file name that says more than a generic heading ("Report") wins
+    let words = stem_words(&stem);
+    if title.is_empty() || (title.split_whitespace().count() < 2 && words.split_whitespace().count() >= 2) {
+        title = words;
+    }
+    let unclear = opening.trim().is_empty() && title.split_whitespace().count() < 2;
+    Found { title, opening, unclear }
+}
+
+/// The year and month a document is from: a date in its name, else its file time.
+fn when(path: &Path, meta_time: Option<SystemTime>) -> (i16, i8) {
+    let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    if let Some(c) = YMD.captures(&stem)
+        && let (Ok(y), Ok(m)) = (c[1].parse::<i16>(), c[2].parse::<i8>())
+        && (1..=12).contains(&m)
+    {
+        return (y, m);
+    }
+    let secs = meta_time
+        .unwrap_or_else(SystemTime::now)
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(0));
+    let z = crate::bands::local(secs);
+    (z.year(), z.month())
+}
+
+/// A found title without the parts the name gets anyway: `strip` matches, dates, "round N".
+/// Returns (clean title, round number).
+fn clean_title(s: &Settings, found: &str) -> (String, Option<u32>) {
+    let mut t = found.to_string();
+    for re in &s.strip {
+        t = re.replace_all(&t, "").into_owned();
+    }
+    let round = ROUND_RE.captures(&t).and_then(|c| c[1].parse::<u32>().ok());
+    t = ROUND_RE.replace_all(&t, " ").into_owned();
+    t = DATE_RE.replace_all(&t, " ").into_owned();
+    let t = clean_space(t.trim_matches(|c: char| c.is_whitespace() || ",;:-–—".contains(c)));
+    (t, round)
+}
+
+fn title_case(word: &str, first: bool) -> String {
+    let lower = word.to_lowercase();
+    if !first && SMALL_WORDS.contains(&lower.as_str()) {
+        return lower;
+    }
+    if word.chars().any(char::is_uppercase) {
+        return word.to_string(); // keeps "GNOME", "iroh", "macOS" as written
+    }
+    let mut c = word.chars();
+    c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default()
+}
+
+/// The rules: drop a question opening, cut at the first clause, keep `max` words, title case.
+fn shorten_by_rules(title: &str, max: usize) -> String {
+    let t = QUESTION_RE.replace(title, "");
+    let cut = t.find(['?', ':', ';', '(', '[', '!']).map_or(&*t, |i| &t[..i]);
+    let cut = match cut.find(", ") {
+        Some(i) if cut[..i].split_whitespace().count() >= 3 => &cut[..i],
+        _ => cut,
+    };
+    let mut words: Vec<&str> = cut.split_whitespace().take(max).collect();
+    while words.len() > 1 && words.last().is_some_and(|w| TAIL_WORDS.contains(&w.to_lowercase().as_str())) {
+        words.pop();
+    }
+    let out: Vec<String> = words.iter().enumerate().map(|(i, w)| title_case(w, i == 0)).collect();
+    let out = out.join(" ");
+    if out.is_empty() { title_case(title.trim(), true) } else { out }
+}
+
+/// Ask the endpoint for a short title. None = no usable answer (the rules take over).
+fn shorten_by_llm(llm: &Llm, title: &str, opening: &str, max: usize) -> Result<String, String> {
+    let opening = util::take_chars(opening, llm.send_text);
+    let user = if opening.is_empty() {
+        format!("Current title: {title}")
+    } else {
+        format!("Current title: {title}\n\nOpening text:\n{opening}")
+    };
+    let body = json!({
+        "model": llm.model,
+        "temperature": 0.2,
+        "max_tokens": 40,
+        "messages": [
+            {"role": "system", "content": format!(
+                "You name research papers. Reply with one short title of at most {max} words in Title \
+                 Case that says what the paper is about, like \"Android Phone Security\" or \"Games User \
+                 Research for Indie Devs\". No year, no date, no quotes, no full stop, no other text.")},
+            {"role": "user", "content": user},
+        ],
+    });
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .timeout_global(Some(llm.timeout))
+        .http_status_as_error(false)
+        .user_agent(format!("the-researcher/{}", env!("CARGO_PKG_VERSION")))
+        .build()
+        .into();
+    let mut req = agent.post(&llm.url).header("content-type", "application/json");
+    if let Some(k) = &llm.key {
+        req = req.header("authorization", &format!("Bearer {k}"));
+    }
+    let mut resp = req.send(body.to_string()).map_err(|e| e.to_string())?;
+    let status = resp.status().as_u16();
+    let text = resp.body_mut().read_to_string().unwrap_or_default();
+    if status != 200 {
+        return Err(format!("HTTP {status}"));
+    }
+    let v: Value = serde_json::from_str(&text).map_err(|e| format!("answer is not JSON: {e}"))?;
+    let said = v
+        .pointer("/choices/0/message/content")
+        .and_then(Value::as_str)
+        .ok_or_else(|| "answer has no choices[0].message.content".to_string())?;
+    // thinking models may wrap their answer: the last non-empty line is the title
+    let line = said
+        .replace("</think>", "\n")
+        .lines()
+        .map(str::trim)
+        .rfind(|l| !l.is_empty())
+        .unwrap_or_default()
+        .trim_matches(|c: char| c == '"' || c == '\'' || c == '*' || c == '.' || c == '`' || c.is_whitespace())
+        .to_string();
+    let line = line.strip_prefix("Title:").map_or(line.as_str(), str::trim).to_string();
+    let line = clean_space(&DATE_RE.replace_all(&line, " "));
+    let n = line.split_whitespace().count();
+    if n == 0 || n > max + 2 || line.chars().count() > LONGEST {
+        return Err(format!("answer does not look like a title: {:?}", util::take_chars(&line, 80)));
+    }
+    Ok(line)
+}
+
+/// A title as a file name: no path or reserved characters, not too long, no dots at the ends.
+fn safe_name(s: &str) -> String {
+    let s = clean_space(&BAD_CHARS_RE.replace_all(s, " "));
+    let s = util::take_chars(&s, LONGEST).trim();
+    s.trim_matches(|c: char| c == '.' || c.is_whitespace()).to_string()
+}
+
+/// The name from the pattern: `{title}`, `{year}`, `{month}`; then " - Round N" when found.
+fn render_name(s: &Settings, title: &str, year: i16, month: i8, round: Option<u32>) -> String {
+    let month_name = MONTHS.get(usize::try_from(month - 1).unwrap_or(0)).copied().unwrap_or("");
+    let mut name =
+        s.pattern.replace("{title}", title).replace("{year}", &year.to_string()).replace("{month}", month_name);
+    if let Some(n) = round.filter(|n| *n > 1) {
+        name.push_str(&s.round.replace("{n}", &n.to_string()));
+    }
+    safe_name(&name)
+}
+
+// ---------------------------------------------------------------- the ledger
+
+/// `retitle.json` in the data folder: inbox sources done, and titles found before (so the same
+/// source title always gets the same name, which also finds a duplicate in a second inbox).
+struct Ledger {
+    path: PathBuf,
+    data: serde_json::Map<String, Value>,
+}
+
+impl Ledger {
+    fn open() -> Ledger {
+        let path = util::join(&usage::data_home(), "retitle.json");
+        let data = match fs::read(&path) {
+            Ok(b) => {
+                if let Ok(Value::Object(m)) = serde_json::from_slice::<Value>(&b) {
+                    m
+                } else {
+                    util::set_aside(&path);
+                    serde_json::Map::new()
+                }
+            }
+            Err(_) => serde_json::Map::new(),
+        };
+        Ledger { path, data }
+    }
+
+    fn section(&mut self, key: &str) -> &mut serde_json::Map<String, Value> {
+        let e = self.data.entry(key.to_string()).or_insert_with(|| json!({}));
+        if !e.is_object() {
+            *e = json!({});
+        }
+        e.as_object_mut().unwrap_or_else(|| unreachable!("just made an object"))
+    }
+
+    fn done(&self, src: &Path) -> bool {
+        self.data.get("done").and_then(|d| d.get(src.to_string_lossy().as_ref())).is_some()
+    }
+
+    fn unclear(&self, src: &Path) -> bool {
+        self.data
+            .get("done")
+            .and_then(|d| d.get(src.to_string_lossy().as_ref()))
+            .and_then(|r| r.get("to"))
+            .and_then(Value::as_str)
+            == Some(UNCLEAR_MARK)
+    }
+
+    fn mark_done(&mut self, src: &Path, to: &str) {
+        let rec = json!({"to": to, "when": jiff::Timestamp::now().to_string()});
+        self.section("done").insert(src.to_string_lossy().into_owned(), rec);
+    }
+
+    fn title_for(&self, clean: &str) -> Option<String> {
+        self.data.get("titles").and_then(|t| t.get(clean.to_lowercase())).and_then(Value::as_str).map(str::to_string)
+    }
+
+    fn remember_title(&mut self, clean: &str, short: &str) {
+        self.section("titles").insert(clean.to_lowercase(), Value::String(short.to_string()));
+    }
+
+    fn save(&self) -> std::io::Result<()> {
+        util::make_parent(&self.path)?;
+        util::write_atomic(&self.path, util::json_indent1(&Value::Object(self.data.clone())).as_bytes())
+    }
+}
+
+/// One line of `retitle.jsonl` (what was done, to undo by hand).
+fn log_line(rec: &Value) {
+    let path = util::join(&usage::data_home(), "retitle.jsonl");
+    let mut line = rec.to_string();
+    line.push('\n');
+    let _ = util::make_parent(&path).and_then(|()| {
+        use std::io::Write;
+        fs::OpenOptions::new().create(true).append(true).open(&path)?.write_all(line.as_bytes())
+    });
+}
+
+/// Only one `--retitle` at a time (a timer and a hand run): a lock file in the data folder.
+struct Lock(PathBuf);
+
+impl Lock {
+    fn take() -> Option<Lock> {
+        let path = util::join(&usage::data_home(), "retitle.lock");
+        let _ = util::make_parent(&path);
+        if let Ok(m) = fs::metadata(&path)
+            && m.modified().ok().and_then(|t| t.elapsed().ok()).is_some_and(|age| age > STALE_LOCK)
+        {
+            let _ = fs::remove_file(&path);
+        }
+        fs::OpenOptions::new().write(true).create_new(true).open(&path).ok().map(|_| Lock(path))
+    }
+}
+
+impl Drop for Lock {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.0);
+    }
+}
+
+// ---------------------------------------------------------------- finding files
+
+/// Files matching a glob whose `*`, `?` and `[...]` stay inside one path part.
+fn fs_glob(pattern: &str) -> Vec<PathBuf> {
+    let full = util::user_path(pattern);
+    let mut base = PathBuf::new();
+    let mut rest: Vec<String> = Vec::new();
+    for comp in full.components() {
+        let part = comp.as_os_str().to_string_lossy().into_owned();
+        if rest.is_empty() && !library::is_glob(&part) {
+            base.push(comp.as_os_str());
+        } else {
+            rest.push(part);
+        }
+    }
+    let mut hits = vec![base];
+    for (i, part) in rest.iter().enumerate() {
+        let last = i + 1 == rest.len();
+        let g = Glob::new(part);
+        let mut next = Vec::new();
+        for dir in &hits {
+            if !library::is_glob(part) {
+                let p = dir.join(part);
+                if p.exists() {
+                    next.push(p);
+                }
+                continue;
+            }
+            let Ok(rd) = fs::read_dir(dir) else { continue };
+            for e in rd.flatten() {
+                let name = e.file_name().to_string_lossy().into_owned();
+                if name.starts_with('.') || !g.matches(&name) {
+                    continue;
+                }
+                let is_dir = e.path().is_dir();
+                if last != is_dir {
+                    next.push(e.path());
+                }
+            }
+        }
+        hits = next;
+    }
+    if rest.is_empty() {
+        hits.retain(|p| p.is_file());
+    }
+    hits.sort();
+    hits
+}
+
+/// The newest change time of `path`, and of the files right inside it when it is a folder.
+fn newest_change(path: &Path) -> Option<SystemTime> {
+    let own = fs::metadata(path).and_then(|m| m.modified()).ok();
+    if !path.is_dir() {
+        return own;
+    }
+    let inner = fs::read_dir(path)
+        .ok()
+        .into_iter()
+        .flat_map(std::iter::Iterator::flatten)
+        .filter_map(|e| e.metadata().and_then(|m| m.modified()).ok())
+        .max();
+    own.max(inner)
+}
+
+fn settled(path: &Path, min_age: Duration) -> bool {
+    newest_change(path).and_then(|t| t.elapsed().ok()).is_some_and(|age| age >= min_age)
+}
+
+/// A free file name: `stem` + `ext` in `dir`, or `stem (2)` + `ext`, ... (checked for every
+/// extension in `exts`, so an HTML and its PDF keep the same stem).
+fn free_stem(dir: &Path, stem: &str, exts: &[String], reserved: &[PathBuf]) -> String {
+    for n in 1..1000 {
+        let cand = if n == 1 { stem.to_string() } else { format!("{stem} ({n})") };
+        let taken = exts.iter().any(|e| {
+            let p = dir.join(format!("{cand}{e}"));
+            p.exists() || reserved.contains(&p)
+        });
+        if !taken {
+            return cand;
+        }
+    }
+    format!("{stem} ({})", std::process::id())
+}
+
+// ---------------------------------------------------------------- doing it
+
+/// What one run did, for the output and the `after` command.
+#[derive(Default)]
+struct Report {
+    lines: Vec<String>,
+    changes: Vec<Value>,
+    failed: usize,
+    /// {old doc id: new doc id} for the state files.
+    renamed_ids: BTreeMap<String, String>,
+}
+
+struct Run<'a> {
+    s: &'a Settings,
+    lib: PathBuf,
+    dry: bool,
+    ledger: Ledger,
+    rep: Report,
+    /// The endpoint failed once this run: the rules do the rest (no 60 s wait per file).
+    llm_down: bool,
+    /// Names given out this run (a dry run makes no files, so it must not give one out twice).
+    reserved: Vec<PathBuf>,
+}
+
+impl Run<'_> {
+    /// The new title of a document (cached per clean source title).
+    /// (new title, round, how it was made: `endpoint|rules|memory, from "<clean title>"`).
+    fn new_title(&mut self, found: &Found) -> (String, Option<u32>, String) {
+        let (title, round, how, clean) = self.make_title(found);
+        (title, round, format!("{how}, from {:?}", util::take_chars(&clean, 100)))
+    }
+
+    fn make_title(&mut self, found: &Found) -> (String, Option<u32>, &'static str, String) {
+        let (clean, round) = clean_title(self.s, &found.title);
+        if let Some(t) = self.ledger.title_for(&clean) {
+            return (t, round, "memory", clean);
+        }
+        // a name of up to three words with capitals ("Julius Caesar") is taken as it is
+        let short_enough = clean.split_whitespace().count() <= 3 && clean.chars().any(char::is_uppercase);
+        let (title, how) = match &self.s.llm {
+            Some(llm) if !self.llm_down && !short_enough => {
+                match shorten_by_llm(llm, &clean, &found.opening, self.s.max_words) {
+                    Ok(t) => (t, "endpoint"),
+                    Err(e) => {
+                        self.rep.lines.push(format!("NOTE: title endpoint failed ({e}); rules used from here on"));
+                        self.llm_down = true;
+                        (shorten_by_rules(&clean, self.s.max_words), "rules")
+                    }
+                }
+            }
+            _ => (shorten_by_rules(&clean, self.s.max_words), "rules"),
+        };
+        let title = safe_name(&title);
+        if !self.dry {
+            self.ledger.remember_title(&clean, &title);
+        }
+        (title, round, how, clean)
+    }
+
+    fn inbox(&mut self, ib: &Inbox) {
+        for src in fs_glob(&ib.files) {
+            if util::inside(&src, &self.lib)
+                || (self.ledger.done(&src) && (ib.archive.is_none() || self.ledger.unclear(&src)))
+            {
+                continue;
+            }
+            let unit = if ib.archive_folder {
+                src.parent().map_or_else(|| src.clone(), Path::to_path_buf)
+            } else {
+                src.clone()
+            };
+            if !settled(&unit, self.s.min_age) {
+                self.rep.lines.push(format!(
+                    "WAITING: {} (changed less than {} s ago)",
+                    util::tilde(&src),
+                    self.s.min_age.as_secs()
+                ));
+                continue;
+            }
+            let mut to_id = String::new();
+            if ib.import && !self.ledger.done(&src) {
+                match self.import(ib, &src) {
+                    Ok(Some(id)) => to_id = id,
+                    Ok(None) => {
+                        // nothing to name it by: said once, then left where it is
+                        self.rep.lines.push(format!(
+                            "UNCLEAR: {} (no heading or text to name it by; not brought in)",
+                            util::tilde(&src)
+                        ));
+                        if !self.dry {
+                            self.ledger.mark_done(&src, UNCLEAR_MARK);
+                        }
+                        continue;
+                    }
+                    Err(e) => {
+                        self.rep.failed += 1;
+                        self.rep.lines.push(format!("FAILED: {}: {e}", util::tilde(&src)));
+                        continue;
+                    }
+                }
+            }
+            if let Some(arch) = &ib.archive {
+                self.archive(&unit, arch, &to_id);
+            }
+            if !self.dry {
+                self.ledger.mark_done(&src, &to_id);
+            }
+        }
+    }
+
+    /// Copy one inbox file into the library under its new name; returns the new doc id, or
+    /// None when the file has nothing to name it by.
+    fn import(&mut self, ib: &Inbox, src: &Path) -> Result<Option<String>, String> {
+        let found = find_title(src);
+        if found.unclear {
+            return Ok(None);
+        }
+        let (title, round, how) = self.new_title(&found);
+        let (year, month) = when(src, fs::metadata(src).and_then(|m| m.modified()).ok());
+        let stem = render_name(self.s, &title, year, month, round);
+        let ext = util::ext_lower(src);
+        let dest_dir = if ib.to.is_empty() { self.lib.clone() } else { util::join(&self.lib, &ib.to) };
+        let is_html = ext == ".html" || ext == ".htm";
+        let mut exts = vec![ext.clone()];
+        if is_html && ib.render.is_some() {
+            exts.push(".pdf".into());
+        }
+        let stem = free_stem(&dest_dir, &stem, &exts, &self.reserved);
+        for e in &exts {
+            self.reserved.push(dest_dir.join(format!("{stem}{e}")));
+        }
+        let dest = dest_dir.join(format!("{stem}{ext}"));
+        let id = id_of(&ib.to, &stem);
+        self.rep.lines.push(format!("IMPORTED: {} -> {id}{ext} (title by {how})", util::tilde(src)));
+        if self.dry {
+            return Ok(Some(id));
+        }
+        fs::create_dir_all(&dest_dir).map_err(|e| format!("{}: {e}", dest_dir.display()))?;
+        let data = if is_html {
+            let raw = fs::read_to_string(src).map_err(|e| e.to_string())?;
+            set_html_title(&raw, &stem).into_bytes()
+        } else if ext == ".md" {
+            let raw = fs::read_to_string(src).map_err(|e| e.to_string())?;
+            set_md_title(&raw, &stem).into_bytes()
+        } else {
+            fs::read(src).map_err(|e| e.to_string())?
+        };
+        // create_new: never over a file that appeared meanwhile
+        {
+            use std::io::Write;
+            let mut f = fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&dest)
+                .map_err(|e| format!("{}: {e}", dest.display()))?;
+            f.write_all(&data).map_err(|e| e.to_string())?;
+        }
+        let mut files = vec![util::tilde(&dest)];
+        if is_html && let Some(cmd) = &ib.render {
+            let pdf = dest_dir.join(format!("{stem}.pdf"));
+            match run_render(cmd, &dest, &pdf) {
+                Ok(()) if pdf.is_file() => files.push(util::tilde(&pdf)),
+                Ok(()) => self.rep.lines.push(format!("NOTE: render made no {}", util::tilde(&pdf))),
+                Err(e) => {
+                    self.rep.failed += 1;
+                    self.rep.lines.push(format!("FAILED: render of {}: {e}", util::tilde(&dest)));
+                }
+            }
+        }
+        let rec =
+            json!({"when": jiff::Timestamp::now().to_string(), "kind": "import", "from": src, "to": files, "id": id});
+        log_line(&rec);
+        self.rep.changes.push(rec);
+        Ok(Some(id))
+    }
+
+    fn archive(&mut self, unit: &Path, arch: &Path, id: &str) {
+        let Some(name) = unit.file_name().map(|n| n.to_string_lossy().into_owned()) else { return };
+        let (stem, ext) = if unit.is_dir() { (name.as_str(), "") } else { util::split_ext(&name) };
+        let stem = free_stem(arch, stem, &[ext.to_string()], &[]);
+        let dest = arch.join(format!("{stem}{ext}"));
+        self.rep.lines.push(format!("ARCHIVED: {} -> {}", util::tilde(unit), util::tilde(&dest)));
+        if self.dry {
+            return;
+        }
+        let res = fs::create_dir_all(arch).and_then(|()| fs::rename(unit, &dest));
+        match res {
+            Ok(()) => {
+                let rec = json!({"when": jiff::Timestamp::now().to_string(), "kind": "archive", "from": unit, "to": dest, "id": id});
+                log_line(&rec);
+                self.rep.changes.push(rec);
+            }
+            Err(e) => {
+                self.rep.failed += 1;
+                self.rep.lines.push(format!(
+                    "FAILED: could not move {} ({e}); it stays and is not brought in again",
+                    util::tilde(unit)
+                ));
+            }
+        }
+    }
+
+    /// Rename the documents in `folder` whose names do not fit.
+    fn folder(&mut self, folder: &str, exclude: &[Glob]) {
+        let dir = if folder.is_empty() { self.lib.clone() } else { util::join(&self.lib, folder) };
+        let Ok(rd) = fs::read_dir(&dir) else {
+            self.rep.lines.push(format!("NOTE: folder {} not found", util::tilde(&dir)));
+            return;
+        };
+        // stem → its document files (x.html, x.pdf)
+        let mut docs: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        for e in rd.flatten() {
+            let name = e.file_name().to_string_lossy().into_owned();
+            let is_file = e.file_type().is_ok_and(|t| t.is_file());
+            let (stem, ext) = util::split_ext(&name);
+            if !is_file || name.starts_with('.') || !library::DOC_EXTS.contains(&ext.to_lowercase().as_str()) {
+                continue;
+            }
+            docs.entry(stem.to_string()).or_default().push(ext.to_string());
+        }
+        for (stem, mut exts) in docs {
+            let id = id_of(folder, &stem);
+            if self.s.keep.is_match(&stem) || exclude.iter().any(|g| g.matches(&id)) {
+                continue;
+            }
+            exts.sort_by_key(|e| library::DOC_EXTS.iter().position(|d| *d == e.to_lowercase()).unwrap_or(9));
+            let main = dir.join(format!("{stem}{}", exts[0]));
+            if !settled(&main, self.s.min_age) {
+                self.rep.lines.push(format!("WAITING: {id} (changed less than {} s ago)", self.s.min_age.as_secs()));
+                continue;
+            }
+            let found = find_title(&main);
+            if found.unclear {
+                self.rep.lines.push(format!("UNCLEAR: {id} (no heading or text to name it by; left as it is)"));
+                continue;
+            }
+            let (title, round, how) = self.new_title(&found);
+            let (year, month) = when(&main, fs::metadata(&main).and_then(|m| m.modified()).ok());
+            let new_stem = render_name(self.s, &title, year, month, round);
+            if new_stem == stem || new_stem.is_empty() {
+                continue;
+            }
+            let new_stem = free_stem(&dir, &new_stem, &exts, &self.reserved);
+            let new_id = id_of(folder, &new_stem);
+            self.rep.lines.push(format!("RENAMED: {id} -> {new_id} ({}; title by {how})", exts.join(" ")));
+            if self.dry {
+                for e in &exts {
+                    self.reserved.push(dir.join(format!("{new_stem}{e}")));
+                }
+                continue;
+            }
+            let mut moved = Vec::new();
+            for e in &exts {
+                let (from, to) = (dir.join(format!("{stem}{e}")), dir.join(format!("{new_stem}{e}")));
+                match fs::rename(&from, &to) {
+                    Ok(()) => moved.push(json!([from, to])),
+                    Err(err) => {
+                        self.rep.failed += 1;
+                        self.rep.lines.push(format!("FAILED: {} ({err})", util::tilde(&from)));
+                    }
+                }
+            }
+            if !moved.is_empty() {
+                self.rep.renamed_ids.insert(id.clone(), new_id.clone());
+                let rec = json!({"when": jiff::Timestamp::now().to_string(), "kind": "rename", "from": id, "to": new_id, "files": moved});
+                log_line(&rec);
+                self.rep.changes.push(rec);
+            }
+        }
+    }
+}
+
+fn id_of(folder: &str, stem: &str) -> String {
+    if folder.is_empty() { stem.to_string() } else { format!("{folder}/{stem}") }
+}
+
+fn set_html_title(raw: &str, title: &str) -> String {
+    let esc = htmlize::escape_text(title);
+    let mut out = if TITLE_RE.is_match(raw) {
+        TITLE_RE.replace(raw, |_: &regex::Captures<'_>| format!("<title>{esc}</title>")).into_owned()
+    } else {
+        raw.to_string()
+    };
+    if H1_RE.is_match(&out) {
+        out = H1_RE.replace(&out, |c: &regex::Captures<'_>| format!("{}{esc}{}", &c[1], &c[3])).into_owned();
+    }
+    out
+}
+
+fn set_md_title(raw: &str, title: &str) -> String {
+    let mut done = false;
+    let lines: Vec<String> = raw
+        .split('\n')
+        .map(|l| {
+            if !done && l.starts_with("# ") {
+                done = true;
+                format!("# {title}")
+            } else {
+                l.to_string()
+            }
+        })
+        .collect();
+    lines.join("\n")
+}
+
+/// Run the render command: `{html}` and `{pdf}` become the quoted paths.
+fn run_render(cmd: &str, html: &Path, pdf: &Path) -> Result<(), String> {
+    let line = cmd
+        .replace("{html}", &util::shell_quote(&html.to_string_lossy()))
+        .replace("{pdf}", &util::shell_quote(&pdf.to_string_lossy()));
+    let out = shell(&line).output().map_err(|e| e.to_string())?;
+    if out.status.success() {
+        Ok(())
+    } else {
+        let msg = String::from_utf8_lossy(&out.stderr);
+        Err(format!("exit {}: {}", out.status.code().unwrap_or(-1), util::take_chars(msg.trim(), 300)))
+    }
+}
+
+fn shell(line: &str) -> Command {
+    if cfg!(windows) {
+        let mut c = Command::new("cmd");
+        c.args(["/C", line]);
+        c
+    } else {
+        let mut c = Command::new("sh");
+        c.args(["-c", line]);
+        c
+    }
+}
+
+/// Put the renames into the state files next to the config (choices, names, profiles).
+fn rename_in_state(cfg_dir: &Path, ids: &BTreeMap<String, String>) -> Vec<String> {
+    let mut notes = Vec::new();
+    for file in ["choices.json", "names.json", "profiles.json"] {
+        let path = util::join(cfg_dir, file);
+        let Ok(bytes) = fs::read(&path) else { continue };
+        let Ok(mut v) = serde_json::from_slice::<Value>(&bytes) else {
+            notes.push(format!("NOTE: {} not read, renames not put in it", path.display()));
+            continue;
+        };
+        if replace_ids(&mut v, ids) > 0
+            && let Err(e) = util::write_atomic(&path, util::json_indent1(&v).as_bytes())
+        {
+            notes.push(format!("NOTE: {}: {e}", path.display()));
+        }
+    }
+    notes
+}
+
+/// Replace every string and object key equal to an old id; returns how many.
+fn replace_ids(v: &mut Value, ids: &BTreeMap<String, String>) -> usize {
+    match v {
+        Value::String(s) => match ids.get(s.as_str()) {
+            Some(n) => {
+                *s = n.clone();
+                1
+            }
+            None => 0,
+        },
+        Value::Array(a) => a.iter_mut().map(|x| replace_ids(x, ids)).sum(),
+        Value::Object(m) => {
+            let mut n = 0;
+            let keys: Vec<String> = m.keys().filter(|k| ids.contains_key(k.as_str())).cloned().collect();
+            for k in keys {
+                if let Some(val) = m.remove(&k) {
+                    m.insert(ids[&k].clone(), val);
+                    n += 1;
+                }
+            }
+            n + m.values_mut().map(|x| replace_ids(x, ids)).sum::<usize>()
+        }
+        _ => 0,
+    }
+}
+
+/// `researcher --retitle [--dry-run]`. Exit 0 = done (or nothing to do), 1 = something failed,
+/// 6 = config error or no `[retitle]` section, 11 = another run holds the lock.
+pub(crate) fn main(cfg: &Config, cfg_path: &Path, library: &Path, dry: bool) -> i32 {
+    let s = match settings(cfg) {
+        Ok(Some(s)) => s,
+        Ok(None) => {
+            println!(
+                "RETITLE OFF: no [retitle] section in {}; nothing renamed (see the manual, \"Renaming \
+                 documents\")",
+                cfg_path.display()
+            );
+            return 6;
+        }
+        Err(e) => {
+            println!("CONFIG ERROR: {e}");
+            return 6;
+        }
+    };
+    let _lock = if dry {
+        None
+    } else {
+        let Some(l) = Lock::take() else {
+            println!("BUSY: another --retitle is running; nothing done");
+            return 11;
+        };
+        Some(l)
+    };
+    let exclude: Vec<Glob> =
+        library::str_list(cfg.get("exclude"), "exclude").unwrap_or_default().iter().map(|p| Glob::new(p)).collect();
+    let mut run = Run {
+        s: &s,
+        lib: library.to_path_buf(),
+        dry,
+        ledger: Ledger::open(),
+        rep: Report::default(),
+        llm_down: false,
+        reserved: Vec::new(),
+    };
+    for ib in &s.inbox {
+        run.inbox(ib);
+    }
+    for f in &s.folders {
+        run.folder(f, &exclude);
+    }
+    let Run { ledger, mut rep, .. } = run;
+    if !dry {
+        if let Err(e) = ledger.save() {
+            println!("NOTE: {}: {e}", ledger.path.display());
+        }
+        if !rep.renamed_ids.is_empty() {
+            match config_edit::rename_doc_ids(cfg_path, &rep.renamed_ids) {
+                Ok(0) => {}
+                Ok(n) => {
+                    rep.lines.push(format!("CONFIG: {n} document id(s) renamed in the sets of {}", cfg_path.display()));
+                }
+                Err(e) => {
+                    rep.failed += 1;
+                    rep.lines.push(format!("FAILED: sets in {} still name the old ids: {e}", cfg_path.display()));
+                }
+            }
+            rep.lines.extend(rename_in_state(&util::dirname(cfg_path), &rep.renamed_ids));
+        }
+    }
+    for l in &rep.lines {
+        println!("{l}");
+    }
+    let changed = rep.changes.len();
+    if !dry
+        && changed > 0
+        && let Some(cmd) = &s.after
+    {
+        let list = util::join(&usage::data_home(), "retitle-last.json");
+        let _ = util::write_atomic(&list, util::json_indent1(&Value::Array(rep.changes.clone())).as_bytes());
+        match shell(cmd).env("RESEARCHER_RETITLED", &list).status() {
+            Ok(st) if st.success() => {}
+            Ok(st) => {
+                rep.failed += 1;
+                println!("FAILED: after command exit {}", st.code().unwrap_or(-1));
+            }
+            Err(e) => {
+                rep.failed += 1;
+                println!("FAILED: after command: {e}");
+            }
+        }
+    }
+    let verb = if dry { "DRY RUN" } else { "RETITLE DONE" };
+    let planned = rep
+        .lines
+        .iter()
+        .filter(|l| l.starts_with("RENAMED") || l.starts_with("IMPORTED") || l.starts_with("ARCHIVED"))
+        .count();
+    let failed = if rep.failed > 0 { format!(", {} failed", rep.failed) } else { String::new() };
+    if planned == 0 {
+        println!("{verb}: nothing to rename{failed}");
+    } else {
+        println!("{verb}: {planned} change(s){failed}");
+    }
+    i32::from(rep.failed > 0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn s() -> Settings {
+        let cfg: Config = "[retitle]\nstrip = [\"^Deep research:\\\\s*\"]\n".parse().unwrap_or_default();
+        settings(&cfg).ok().flatten().unwrap_or_else(|| unreachable!())
+    }
+
+    #[test]
+    fn rules_make_short_titles() {
+        let st = s();
+        let (c, r) =
+            clean_title(&st, "Deep research: What are the industry-standard game research methodologies, frameworks");
+        assert_eq!(r, None);
+        assert_eq!(shorten_by_rules(&c, 8), "Industry-standard Game Research Methodologies");
+        let (c, _) = clean_title(&st, "Deep research: wireguard");
+        assert_eq!(shorten_by_rules(&c, 8), "Wireguard");
+        let (c, r) = clean_title(&st, "RTM Audio teardown round 2");
+        assert_eq!((shorten_by_rules(&c, 8).as_str(), r), ("RTM Audio Teardown", Some(2)));
+        let (c, _) = clean_title(&st, "CPP Windows Audio Drivers Research 2026 10 28");
+        assert_eq!(c, "CPP Windows Audio Drivers Research");
+        let (c, _) = clean_title(&st, "2026-11-17_deep-research_Topology-optimization-for-structural");
+        assert!(!c.contains("2026"), "{c}");
+    }
+
+    #[test]
+    fn names_follow_the_pattern() {
+        let st = s();
+        assert_eq!(render_name(&st, "Albert Einstein", 2026, 11, None), "Albert Einstein 2026");
+        assert_eq!(render_name(&st, "RTM Audio Teardown", 2026, 11, Some(2)), "RTM Audio Teardown 2026 - Round 2");
+        assert_eq!(render_name(&st, "a/b: c?", 2026, 11, None), "a b c 2026");
+        assert!(st.keep.is_match("Android Phone Security, November 2026 - Round 2"));
+        assert!(st.keep.is_match("3D Voxel Grid Budget for Generative Design in SolidCraft, November 2026"));
+        assert!(!st.keep.is_match("2026-11-17_deep-research_Second-round"));
+        assert!(!st.keep.is_match("GNOME-Stability-Research"));
+        assert!(!st.keep.is_match("CPP-Windows-Audio-Drivers-Research-2026-10-28"));
+    }
+
+    #[test]
+    fn html_title_and_h1_are_set() {
+        let out = set_html_title(
+            "<title>Deep research: x</title><h1 class=a>Deep research: x</h1><h1>keep</h1>",
+            "A & B 2026",
+        );
+        assert_eq!(out, "<title>A &amp; B 2026</title><h1 class=a>A &amp; B 2026</h1><h1>keep</h1>");
+        assert_eq!(set_md_title("intro\n# Old\n# Two", "New"), "intro\n# New\n# Two");
+    }
+
+    #[test]
+    fn ids_are_replaced_in_state() {
+        let mut v = json!({"s": {"selected": ["R/a", "R/b"], "known": ["R/a"]}, "docs": {"R/a": "name"}});
+        let ids: BTreeMap<String, String> = [("R/a".to_string(), "R/A 2026".to_string())].into();
+        assert_eq!(replace_ids(&mut v, &ids), 3);
+        assert_eq!(
+            v,
+            json!({"s": {"selected": ["R/A 2026", "R/b"], "known": ["R/A 2026"]}, "docs": {"R/A 2026": "name"}})
+        );
+    }
+}

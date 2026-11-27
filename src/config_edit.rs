@@ -226,6 +226,49 @@ fn set_usage(
     save_checked(cfg_path, &cfg, check, "answer")
 }
 
+/// Rename document ids in the `docs` lists of every `[sets.*]` (comments and layout kept).
+/// Globs are left alone: they match the new name or not, as written. Returns how many entries
+/// changed; the file is only written when one did.
+///
+/// # Errors
+/// [`ConfigEditError`], as for [`set_library`].
+pub(crate) fn rename_doc_ids(
+    cfg_path: &Path,
+    ids: &std::collections::BTreeMap<String, String>,
+) -> Result<usize, ConfigEditError> {
+    let Some(mut cfg) = read_doc(cfg_path)? else { return Ok(0) };
+    let mut n = 0;
+    if let Some(sets) = cfg.doc.get_mut("sets").and_then(Item::as_table_like_mut) {
+        for (_, set) in sets.iter_mut() {
+            let Some(docs) = set.as_table_like_mut().and_then(|t| t.get_mut("docs")).and_then(Item::as_array_mut)
+            else {
+                continue;
+            };
+            for v in docs.iter_mut() {
+                if let Some(new) = v.as_str().and_then(|old| ids.get(old)) {
+                    let mut nv = Value::from(new.as_str());
+                    *nv.decor_mut() = v.decor().clone();
+                    *v = nv;
+                    n += 1;
+                }
+            }
+        }
+    }
+    if n > 0 {
+        let has_old = |c: &library::Config| {
+            c.get("sets").and_then(toml::Value::as_table).is_some_and(|t| {
+                t.values().any(|s| {
+                    s.get("docs")
+                        .and_then(toml::Value::as_array)
+                        .is_some_and(|d| d.iter().any(|x| x.as_str().is_some_and(|x| ids.contains_key(x))))
+                })
+            })
+        };
+        save_checked(cfg_path, &cfg, |c| !has_old(c), "document ids")?;
+    }
+    Ok(n)
+}
+
 #[cfg(test)]
 mod tests {
     use std::path::{Path, PathBuf};

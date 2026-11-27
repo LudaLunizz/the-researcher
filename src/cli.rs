@@ -24,6 +24,7 @@ use crate::{APP, EXIT_NAME, code, config_edit, sessions, state, util};
 const SKIPPED_NAMED: usize = 20;
 
 #[derive(Parser, Clone)]
+#[command(group(clap::ArgGroup::new("dry_run_for").args(["usage_send", "retitle"]).multiple(true)))]
 #[command(
     name = "researcher",
     version,
@@ -113,8 +114,12 @@ struct Args {
     /// send the usage records not sent yet (only when sharing is on)
     #[arg(long)]
     usage_send: bool,
-    /// with --usage-send: print what would be sent, send nothing
-    #[arg(long, requires = "usage_send")]
+    /// give documents house-style file names and bring in new ones (needs a [retitle] section)
+    #[arg(long, conflicts_with_all = ["context", "profile", "sync"])]
+    retitle: bool,
+    /// with --usage-send: print what would be sent, send nothing; with --retitle: print the renames,
+    /// change nothing
+    #[arg(long, requires = "dry_run_for")]
     dry_run: bool,
     /// the researcher's text folder (default: researcher/text in your data folder, or `text_dir` in the
     /// config); session loads go to researcher/ in your cache folder
@@ -398,10 +403,41 @@ fn run(args: &Args) -> i32 {
         return sessions::main(&action, &cfg, &cfg_path, &util::join(&cfg_dir, "sessions.json"), &out);
     }
 
+    if args.retitle {
+        return retitle(args, &cfg_path);
+    }
     if let Some(name) = &args.profile {
         return load_profile(args, name, &cfg_path, &state_path);
     }
     load_both(args, &cfg_path, &state_path)
+}
+
+/// `--retitle`: the library as for a load (`--library`, `RESEARCHER_LIBRARY`, config), then the
+/// renames.
+fn retitle(args: &Args, cfg_path: &Path) -> i32 {
+    let cfg = match library::load_config(cfg_path) {
+        Ok(c) => c,
+        Err(e) => {
+            println!("CONFIG ERROR: {e}");
+            return 6;
+        }
+    };
+    let env_lib = std::env::var("RESEARCHER_LIBRARY").ok().filter(|s| !s.is_empty());
+    let lib = match args.library.clone().filter(|s| !s.is_empty()).or(env_lib) {
+        Some(l) => Some(l),
+        None => match library::cfg_str(&cfg, "library") {
+            Ok(l) => l.filter(|s| !s.is_empty()).map(str::to_string),
+            Err(e) => {
+                println!("CONFIG ERROR: {e}");
+                return 6;
+            }
+        },
+    };
+    let Some(lib) = lib.map(|l| util::user_path(&l)).filter(|l| l.is_dir()) else {
+        println!("NO LIBRARY: set `library` in {} to a folder; nothing renamed", cfg_path.display());
+        return 6;
+    };
+    crate::retitle::main(&cfg, cfg_path, &lib, args.dry_run)
 }
 
 /// The research side of a load, ready for the popup.
