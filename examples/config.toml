@@ -33,3 +33,9 @@ docs = ["myapp/roadmap"]
 # [sessions]
 # enabled = true
 # opencode = true      # also list opencode's chats
+
+# Optional: give documents from other tools a name in your own style (`researcher --retitle`).
+# The only command that renames files in the library; see the manual, "Renaming documents".
+# [retitle]
+# pattern = "{title} {year}"
+# folders = ["rust", "web"]

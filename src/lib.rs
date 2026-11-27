@@ -8,7 +8,8 @@
 //! tokens are spent on documents that are not needed. The ticked documents are read from a
 //! plain-text copy in the researcher's own folder (made once per document, redone when the
 //! source changes; PDF and HTML are squeezed for tokens) and their paths are printed, so the
-//! skill can Read them in full. Nothing in the library is ever changed or moved.
+//! skill can Read them in full. Nothing in the library is ever changed or moved, except by
+//! `--retitle`, which only runs when the config has a `[retitle]` section.
 
 mod bands;
 mod cli;
@@ -18,6 +19,7 @@ mod kinds;
 mod library;
 mod marks;
 mod popup;
+mod retitle;
 mod sessions;
 mod state;
 mod text;

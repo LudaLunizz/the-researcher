@@ -16,12 +16,13 @@ one function; the modules are private, so `cargo doc --document-private-items` i
 | `bands` | Day/Week/Month chips and the Today/Yesterday headings (jiff dates) |
 | `state` | Small state files: display names, window look |
 | `usage` | The local anonymous usage log and the opt-in daily send to the receiver |
+| `retitle` | `--retitle`: house-style file names, inbox folders brought in, ids followed in the state files, the optional title endpoint |
 | `config_edit` | Writing `config.toml` (starter config, one-line edits that keep comments) |
 | `util` | Small helpers (paths as strings, atomic writes, JSON output, Python-like string functions) |
 
 `worker/` is the separate Cloudflare Worker that receives the usage records; it shares no code
 with the crate.
 
-Rules that hold everywhere: nothing in the user's library is changed; the researcher's own
+Rules that hold everywhere: nothing in the user's library is changed (except by `--retitle`, only with a `[retitle]` section); the researcher's own
 folders are mode 700; errors are enums (`thiserror`) and `cli` turns them into exit codes; the
 window is never opened from a test (`RESEARCHER_NO_POPUP=1`).

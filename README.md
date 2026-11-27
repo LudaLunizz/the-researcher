@@ -37,7 +37,7 @@ A PDF costs **2.2 times** what the same content costs as clean text. Raw HTML is
 - **Earlier chats as context**: `/load-context` opens the same window but lists your earlier Claude Code and opencode chats. Tick the ones this session needs, and your past conversations become context — without reading every transcript in full. Chats you will come back to can be set apart with `/mark` and are found again under a **Marked** chip.
 - **Project profiles**: source code, chats and research side by side with presets. One click loads "the GUI files, the two chats where we debugged the renderer, and the colour-theory paper".
 - **Formats**: `.html`, `.md`, `.txt`, and `.pdf` (through `pdftotext` when installed, otherwise the built-in reader). Folders with an `index.html` count as one document.
-- **Read-only**: your library is never changed or moved. Claude reads a plain-text copy kept in the researcher's own folder (see [The text copy](#the-text-copy)).
+- **Read-only**: your library is never changed or moved. Claude reads a plain-text copy kept in the researcher's own folder (see [The text copy](#the-text-copy)). The one exception is `--retitle`, off until you add a `[retitle]` section: it gives documents from other tools a name in your own style (see the manual).
 
 ### The challenge
 
@@ -277,6 +277,7 @@ researcher --usage-export [FILE]  write the anonymous usage records to a file; n
 researcher --usage-share on|off   share the anonymous usage counts with the project, or not
 researcher --usage-before pdf|html|none  how you read research before; the conversion saving counts against it
 researcher --usage-send [--dry-run]  send the usage records not sent yet (only with sharing on)
+researcher --retitle [--dry-run]  give documents from other tools a name in your style (opt-in [retitle], see the manual)
 researcher --init [LIBRARY]       write a starter config
 researcher --sessions             list tracked closed sessions (opt-in, see Sessions)
 researcher --rename ID NAME       rename a tracked session ("" = back to the automatic name)
@@ -293,7 +294,7 @@ researcher --context --setup P    change a context preset, load nothing
 researcher --context --list       list the saved context presets
 ```
 
-It prints one path per ticked document; the skill tells Claude to read each one in full. The output lines and files are described in the [manual](docs/MANUAL.md#11-output-lines-and-exit-codes). Exit codes: 0 ok, 2 a mistyped flag or argument (the command-line parser's own), 10 a set, preset or profile name that is not valid or not known, 3 cancelled, 4 popup timed out, 5 custom set with no saved choice and no popup, 6 config or library problem, 7 sessions switched off, 8 session id not found or ambiguous, 9 usage sharing not switched on (`--usage-send`), 1 a send failed (the records stay queued).
+It prints one path per ticked document; the skill tells Claude to read each one in full. The output lines and files are described in the [manual](docs/MANUAL.md#11-output-lines-and-exit-codes). Exit codes: 0 ok, 2 a mistyped flag or argument (the command-line parser's own), 10 a set, preset or profile name that is not valid or not known, 3 cancelled, 4 popup timed out, 5 custom set with no saved choice and no popup, 6 config or library problem, 7 sessions switched off, 8 session id not found or ambiguous, 9 usage sharing not switched on (`--usage-send`), 11 another `--retitle` is running, 1 a send failed (the records stay queued) or a `--retitle` step failed.
 
 Files: config, saved choices, the session registry and context presets in `~/.config/researcher/` (`config.toml`, `choices.json`, `sessions.json`, `contexts.json`, marked chats in `marks.json`, display names in `names.json`, the last time chip and grouping in `ui.json`), the text copy in `~/.local/share/researcher/text/` (`.index.json` there tracks which source each copy came from), the usage log (`usage.jsonl` and its rotated `usage.jsonl.1`, `usage-id`, `usage-sent`, `usage-base`) in `~/.local/share/researcher/`, and session loads in `~/.cache/researcher/`.
 

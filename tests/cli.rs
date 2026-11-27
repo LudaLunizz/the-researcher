@@ -1906,3 +1906,151 @@ fn own_folders_are_for_this_user_only() {
     assert!(o.status.success());
     assert_eq!(mode(&picked), 0o755); // a folder the user picked keeps its permissions
 }
+
+// ---------------------------------------------------------------- --retitle
+
+fn names_in(dir: &Path) -> Vec<String> {
+    let mut v: Vec<String> =
+        fs::read_dir(dir).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+    v.sort();
+    v
+}
+
+#[test]
+fn retitle_is_off_without_its_section() {
+    let e = Env::new();
+    let (code, out) = e.run(&["--retitle"]);
+    assert_eq!(code, 6, "{out}");
+    assert!(out.contains("RETITLE OFF"), "{out}");
+    assert!(e.lib.join("rust/memory-a.md").exists());
+}
+
+#[test]
+fn retitle_renames_and_the_ids_follow() {
+    let e = Env::new();
+    write(&e.lib.join("notes/mem-leaks-2025-03-01.html"), "<title>x</title><h1>Memory Leaks in Rust</h1><p>a</p>");
+    write(&e.lib.join("notes/mem-leaks-2025-03-01.pdf"), "%PDF-1.4 not a real pdf");
+    write(&e.lib.join("notes/Kept Already 2024.md"), "# Kept");
+    e.append_cfg("[sets.notes]\ndocs = [\"notes/mem-leaks-2025-03-01\"]  # keep this comment\n");
+    write(&e.conf_dir.join("choices.json"), r#"{"notes": {"selected": ["notes/mem-leaks-2025-03-01"], "known": []}}"#);
+    e.append_cfg("[retitle]\nfolders = [\"notes\"]\nmin_age = 0\n");
+
+    let (code, out) = e.run(&["--retitle", "--dry-run"]);
+    assert_eq!(code, 0, "{out}");
+    assert!(out.contains("RENAMED: notes/mem-leaks-2025-03-01 -> notes/Memory Leaks in Rust 2025"), "{out}");
+    assert!(e.lib.join("notes/mem-leaks-2025-03-01.html").exists(), "a dry run changes nothing");
+
+    let (code, out) = e.run(&["--retitle"]);
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(
+        names_in(&e.lib.join("notes")),
+        ["Kept Already 2024.md", "Memory Leaks in Rust 2025.html", "Memory Leaks in Rust 2025.pdf"]
+    );
+    let cfg = read(&e.cfg);
+    assert!(cfg.contains("docs = [\"notes/Memory Leaks in Rust 2025\"]  # keep this comment"), "{cfg}");
+    assert!(read(&e.conf_dir.join("choices.json")).contains("notes/Memory Leaks in Rust 2025"));
+    assert!(read(&e.data.join("researcher/retitle.jsonl")).contains("\"kind\":\"rename\""));
+    let (code, out) = e.run(&["--no-popup", "notes"]);
+    assert_eq!(code, 0, "{out}");
+    assert!(!out.contains("MISSING"), "{out}");
+    let (_, out) = e.run(&["--retitle"]);
+    assert!(out.contains("nothing to rename"), "{out}");
+}
+
+#[test]
+fn retitle_waits_for_files_still_changing() {
+    let e = Env::new();
+    write(&e.lib.join("notes/fresh_file.md"), "# Fresh Notes on Things");
+    e.append_cfg("[retitle]\nfolders = [\"notes\"]\nmin_age = 3600\n");
+    let (code, out) = e.run(&["--retitle"]);
+    assert_eq!(code, 0, "{out}");
+    assert!(out.contains("WAITING: notes/fresh_file"), "{out}");
+    assert!(e.lib.join("notes/fresh_file.md").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn retitle_brings_in_an_inbox_and_archives_it() {
+    let e = Env::new();
+    let run = e.tmp.join("inbox/2025-06-02-run");
+    write(
+        &run.join("report.html"),
+        "<html><title>Deep research: wireguard setup</title><body><h1>Deep research: wireguard setup</h1>body</body>",
+    );
+    write(&run.join("status.json"), "{}");
+    write(&e.tmp.join("box-pdfs/2025-06-02_deep-research_wireguard.pdf"), "%PDF");
+    let tp = |p: &Path| toml_path(p);
+    e.append_cfg(&format!(
+        "[retitle]\nmin_age = 0\nstrip = ['^Deep research:\\s*']\n\
+         [[retitle.inbox]]\nfiles = {}\nto = \"Research\"\narchive = {}\narchive_folder = true\n\
+         render = \"cp {{html}} {{pdf}}\"\n\
+         [[retitle.inbox]]\nfiles = {}\nimport = false\narchive = {}\n",
+        tp(&e.tmp.join("inbox/*/report.html")),
+        tp(&e.tmp.join("arch/runs")),
+        tp(&e.tmp.join("box-pdfs/*_deep-research_*.pdf")),
+        tp(&e.tmp.join("arch/pdfs")),
+    ));
+    let (code, out) = e.run(&["--retitle"]);
+    assert_eq!(code, 0, "{out}");
+    let research = names_in(&e.lib.join("Research"));
+    assert_eq!(research.len(), 2, "{research:?}");
+    let html = research.iter().find(|n| Path::new(n).extension().is_some_and(|x| x == "html")).unwrap();
+    assert!(html.starts_with("Wireguard Setup 20"), "{html}");
+    let body = read(&e.lib.join("Research").join(html));
+    assert!(body.contains(&format!("<title>{}</title>", html.trim_end_matches(".html"))), "{body}");
+    assert!(body.contains(&format!("<h1>{}</h1>", html.trim_end_matches(".html"))), "{body}");
+    assert!(!run.exists(), "the run folder was moved");
+    assert!(e.tmp.join("arch/runs/2025-06-02-run/status.json").exists());
+    assert!(e.tmp.join("arch/pdfs/2025-06-02_deep-research_wireguard.pdf").exists());
+    let (_, out) = e.run(&["--retitle"]);
+    assert!(out.contains("nothing to rename"), "{out}");
+}
+
+#[test]
+fn retitle_asks_the_endpoint_for_long_titles() {
+    use std::io::{Read, Write};
+    let e = Env::new();
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let server = std::thread::spawn(move || {
+        let (mut s, _) = listener.accept().unwrap();
+        let mut req = Vec::new();
+        let mut buf = [0u8; 4096];
+        // read headers + body (content-length)
+        loop {
+            let n = s.read(&mut buf).unwrap();
+            req.extend_from_slice(&buf[..n]);
+            let text = String::from_utf8_lossy(&req).to_string();
+            if let Some(h) = text.find("\r\n\r\n") {
+                let len = text[..h]
+                    .lines()
+                    .find_map(|l| {
+                        l.to_lowercase().strip_prefix("content-length:").map(|v| v.trim().parse::<usize>().unwrap())
+                    })
+                    .unwrap_or(0);
+                if req.len() >= h + 4 + len {
+                    break;
+                }
+            }
+            if n == 0 {
+                break;
+            }
+        }
+        let body = r#"{"choices":[{"message":{"content":"\"Short Endpoint Title.\""}}]}"#;
+        write!(s, "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len()).unwrap();
+        String::from_utf8_lossy(&req).into_owned()
+    });
+    write(
+        &e.lib.join("notes/q_2025-01-05.md"),
+        "# What are the realistic prospects and risks of something rather long here\n\ntext",
+    );
+    e.append_cfg(&format!(
+        "[retitle]\nfolders = [\"notes\"]\nmin_age = 0\n[retitle.llm]\nurl = \"http://127.0.0.1:{port}/v1/chat/completions\"\nmodel = \"m1\"\n"
+    ));
+    let (code, out) = e.run_with(&["--retitle"], &[("RESEARCHER_LLM_KEY", "k-test")]);
+    assert_eq!(code, 0, "{out}");
+    assert!(out.contains("notes/Short Endpoint Title 2025 (.md; title by endpoint, from \"What are the"), "{out}");
+    let req = server.join().unwrap();
+    assert!(req.to_lowercase().contains("authorization: bearer k-test"), "{req}");
+    assert!(req.contains("\"model\":\"m1\""), "{req}");
+}

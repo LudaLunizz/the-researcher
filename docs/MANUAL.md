@@ -28,7 +28,7 @@ You keep research on disk (reports, notes, saved articles). Normally you would t
 3. You tick what this session needs and press **Load**.
 4. Claude reads exactly those documents, from a plain-text copy.
 
-Nothing is spent while the window is open, and nothing you leave unticked is read. Your own files are never changed or moved.
+Nothing is spent while the window is open, and nothing you leave unticked is read. Your own files are never changed or moved (only `--retitle`, which you switch on yourself, renames them).
 
 It works in Claude Code and in opencode, and the same program loads earlier chats (`/load-context`) and project source code (`--profile`).
 
@@ -128,6 +128,48 @@ docs = ["myapp/roadmap"]
 - **Changing defaults.** `researcher --setup SET` opens the window only to change the saved choice, and loads nothing. `researcher --list` shows every set, its size and its saved default.
 - **One-run overrides.** `--library PATH` or the environment variable `RESEARCHER_LIBRARY` points at another library for one run. `--config PATH` uses another config file.
 
+### Renaming documents (`--retitle`)
+
+Research that arrives from another tool often has a name of its own: `2026-11-24-Discord-TOS-on-bot-usage-and-what-to-do/report.html`, `GNOME-Stability-Research.pdf`. `researcher --retitle` gives such documents a name in your own style, for example `Discord Bot Rules 2026`. It is the one command that changes the library, so it is off until you add a `[retitle]` section to the config:
+
+```toml
+[retitle]
+pattern = "{title} {year}"           # also {month}; " - Round N" is added when the title says "round N"
+keep = '^[^_]* (19|20)\d\d\b'          # names that already fit are left alone (this is the default)
+folders = ["Research"]               # library folders checked, top level only; "" = the library itself
+strip = ['^Deep research:\s*']       # removed from a found title first
+max_words = 8                        # the longest title made
+min_age = 120                        # seconds a file must be unchanged before it is touched
+# after = "my-script"                # run after a run that changed something; RESEARCHER_RETITLED = a JSON list of the changes
+
+# Optional: shorten long titles with an OpenAI-compatible endpoint (a local model, a free pool).
+[retitle.llm]
+url = "http://127.0.0.1:3001/v1/chat/completions"
+model = "auto:fast"
+key_file = "~/.config/mypool/key"    # or RESEARCHER_LLM_KEY; sent as a Bearer token
+# send_text = 600                    # characters of opening text sent with the title (0 = the title only)
+# timeout = 60
+
+# Optional: bring in another tool's output folder.
+[[retitle.inbox]]
+files = "~/tool/runs/*/report.html"  # * stays inside one folder name
+to = "Research"                      # library folder for the copy
+archive = "~/research/originals"     # move the source here afterwards (leave out to keep it)
+archive_folder = true                # move the folder that holds the file, not the file alone
+render = "my-pdf-maker {html} {pdf}" # make a PDF from the new HTML copy
+
+[[retitle.inbox]]
+files = "~/tool/pdfs/*.pdf"          # PDFs of the same reports: tidy them away, do not copy them in
+import = false
+archive = "~/research/originals/pdfs"
+```
+
+**How a title is made.** The found title is the HTML `<title>` or first `<h1>` (the longer one), the first `# ` line of Markdown, or the first line of a PDF or text file; a one-word heading loses to a file name with more words. Then `strip` is applied and dates and "round N" are taken out. A title of up to three words with capitals ("Julius Caesar") is used as it is. A longer one goes to the endpoint when `[retitle.llm]` is set: it gets the title and the first `send_text` characters, nothing else, and must answer with a short title. Without an endpoint, or when it fails (once per run, then the rules do the rest), rules shorten it: a question opening goes, the title is cut at the first clause and kept to `max_words` words. The same found title always gets the same name, so a second inbox with the same report finds it. A file with no heading, no text and a one-word name (`supp2.pdf`) is reported as `UNCLEAR` and left alone.
+
+**What changes.** A renamed document moves with all its files (`x.html` and `x.pdf` together), and its id follows in the `docs` lists of your sets (comments kept), in `choices.json`, `names.json` and `profiles.json`, so nothing turns `MISSING`. Globs in sets are left as written. An inbox copy is a new file in `to`: an HTML copy gets the new name as its `<title>` and first `<h1>`, a Markdown copy as its first `# ` line. A name that is taken gets ` (2)`. Nothing is ever written over.
+
+**Running it.** `researcher --retitle --dry-run` prints what would happen and changes nothing. Run `researcher --retitle` by hand or from a timer (only one run at a time). Each change is a line in `~/.local/share/researcher/retitle.jsonl` (to undo it by hand), and `retitle.json` next to it remembers the inbox files already brought in and the titles given. The text copy of a renamed document is made again on the next load; `--sync --prune` removes the old one.
+
 ## 6. Earlier chats: `/load-context`
 
 This loads parts of your earlier Claude Code (and opencode) conversations as background, instead of retelling them.
@@ -225,6 +267,7 @@ With sharing on, a load starts a sender in the background at most once a day, so
 | Profile presets | `~/.config/researcher/profiles.json` |
 | Display names | `~/.config/researcher/names.json` |
 | Last chip and grouping | `~/.config/researcher/ui.json` |
+| Retitle log and memory | `~/.local/share/researcher/` (`retitle.jsonl`, `retitle.json`, `retitle-last.json`) |
 | Text copy of the library | `~/.local/share/researcher/text/` (or `text_dir` in the config) |
 | Usage log, install id, send marker | `~/.local/share/researcher/` (`usage.jsonl`, `usage.jsonl.1`, `usage-id`, `usage-sent`, `usage-base`) |
 | Loaded chats | `~/.cache/researcher/` |
@@ -259,6 +302,7 @@ The `.index.json` of the text copy and the chat output folder's `.manifest.json`
 | `RESEARCHER_LIBRARY` | The library for one run (same as `--library`). |
 | `RESEARCHER_NO_POPUP=1` | Never open a window: saved choices are used (scripts, tests). |
 | `RESEARCHER_HOST="name"` | The program name shown in the window title (default: opencode when `OPENCODE` is set, Claude Code otherwise). |
+| `RESEARCHER_LLM_KEY` | The key sent to the `[retitle.llm]` endpoint (instead of `key_file`). |
 | `RESEARCHER_PDF_READER=builtin` | Never use `pdftotext`; always the built-in PDF reader. |
 | `CLAUDE_CODE_SESSION_ID` | Set by Claude Code. The chat you are in is left out of the chat list, and `OPENCODE` does the same for opencode. |
 | `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_CACHE_HOME` | Move the three folders (on Windows they override the native ones). |
@@ -289,6 +333,7 @@ researcher --usage-export [FILE]        write the usage records to a file
 researcher --usage-share on|off         share anonymous usage counts, or not
 researcher --usage-before pdf|html|none how you read research before; the conversion saving counts against it
 researcher --usage-send [--dry-run]     send the usage records not sent yet
+researcher --retitle [--dry-run]        give documents house-style names, bring in inbox files ([retitle])
 researcher --version                    version
 ```
 
@@ -334,13 +379,16 @@ The paths are the only thing to read; every status line begins with a capitalise
 | `OPENCODE SKIPPED (...)` | opencode's chats could not be read; Claude Code's chats still loaded. |
 | `USAGE SHARING: not decided` | Sharing was never answered; the skill asks once. |
 | `MISSING` / `UNREADABLE` | A source or a chat transcript is gone or cannot be read; the rest loaded. |
+| `RENAMED: OLD -> NEW (...)` / `IMPORTED: SOURCE -> NEW (...)` / `ARCHIVED: SOURCE -> FOLDER` | `--retitle`: a document was renamed, an inbox file was copied in, a source was moved away. |
+| `WAITING` / `UNCLEAR` / `RETITLE OFF` | `--retitle`: a file changed less than `min_age` ago, a file has nothing to name it by, or the config has no `[retitle]` section (exit 6). |
+| `RETITLE DONE: N change(s)` / `DRY RUN: ...` | The end of a `--retitle` run. |
 
 Exit codes:
 
 | Code | Meaning |
 |---:|---|
 | 0 | ok |
-| 1 | a usage send failed (the records stay queued), or `--usage-export` could not write its file |
+| 1 | a usage send failed (the records stay queued), `--usage-export` could not write its file, or a `--retitle` step failed (the `FAILED` lines say which) |
 | 2 | a mistyped flag or missing argument (the command-line parser's own error; its text goes to stderr) |
 | 10 | a set, preset or profile name that is not valid (lowercase letters, digits, `. _ -`) or not known |
 | 3 | cancelled |
@@ -350,6 +398,7 @@ Exit codes:
 | 7 | sessions are switched off |
 | 8 | session id not found, or a prefix matches more than one |
 | 9 | usage sharing is not switched on (`--usage-send`) |
+| 11 | another `--retitle` is running |
 
 ## 12. Troubleshooting
 
