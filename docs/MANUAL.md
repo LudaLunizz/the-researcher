@@ -140,7 +140,7 @@ folders = ["Research"]               # library folders checked, top level only; 
 strip = ['^Deep research:\s*']       # removed from a found title first
 max_words = 8                        # the longest title made
 min_age = 120                        # seconds a file must be unchanged before it is touched
-# after = "my-script"                # run after a run that changed something; RESEARCHER_RETITLED = a JSON list of the changes
+# after = "python3 retitle-after.py"  # run after a run that changed something; RESEARCHER_RETITLED = a JSON list of the changes (examples/retitle-after.py)
 
 # Optional: shorten long titles with an OpenAI-compatible endpoint (a local model, a free pool).
 [retitle.llm]
@@ -167,6 +167,8 @@ archive = "~/research/originals/pdfs"
 **How a title is made.** The found title is the HTML `<title>` or first `<h1>` (the longer one), the first `# ` line of Markdown, or the first line of a PDF or text file; a one-word heading loses to a file name with more words. Then `strip` is applied and dates and "round N" are taken out. A title of up to three words with capitals ("Julius Caesar") is used as it is. A longer one goes to the endpoint when `[retitle.llm]` is set: it gets the title and the first `send_text` characters, nothing else, and must answer with a short title. Without an endpoint, or when it fails (once per run, then the rules do the rest), rules shorten it: a question opening goes, the title is cut at the first clause and kept to `max_words` words. The same found title always gets the same name, so a second inbox with the same report finds it. A file with no heading, no text and a one-word name (`supp2.pdf`) is reported as `UNCLEAR` and left alone.
 
 **What changes.** A renamed document moves with all its files (`x.html` and `x.pdf` together), and its id follows in the `docs` lists of your sets (comments kept), in `choices.json`, `names.json` and `profiles.json`, so nothing turns `MISSING`. Globs in sets are left as written. An inbox copy is a new file in `to`: an HTML copy gets the new name as its `<title>` and first `<h1>`, a Markdown copy as its first `# ` line. A name that is taken gets ` (2)`. Nothing is ever written over.
+
+**The `after` hook.** `examples/retitle-after.py` is a ready-made one with two optional jobs, switched on by environment variables (see its header): it repeats renames in a second copy of the library (a backup drive that only copies would otherwise keep the old name next to the new one; when the drive is not there the renames wait for the next run), and it adds each imported paper to an HTML list under "New arrivals" for you to sort by hand. A failing hook makes the run exit 1; the library is already changed by then.
 
 **Running it.** `researcher --retitle --dry-run` prints what would happen and changes nothing. Run `researcher --retitle` by hand or from a timer (only one run at a time). Each change is a line in `~/.local/share/researcher/retitle.jsonl` (to undo it by hand), and `retitle.json` next to it remembers the inbox files already brought in and the titles given. The text copy of a renamed document is made again on the next load; `--sync --prune` removes the old one.
 

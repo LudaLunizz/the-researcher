@@ -39,3 +39,4 @@ docs = ["myapp/roadmap"]
 # [retitle]
 # pattern = "{title} {year}"
 # folders = ["rust", "web"]
+# after = "python3 /path/to/retitle-after.py"   # see examples/retitle-after.py
