@@ -328,15 +328,21 @@ pub(super) fn save_presets(
     saved_any
 }
 
+/// Marks or names changed in a tab where no chat was ticked: save those, load nothing. Not in
+/// `--setup`: there an empty tick list is the preset to save.
+fn edits_only(setup: bool, picks: Option<&popup::TabPick>) -> bool {
+    !setup
+        && picks.is_some_and(|t| {
+            (!t.marks.is_empty() || !t.renames.is_empty()) && t.picks.iter().all(|p| p.ticked.is_empty())
+        })
+}
+
 /// Save and load what was picked (`picks` None: no popup, the saved presets). Returns the exit
 /// code.
 pub(crate) fn finish(c: Chats, cfg: &Config, a: &ContextArgs, picks: Option<popup::TabPick>) -> i32 {
     let Chats { mut presets, names, mut reg, catalog, secs, role } = c;
     let secondary = role.is_secondary();
-    // marks or names changed in a tab where no chat was ticked: save those, load nothing
-    let edits_only = picks
-        .as_ref()
-        .is_some_and(|t| (!t.marks.is_empty() || !t.renames.is_empty()) && t.picks.iter().all(|p| p.ticked.is_empty()));
+    let edits_only = edits_only(a.mode.is_setup(), picks.as_ref());
     let unsaved: Vec<&str> = names.iter().filter(|n| !presets.contains_key(*n)).map(String::as_str).collect();
     if picks.is_none() && !unsaved.is_empty() {
         if !secondary {
@@ -467,4 +473,24 @@ pub(crate) fn finish(c: Chats, cfg: &Config, a: &ContextArgs, picks: Option<popu
         println!("{note}");
     }
     0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::BTreeMap;
+
+    #[test]
+    fn setup_saves_an_empty_preset_even_with_a_mark() {
+        let t = popup::TabPick {
+            picks: Vec::new(),
+            renames: BTreeMap::new(),
+            marks: [("aaaa".to_string(), true)].into(),
+            chip: crate::bands::Chip::All,
+            group: crate::kinds::Grouping::default(),
+        };
+        assert!(edits_only(false, Some(&t)), "a plain load with only a mark loads nothing");
+        assert!(!edits_only(true, Some(&t)), "--setup goes on and saves the (empty) preset");
+        assert!(!edits_only(false, None));
+    }
 }
