@@ -267,7 +267,9 @@ pub(crate) fn close_own_dir(path: &Path) {
 /// Whether `path` (followed through any links) lies inside `root` (also followed). A link in the
 /// library that points out of it is not read.
 pub(crate) fn inside(path: &Path, root: &Path) -> bool {
-    fs::canonicalize(path).is_ok_and(|p| p.starts_with(root))
+    // the root too: a library reached through a link (macOS `/tmp`) would hold nothing otherwise
+    let root = fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+    fs::canonicalize(path).is_ok_and(|p| p.starts_with(&root))
 }
 
 /// `os.makedirs(dirname(path), exist_ok=True)`.

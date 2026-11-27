@@ -156,7 +156,7 @@ files = "~/tool/runs/*/report.html"  # * stays inside one folder name
 to = "Research"                      # library folder for the copy
 archive = "~/research/originals"     # move the source here afterwards (leave out to keep it)
 archive_folder = true                # move the folder that holds the file, not the file alone
-render = "my-pdf-maker {html} {pdf}" # make a PDF from the new HTML copy
+render = "my-pdf-maker {html} {pdf}" # make a PDF from the new HTML copy (paths come quoted for sh, or cmd on Windows)
 
 [[retitle.inbox]]
 files = "~/tool/pdfs/*.pdf"          # PDFs of the same reports: tidy them away, do not copy them in
@@ -166,7 +166,7 @@ archive = "~/research/originals/pdfs"
 
 **How a title is made.** The found title is the HTML `<title>` or first `<h1>` (the longer one), the first `# ` line of Markdown, or the first line of a PDF or text file; a one-word heading loses to a file name with more words. Then `strip` is applied and dates and "round N" are taken out. A title of up to three words with capitals ("Julius Caesar") is used as it is. A longer one goes to the endpoint when `[retitle.llm]` is set: it gets the title and the first `send_text` characters, nothing else, and must answer with a short title. Without an endpoint, or when it fails (once per run, then the rules do the rest), rules shorten it: a question opening goes, the title is cut at the first clause and kept to `max_words` words. The same found title always gets the same name, so a second inbox with the same report finds it. A file with no heading, no text and a one-word name (`supp2.pdf`) is reported as `UNCLEAR` and left alone.
 
-**What changes.** A renamed document moves with all its files (`x.html` and `x.pdf` together), and its id follows in the `docs` lists of your sets (comments kept), in `choices.json`, `names.json` and `profiles.json`, so nothing turns `MISSING`. Globs in sets are left as written. An inbox copy is a new file in `to`: an HTML copy gets the new name as its `<title>` and first `<h1>`, a Markdown copy as its first `# ` line. A name that is taken gets ` (2)`. Nothing is ever written over.
+**What changes.** A renamed document moves with all its files (`x.html` and `x.pdf` together), and its id follows in the `docs` lists of your sets (comments kept), in `choices.json`, `names.json` and `profiles.json`, so nothing turns `MISSING`. Globs in sets are left as written. An inbox copy is a new file in `to`: an HTML copy gets the new name as its `<title>` and first `<h1>`, a Markdown copy as its first `# ` line. A name that is taken gets ` (2)`. Nothing is ever written over. `{year}` and `{month}` come from a date in the file name, else in the name of the folder it sits in (`2026-11-24-topic/report.html`), else in the title, else from the file time. When `render` fails or makes no PDF, the copy is taken back out and the file stays new in the inbox, so the next run tries again.
 
 **The `after` hook.** `examples/retitle-after.py` is a ready-made one with two optional jobs, switched on by environment variables (see its header): it repeats renames in a second copy of the library (a backup drive that only copies would otherwise keep the old name next to the new one; when the drive is not there the renames wait for the next run), and it adds each imported paper to an HTML list under "New arrivals" for you to sort by hand. A failing hook makes the run exit 1; the library is already changed by then.
 

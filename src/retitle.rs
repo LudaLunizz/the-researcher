@@ -39,6 +39,8 @@ const DEFAULT_KEEP: &str = r"^[^_]* (19|20)\d\d\b";
 const DEFAULT_ROUND: &str = " - Round {n}";
 /// The longest file name made (characters, without the extension).
 const LONGEST: usize = 120;
+/// ... and in bytes: ext4 and APFS take 255 bytes a name, and " (NNN)" + ".html" must still fit.
+const LONGEST_BYTES: usize = 200;
 /// Characters of opening text sent with the title to the endpoint, by default.
 const DEFAULT_SEND_TEXT: usize = 600;
 /// The ledger's `to` for an inbox file that had nothing to name it by.
@@ -83,6 +85,7 @@ static ROUND_RE: LazyLock<Regex> = LazyLock::new(|| util::regex(r"(?i)[\s,(_-]*\
 static TITLE_RE: LazyLock<Regex> = LazyLock::new(|| util::regex(r"(?is)<title[^>]*>(.*?)</title\s*>"));
 static H1_RE: LazyLock<Regex> = LazyLock::new(|| util::regex(r"(?is)(<h1\b[^>]*>)(.*?)(</h1\s*>)"));
 static YMD: LazyLock<Regex> = LazyLock::new(|| util::regex(r"((?:19|20)\d\d)[-_.](\d\d)"));
+static LEAD_RE: LazyLock<Regex> = LazyLock::new(|| util::regex(r"^(?:\s*(?:\([^)]*\)|\[[^\]]*\]|[?:;!]))+\s*"));
 static TAG_RE: LazyLock<Regex> = LazyLock::new(|| util::regex(r"<[^>]*>"));
 static SPACES_RE: LazyLock<Regex> = LazyLock::new(|| util::regex(r"\s+"));
 static BAD_CHARS_RE: LazyLock<Regex> = LazyLock::new(|| util::regex(r#"[/\\:*?"<>|\x00-\x1f]"#));
@@ -312,14 +315,18 @@ fn find_title(path: &Path) -> Found {
     Found { title, opening, unclear }
 }
 
-/// The year and month a document is from: a date in its name, else its file time.
-fn when(path: &Path, meta_time: Option<SystemTime>) -> (i16, i8) {
+/// The year and month a document is from: a date in its file name, else in the folder it sits
+/// in (`2026-11-18-topic/report.html`), else in its title, else its file time.
+fn when(path: &Path, title: &str, meta_time: Option<SystemTime>) -> (i16, i8) {
     let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-    if let Some(c) = YMD.captures(&stem)
-        && let (Ok(y), Ok(m)) = (c[1].parse::<i16>(), c[2].parse::<i8>())
-        && (1..=12).contains(&m)
-    {
-        return (y, m);
+    let folder = path.parent().and_then(Path::file_name).map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    for text in [stem.as_str(), folder.as_str(), title] {
+        if let Some(c) = YMD.captures(text)
+            && let (Ok(y), Ok(m)) = (c[1].parse::<i16>(), c[2].parse::<i8>())
+            && (1..=12).contains(&m)
+        {
+            return (y, m);
+        }
     }
     let secs = meta_time
         .unwrap_or_else(SystemTime::now)
@@ -358,6 +365,8 @@ fn title_case(word: &str, first: bool) -> String {
 /// The rules: drop a question opening, cut at the first clause, keep `max` words, title case.
 fn shorten_by_rules(title: &str, max: usize) -> String {
     let t = QUESTION_RE.replace(title, "");
+    // "[Draft] ...", "(2025) ...", "? ...": a cut at the very start would leave nothing
+    let t = LEAD_RE.replace(&t, "");
     let cut = t.find(['?', ':', ';', '(', '[', '!']).map_or(&*t, |i| &t[..i]);
     let cut = match cut.find(", ") {
         Some(i) if cut[..i].split_whitespace().count() >= 3 => &cut[..i],
@@ -369,7 +378,13 @@ fn shorten_by_rules(title: &str, max: usize) -> String {
     }
     let out: Vec<String> = words.iter().enumerate().map(|(i, w)| title_case(w, i == 0)).collect();
     let out = out.join(" ");
-    if out.is_empty() { title_case(title.trim(), true) } else { out }
+    if out.is_empty() {
+        let words: Vec<String> =
+            title.split_whitespace().take(max).enumerate().map(|(i, w)| title_case(w, i == 0)).collect();
+        words.join(" ")
+    } else {
+        out
+    }
 }
 
 /// Ask the endpoint for a short title. None = no usable answer (the rules take over).
@@ -434,13 +449,27 @@ fn shorten_by_llm(llm: &Llm, title: &str, opening: &str, max: usize) -> Result<S
 /// A title as a file name: no path or reserved characters, not too long, no dots at the ends.
 fn safe_name(s: &str) -> String {
     let s = clean_space(&BAD_CHARS_RE.replace_all(s, " "));
-    let s = util::take_chars(&s, LONGEST).trim();
+    let s = cap(&s, LONGEST, LONGEST_BYTES);
     s.trim_matches(|c: char| c == '.' || c.is_whitespace()).to_string()
+}
+
+/// At most `chars` characters and `bytes` bytes, cut on a character.
+fn cap(s: &str, chars: usize, bytes: usize) -> &str {
+    let s = util::take_chars(s, chars);
+    let mut end = s.len().min(bytes);
+    while !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    s[..end].trim()
 }
 
 /// The name from the pattern: `{title}`, `{year}`, `{month}`; then " - Round N" when found.
 fn render_name(s: &Settings, title: &str, year: i16, month: i8, round: Option<u32>) -> String {
     let month_name = MONTHS.get(usize::try_from(month - 1).unwrap_or(0)).copied().unwrap_or("");
+    // the title is cut to fit before it goes in, so `{year}` and the round are never cut off
+    let rest = s.pattern.replace("{title}", "").replace("{year}", "0000").replace("{month}", month_name);
+    let room = LONGEST.saturating_sub(rest.chars().count() + 12);
+    let title = cap(title, room.max(10), LONGEST_BYTES.saturating_sub(rest.len() + 12).max(30));
     let mut name =
         s.pattern.replace("{title}", title).replace("{year}", &year.to_string()).replace("{month}", month_name);
     if let Some(n) = round.filter(|n| *n > 1) {
@@ -769,7 +798,8 @@ impl Run<'_> {
                     }
                 }
             }
-            if !self.dry {
+            // a retry (an archive that failed before) keeps the id the import gave
+            if !self.dry && !self.ledger.done(&src) {
                 self.ledger.mark_done(&src, &to_id);
             }
             hold(true, Some(&to_id));
@@ -795,7 +825,7 @@ impl Run<'_> {
             return Ok(None);
         }
         let (title, round, how) = self.new_title(&found);
-        let (year, month) = when(src, fs::metadata(src).and_then(|m| m.modified()).ok());
+        let (year, month) = when(src, &found.title, fs::metadata(src).and_then(|m| m.modified()).ok());
         let stem = render_name(self.s, &title, year, month, round);
         let dest_dir = if ib.to.is_empty() { self.lib.clone() } else { util::join(&self.lib, &ib.to) };
         let is_html = ext == ".html" || ext == ".htm";
@@ -836,14 +866,19 @@ impl Run<'_> {
         let mut files = vec![util::tilde(&dest)];
         if is_html && let Some(cmd) = &ib.render {
             let pdf = dest_dir.join(format!("{stem}.pdf"));
-            match run_render(cmd, &dest, &pdf) {
-                Ok(()) if pdf.is_file() => files.push(util::tilde(&pdf)),
-                Ok(()) => self.rep.lines.push(format!("NOTE: render made no {}", util::tilde(&pdf))),
-                Err(e) => {
-                    self.rep.failed += 1;
-                    self.rep.lines.push(format!("FAILED: render of {}: {e}", util::tilde(&dest)));
-                }
+            let err = match run_render(cmd, &dest, &pdf) {
+                Ok(()) if pdf.is_file() => None,
+                Ok(()) => Some(format!("render made no {}", util::tilde(&pdf))),
+                Err(e) => Some(format!("render of {}: {e}", util::tilde(&dest))),
+            };
+            if let Some(e) = err {
+                // take the copy back out, so the file stays new in the inbox and the next run
+                // tries again (before, it counted as brought in and the PDF never came)
+                let _ = fs::remove_file(&dest);
+                let _ = fs::remove_file(&pdf);
+                return Err(format!("{e} (not brought in; tried again next run)"));
             }
+            files.push(util::tilde(&pdf));
         }
         let rec =
             json!({"when": jiff::Timestamp::now().to_string(), "kind": "import", "from": src, "to": files, "id": id});
@@ -861,7 +896,7 @@ impl Run<'_> {
         if self.dry {
             return;
         }
-        let res = fs::create_dir_all(arch).and_then(|()| fs::rename(unit, &dest));
+        let res = fs::create_dir_all(arch).and_then(|()| move_path(unit, &dest));
         match res {
             Ok(()) => {
                 let rec = json!({"when": jiff::Timestamp::now().to_string(), "kind": "archive", "from": unit, "to": dest, "id": id});
@@ -896,6 +931,13 @@ impl Run<'_> {
             }
             docs.entry(stem.to_string()).or_default().push(ext.to_string());
         }
+        // a folder with an index file is one document (as the library reads it): its other
+        // files are parts the index links to, and renaming them would break the links
+        if !folder.is_empty()
+            && docs.get("index").is_some_and(|e| e.iter().any(|x| library::DOC_EXTS.contains(&x.as_str())))
+        {
+            return;
+        }
         for (stem, mut exts) in docs {
             let id = id_of(folder, &stem);
             // `index.*` stands for the folder it sits in: renaming it would change that document
@@ -917,9 +959,18 @@ impl Run<'_> {
                 continue;
             }
             let (title, round, how) = self.new_title(&found);
-            let (year, month) = when(&main, fs::metadata(&main).and_then(|m| m.modified()).ok());
+            let (year, month) = when(&main, &found.title, fs::metadata(&main).and_then(|m| m.modified()).ok());
             let new_stem = render_name(self.s, &title, year, month, round);
-            if new_stem == stem || new_stem.is_empty() {
+            // `T 2026 (2)` already is `T 2026` made free: renaming it again would only swap it
+            // with another free number on every run
+            if new_stem == stem
+                || new_stem.is_empty()
+                || stem
+                    .strip_prefix(new_stem.as_str())
+                    .and_then(|r| r.strip_prefix(" ("))
+                    .and_then(|r| r.strip_suffix(')'))
+                    .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+            {
                 continue;
             }
             let new_stem = free_stem(&dir, &new_stem, &exts, &self.reserved);
@@ -985,11 +1036,40 @@ fn set_md_title(raw: &str, title: &str) -> String {
     lines.join("\n")
 }
 
+/// Move a file or folder; across drives (where a rename can not) copy it, then remove the
+/// source once the whole copy is there.
+fn move_path(from: &Path, to: &Path) -> std::io::Result<()> {
+    match fs::rename(from, to) {
+        Err(e) if e.kind() == std::io::ErrorKind::CrossesDevices || e.raw_os_error() == Some(18) => {
+            if let Err(e) = copy_all(from, to) {
+                let _ = if to.is_dir() { fs::remove_dir_all(to) } else { fs::remove_file(to) };
+                return Err(e);
+            }
+            if from.is_dir() { fs::remove_dir_all(from) } else { fs::remove_file(from) }
+        }
+        r => r,
+    }
+}
+
+fn copy_all(from: &Path, to: &Path) -> std::io::Result<()> {
+    let meta = fs::symlink_metadata(from)?;
+    if meta.is_dir() {
+        fs::create_dir(to)?;
+        for e in fs::read_dir(from)? {
+            let e = e?;
+            copy_all(&e.path(), &to.join(e.file_name()))?;
+        }
+        Ok(())
+    } else if meta.file_type().is_symlink() {
+        Ok(()) // links are never followed out of an inbox; the source keeps it
+    } else {
+        fs::copy(from, to).map(|_| ())
+    }
+}
+
 /// Run the render command: `{html}` and `{pdf}` become the quoted paths.
 fn run_render(cmd: &str, html: &Path, pdf: &Path) -> Result<(), String> {
-    let line = cmd
-        .replace("{html}", &util::shell_quote(&html.to_string_lossy()))
-        .replace("{pdf}", &util::shell_quote(&pdf.to_string_lossy()));
+    let line = cmd.replace("{html}", &quote_path(html)).replace("{pdf}", &quote_path(pdf));
     let out = shell(&line).output().map_err(|e| e.to_string())?;
     if out.status.success() {
         Ok(())
@@ -999,12 +1079,25 @@ fn run_render(cmd: &str, html: &Path, pdf: &Path) -> Result<(), String> {
     }
 }
 
+/// A path quoted for the shell `shell` starts: POSIX single quotes, or double quotes for
+/// cmd.exe (a Windows path cannot hold a `"`, and cmd does not read single quotes).
+fn quote_path(p: &Path) -> String {
+    let s = p.to_string_lossy();
+    if cfg!(windows) { format!("\"{s}\"") } else { util::shell_quote(&s) }
+}
+
 fn shell(line: &str) -> Command {
-    if cfg!(windows) {
+    #[cfg(windows)]
+    {
+        // cmd.exe does not read the C-runtime quoting Rust puts around an argument, so the
+        // line goes in raw; `/S /C "..."` takes exactly the outer quotes off and keeps the rest
+        use std::os::windows::process::CommandExt;
         let mut c = Command::new("cmd");
-        c.args(["/C", line]);
+        c.arg("/S").arg("/C").raw_arg(format!("\"{line}\""));
         c
-    } else {
+    }
+    #[cfg(not(windows))]
+    {
         let mut c = Command::new("sh");
         c.args(["-c", line]);
         c
@@ -1219,6 +1312,35 @@ mod tests {
         assert!(!st.keep.is_match("2026-11-17_deep-research_Second-round"));
         assert!(!st.keep.is_match("GNOME-Stability-Research"));
         assert!(!st.keep.is_match("CPP-Windows-Audio-Drivers-Research-2026-10-28"));
+    }
+
+    #[test]
+    fn leading_brackets_do_not_empty_the_cut() {
+        let t = shorten_by_rules("[Draft] Kubernetes networking: a deep dive into CNI plugins", 8);
+        assert_eq!(t, "Kubernetes Networking");
+        assert_eq!(shorten_by_rules("(x) ? one two three four five six seven eight nine ten", 4), "One Two Three Four");
+    }
+
+    #[test]
+    fn long_names_fit_in_bytes_and_keep_the_year() {
+        let st = s();
+        let cjk = "研究".repeat(45);
+        let name = render_name(&st, &cjk, 2026, 11, Some(3));
+        assert!(name.len() <= LONGEST_BYTES, "{} bytes", name.len());
+        assert!(name.ends_with(" 2026 - Round 3"), "{name}");
+        let long = "word ".repeat(60);
+        assert!(render_name(&st, &long, 2026, 11, None).ends_with(" 2026"));
+    }
+
+    #[test]
+    fn a_folder_moves_whole_by_copy() {
+        let d = std::env::temp_dir().join(format!("rs-copy-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(d.join("a/sub")).unwrap();
+        fs::write(d.join("a/sub/f.txt"), "x").unwrap();
+        copy_all(&d.join("a"), &d.join("b")).unwrap();
+        assert_eq!(fs::read_to_string(d.join("b/sub/f.txt")).unwrap(), "x");
+        let _ = fs::remove_dir_all(&d);
     }
 
     #[test]
