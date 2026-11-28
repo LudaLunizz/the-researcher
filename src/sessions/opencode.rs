@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{LazyLock, Mutex};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// opencode session ids: `ses_` and letters/digits (case matters).
 pub(super) static OC_ID_RE: LazyLock<Regex> = LazyLock::new(|| util::regex(r"^ses_[A-Za-z0-9]+$"));
@@ -22,7 +22,21 @@ pub(super) enum OpencodeError {
     Start { cmd: String, source: std::io::Error },
     #[error("{cmd} {args} failed")]
     Failed { cmd: String, args: String },
+    #[error("{cmd} {args} gave no answer in {secs} s")]
+    Timeout { cmd: String, args: String, secs: u64 },
 }
+
+/// How long one opencode call may take: a hung opencode (database locked by a running opencode,
+/// a migration, a prompt) must not hold the load until the skill's own limit kills it.
+/// `RESEARCHER_OPENCODE_TIMEOUT` (seconds) overrides it, for tests.
+fn oc_timeout() -> Duration {
+    std::env::var("RESEARCHER_OPENCODE_TIMEOUT")
+        .ok()
+        .and_then(|v| v.parse::<u64>().ok())
+        .map_or(Duration::from_secs(60), Duration::from_secs)
+}
+/// `opencode session list` gives only the 100 newest chats unless told otherwise.
+const OC_LIST_MAX: usize = 1_000_000;
 
 /// Run the opencode program and return its standard output.
 pub(super) fn oc_run(cmd: &str, args: &[&str]) -> Result<Vec<u8>, OpencodeError> {
@@ -33,14 +47,43 @@ pub(super) fn oc_run(cmd: &str, args: &[&str]) -> Result<Vec<u8>, OpencodeError>
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         c.creation_flags(CREATE_NO_WINDOW); // the popup may run without a console
     }
-    let out = c
+    let mut child = c
         .args(args)
         .stdin(Stdio::null())
+        .stdout(Stdio::piped())
         .stderr(Stdio::null())
-        .output()
+        .spawn()
         .map_err(|source| OpencodeError::Start { cmd: cmd.to_string(), source })?;
-    if out.status.success() {
-        Ok(out.stdout)
+    // read the output on its own thread, so a full pipe never blocks the wait below
+    let mut stdout = child.stdout.take();
+    let reader = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        if let Some(o) = stdout.as_mut() {
+            let _ = std::io::Read::read_to_end(o, &mut buf);
+        }
+        buf
+    });
+    let (start, limit) = (Instant::now(), oc_timeout());
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(st)) => break Some(st),
+            Ok(None) if start.elapsed() < limit => std::thread::sleep(Duration::from_millis(50)),
+            Ok(None) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                // the reader thread ends with the pipe (a grandchild holding it open is let go)
+                return Err(OpencodeError::Timeout {
+                    cmd: cmd.to_string(),
+                    args: args.join(" "),
+                    secs: limit.as_secs(),
+                });
+            }
+            Err(_) => break None,
+        }
+    };
+    let out = reader.join().unwrap_or_default();
+    if status.is_some_and(|s| s.success()) {
+        Ok(out)
     } else {
         Err(OpencodeError::Failed { cmd: cmd.to_string(), args: args.join(" ") })
     }
@@ -98,7 +141,18 @@ pub(super) fn scan_opencode(
     in_opencode: bool,
     live_out: &mut Option<String>,
 ) -> usize {
-    let list = match oc_run(&st.opencode_cmd, &["session", "list", "--format", "json"]) {
+    // every chat, not only the 100 newest; an opencode without --max-count gets the old call,
+    // and then the list may be cut short (`complete` false: nothing is pruned)
+    let max = OC_LIST_MAX.to_string();
+    let mut complete = true;
+    let listed = match oc_run(&st.opencode_cmd, &["session", "list", "--max-count", &max, "--format", "json"]) {
+        Err(OpencodeError::Failed { .. }) => {
+            complete = false;
+            oc_run(&st.opencode_cmd, &["session", "list", "--format", "json"])
+        }
+        other => other,
+    };
+    let list = match listed {
         Ok(b) => serde_json::from_slice::<Value>(&b).ok().and_then(|v| v.as_array().cloned()),
         Err(e) => {
             println!("OPENCODE SKIPPED ({e}): opencode chats left out");
@@ -123,6 +177,9 @@ pub(super) fn scan_opencode(
     };
     *live_out = live.map(str::to_string); // an earlier scan from Claude Code may have registered it
     let cache = util::dirname(reg_path).join("sessions-opencode");
+    if complete && list.len() < OC_LIST_MAX {
+        prune_deleted(reg, &list, &cache);
+    }
     let mut todo: Vec<(String, f64, String, PathBuf)> = Vec::new(); // id, mtime, directory, cache file
     let mut added = 0;
     for v in &list {
@@ -177,4 +234,29 @@ pub(super) fn scan_opencode(
         added += register(reg, sid, path, *mtime, "opencode", Some("opencode"), &maps);
     }
     added
+}
+
+/// A chat deleted in opencode leaves its record and exported copy behind: drop both, so the
+/// chat is no longer listed or loaded (opencode never gives an id out twice). Only copies in our
+/// own cache folder are removed.
+fn prune_deleted(reg: &mut Map<String, Value>, list: &[Value], cache: &Path) {
+    let live: std::collections::HashSet<&str> =
+        list.iter().filter_map(|v| v.get("id").and_then(Value::as_str)).collect();
+    let gone: Vec<String> = super::sessions(reg)
+        .iter()
+        .filter(|(sid, rec)| {
+            rec.get("source").and_then(Value::as_str) == Some("opencode")
+                && OC_ID_RE.is_match(sid)
+                && !live.contains(sid.as_str())
+        })
+        .map(|(sid, _)| sid.clone())
+        .collect();
+    let map = super::sessions_mut(reg);
+    for sid in gone {
+        let copy = cache.join(format!("{sid}.jsonl"));
+        if map.get(&sid).and_then(|r| r.get("file")).and_then(Value::as_str).map(Path::new) == Some(copy.as_path()) {
+            let _ = fs::remove_file(&copy);
+        }
+        map.remove(&sid);
+    }
 }
