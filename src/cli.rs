@@ -25,6 +25,8 @@ const SKIPPED_NAMED: usize = 20;
 
 #[derive(Parser, Clone)]
 #[command(group(clap::ArgGroup::new("dry_run_for").args(["usage_send", "retitle"]).multiple(true)))]
+// --mark and --unmark exclude each other; --chat means nothing without one of them
+#[command(group(clap::ArgGroup::new("mark_action").args(["mark", "unmark"])))]
 #[command(
     name = "researcher",
     version,
@@ -66,9 +68,10 @@ struct Args {
     #[arg(long, value_name = "code|chats|research", value_parser = ["code", "chats", "research"])]
     start: Option<String>,
     /// a project profile: code, chats and research in one window, with presets; SET = the preset
-    #[arg(long, value_name = "NAME")]
+    #[arg(long, value_name = "NAME", conflicts_with_all = ["setup", "context"])]
     profile: Option<String>,
     /// set this chat apart ("marked"): it gets a Marked chip in the chat window; NOTE is optional
+    /// (one starting with `-` goes as `--mark=NOTE`)
     #[arg(long, value_name = "NOTE", num_args = 0..=1, default_missing_value = "")]
     mark: Option<String>,
     /// take the mark off this chat (or the one named by --chat)
@@ -78,7 +81,7 @@ struct Args {
     #[arg(long)]
     marked: bool,
     /// with --mark / --unmark: the chat to use instead of the one running this (an id or a prefix)
-    #[arg(long, value_name = "ID")]
+    #[arg(long, value_name = "ID", requires = "mark_action")]
     chat: Option<String>,
     /// sessions shown by --sessions
     #[arg(long, default_value_t = 30)]

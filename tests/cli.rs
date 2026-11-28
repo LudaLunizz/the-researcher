@@ -1478,6 +1478,23 @@ fn mark_needs_to_know_the_chat() {
 }
 
 #[test]
+fn mark_note_may_start_with_a_dash_and_flags_that_clash_are_refused() {
+    let s = sessions_env();
+    let (code, out) = s.e.run(&["--mark=-> finish the refactor", "--chat", SID1]);
+    assert_eq!(code, 0, "{out}");
+    assert!(out.contains("-> finish the refactor"), "{out}");
+    // these used to run one of the two and drop the other without a word
+    for args in [
+        &["--mark", "x", "--unmark", "--chat", SID1][..],
+        &["--chat", SID1, "rust"],
+        &["--profile", "p", "--setup"],
+        &["--profile", "p", "--context"],
+    ] {
+        assert_eq!(s.e.run(args).0, 2, "{args:?}");
+    }
+}
+
+#[test]
 fn marks_are_off_with_sessions_off() {
     let e = Env::new();
     let (code, out) = e.run(&["--mark", "x", "--chat", "abcd"]);
@@ -1641,6 +1658,21 @@ fn text_copies_of_tricky_html_and_markdown() {
     let body = |f: &str| read(&e.out.join(f)).split_once("\n\n").unwrap().1.to_string();
     assert_eq!(body("extra - entities.txt"), "caf\u{e9} & \u{2013} x\n| a | b\n\ny\nz\n");
     assert_eq!(body("extra - rules.txt"), "Title\n\n- a\n    - b\n\n after\n end\n");
+}
+
+/// A file or folder whose name is not UTF-8 (an old Latin-1 archive) is still read.
+#[cfg(all(unix, not(target_os = "macos")))]
+#[test]
+fn non_utf8_names_are_read() {
+    use std::os::unix::ffi::OsStrExt;
+    let e = Env::new();
+    let dir = e.lib.join(std::ffi::OsStr::from_bytes(b"caf\xe9"));
+    write(&dir.join("notes.md"), "latin folder text");
+    write(&e.lib.join("web").join(std::ffi::OsStr::from_bytes(b"r\xe9sum\xe9.md")), "latin file text");
+    let (code, out) = e.run(&["--sync"]);
+    assert_eq!(code, 0, "{out}");
+    let texts: String = e.out_txts().iter().map(|f| read(&e.out.join(f))).collect();
+    assert!(texts.contains("latin folder text") && texts.contains("latin file text"), "{out}");
 }
 
 // ---------------------------------------------------------------- first use
