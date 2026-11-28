@@ -178,35 +178,35 @@ pub(crate) fn scan(library: &Path, exclude: &[String]) -> BTreeMap<String, PathB
             let is_link = e.file_type().is_ok_and(|t| t.is_symlink());
             if fs::metadata(&path).is_ok_and(|m| m.is_dir()) {
                 if !name.starts_with('.') && !is_link {
-                    dirs.push(name);
+                    dirs.push((name, path));
                 }
             } else if !is_link || real_lib.as_deref().is_some_and(|r| util::inside(&path, r)) {
-                files.push(name);
+                // the real path, not one rebuilt from the (lossy) name: a non-UTF-8 name still reads
+                files.push((name, path));
             }
         }
-        let index = DOC_EXTS.iter().map(|e| format!("index{e}")).find(|n| files.contains(n));
-        if let Some(index) = index.filter(|_| !rel.is_empty()) {
-            let ext = util::split_ext(&index).1.to_string();
-            offer(rel.clone(), root.join(&index), &ext);
+        let index = DOC_EXTS.iter().find_map(|e| files.iter().find(|(n, _)| *n == format!("index{e}")));
+        if let Some((index, path)) = index.filter(|_| !rel.is_empty()) {
+            let ext = util::split_ext(index).1.to_string();
+            offer(rel.clone(), path.clone(), &ext);
             continue; // a folder with an index file is one document
         }
         files.sort();
-        for f in files {
+        for (f, path) in files {
             let (stem, ext) = util::split_ext(&f);
             let ext = ext.to_lowercase();
             if f.starts_with('.') || !DOC_EXTS.contains(&ext.as_str()) {
                 continue;
             }
-            let path = root.join(&f);
             if fs::metadata(&path).is_ok_and(|m| m.is_file()) {
                 let id = if rel.is_empty() { stem.to_string() } else { format!("{rel}/{stem}") };
                 offer(id, path, &ext);
             }
         }
         dirs.sort();
-        for d in dirs.into_iter().rev() {
-            let sub = if rel.is_empty() { d.clone() } else { format!("{rel}/{d}") };
-            stack.push((root.join(&d), sub));
+        for (d, path) in dirs.into_iter().rev() {
+            let sub = if rel.is_empty() { d } else { format!("{rel}/{d}") };
+            stack.push((path, sub));
         }
     }
     let globs: Vec<Glob> = exclude.iter().map(|p| Glob::new(p)).collect();

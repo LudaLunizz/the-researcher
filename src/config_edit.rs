@@ -246,8 +246,10 @@ pub(crate) fn rename_doc_ids(
 ) -> Result<usize, ConfigEditError> {
     let Some(mut cfg) = read_doc(cfg_path)? else { return Ok(0) };
     let mut n = 0;
+    // what each rewritten list must read back as (a chain a→c, b→a leaves a legitimate "a")
+    let mut expected: Vec<(String, Vec<Option<String>>)> = Vec::new();
     if let Some(sets) = cfg.doc.get_mut("sets").and_then(Item::as_table_like_mut) {
-        for (_, set) in sets.iter_mut() {
+        for (name, set) in sets.iter_mut() {
             let Some(docs) = set.as_table_like_mut().and_then(|t| t.get_mut("docs")).and_then(Item::as_array_mut)
             else {
                 continue;
@@ -260,19 +262,20 @@ pub(crate) fn rename_doc_ids(
                     n += 1;
                 }
             }
+            expected.push((name.to_string(), docs.iter().map(|v| v.as_str().map(str::to_string)).collect()));
         }
     }
     if n > 0 {
-        let has_old = |c: &library::Config| {
-            c.get("sets").and_then(toml::Value::as_table).is_some_and(|t| {
-                t.values().any(|s| {
-                    s.get("docs")
-                        .and_then(toml::Value::as_array)
-                        .is_some_and(|d| d.iter().any(|x| x.as_str().is_some_and(|x| ids.contains_key(x))))
-                })
+        let as_expected = |c: &library::Config| {
+            let sets = c.get("sets").and_then(toml::Value::as_table);
+            expected.iter().all(|(name, want)| {
+                sets.and_then(|t| t.get(name))
+                    .and_then(|s| s.get("docs"))
+                    .and_then(toml::Value::as_array)
+                    .is_some_and(|d| d.iter().map(|x| x.as_str().map(str::to_string)).collect::<Vec<_>>() == *want)
             })
         };
-        save_checked(cfg_path, &cfg, |c| !has_old(c), "document ids")?;
+        save_checked(cfg_path, &cfg, as_expected, "document ids")?;
     }
     Ok(n)
 }
@@ -371,5 +374,15 @@ mod tests {
         std::fs::write(&p, "library = [broken\n").unwrap();
         assert!(super::set_share(&p, true).is_err());
         assert_eq!(std::fs::read_to_string(&p).unwrap(), "library = [broken\n");
+    }
+
+    #[test]
+    fn rename_chain_is_written() {
+        let (_dir, p) = tmp();
+        std::fs::write(&p, "[sets.x]\ndocs = [\"a\", \"b\", \"z*\"]\n").unwrap();
+        let ids: std::collections::BTreeMap<String, String> =
+            [("a", "c"), ("b", "a")].into_iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+        assert_eq!(super::rename_doc_ids(&p, &ids).unwrap(), 2);
+        assert_eq!(std::fs::read_to_string(&p).unwrap(), "[sets.x]\ndocs = [\"c\", \"a\", \"z*\"]\n");
     }
 }

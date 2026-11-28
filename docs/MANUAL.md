@@ -204,7 +204,7 @@ researcher --resume ID                  print the command that resumes it (cd <f
 researcher --session-load ID            write one session as a .txt, no window
 researcher --context --setup NAME       change a preset, load nothing
 researcher --context --list             list the presets
-researcher --mark ["note"]              mark this chat (see Marked chats below)
+researcher --mark[="note"]             mark this chat (see Marked chats below; join a note with =)
 researcher --unmark                     take the mark off this chat
 researcher --marked                     list the marked chats
 researcher --mark|--unmark --chat ID    mark or unmark another chat

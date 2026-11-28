@@ -9,7 +9,12 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+/// When this run first read the registry: a chat named on disk after this was named by another
+/// run while this one worked.
+static LOADED_AT: std::sync::LazyLock<f64> = std::sync::LazyLock::new(now_secs);
+
 pub(super) fn load_registry(path: &Path) -> Map<String, Value> {
+    std::sync::LazyLock::force(&LOADED_AT);
     let reg = library::load_choices(path);
     if reg.get("sessions").is_some_and(Value::is_object) {
         return reg;
@@ -39,10 +44,22 @@ pub(super) fn save_registry(path: &Path, reg: &Map<String, Value>) -> std::io::R
 }
 
 /// A name given in another run while this one scanned (a scan of many chats takes minutes) is
-/// newer than the copy this run loaded: it is kept instead of written over.
+/// newer than the copy this run loaded: it is kept instead of written over. A chat that other
+/// run registered and named, which this run never saw, is kept too (a chat this run dropped
+/// on purpose was named before it started, so it stays dropped).
 fn keep_newer_names(reg: &mut Map<String, Value>, disk: &Map<String, Value>) {
+    keep_newer_names_since(reg, disk, *LOADED_AT);
+}
+
+fn keep_newer_names_since(reg: &mut Map<String, Value>, disk: &Map<String, Value>, loaded_at: f64) {
     let Some(theirs) = disk.get("sessions").and_then(Value::as_object) else { return };
     let at = |r: &Value| r.get("named_at").and_then(Value::as_f64).unwrap_or(0.0);
+    let mine = sessions_mut(reg);
+    for (sid, t) in theirs {
+        if !mine.contains_key(sid) && at(t) > loaded_at {
+            mine.insert(sid.clone(), t.clone());
+        }
+    }
     for (sid, rec) in sessions_mut(reg).iter_mut() {
         let (Some(t), Some(mine)) = (theirs.get(sid), rec.as_object_mut()) else { continue };
         if at(t) > mine.get("named_at").and_then(Value::as_f64).unwrap_or(0.0) {
@@ -304,5 +321,16 @@ mod name_race_tests {
         assert_eq!(sessions(&mine)["a"]["name"], "given");
         assert_eq!(sessions(&mine)["a"]["name_source"], "manual");
         assert_eq!(sessions(&mine)["b"]["name"], "mine");
+    }
+
+    #[test]
+    fn a_chat_named_by_another_run_is_not_dropped() {
+        let mut mine = Map::new();
+        mine.insert("sessions".into(), json!({"a": {"name": "auto a"}}));
+        let disk = json!({"sessions": {"new": {"name": "given", "name_source": "manual", "named_at": 20.0},
+                                       "gone": {"name": "old", "name_source": "manual", "named_at": 5.0}}});
+        keep_newer_names_since(&mut mine, disk.as_object().unwrap_or_else(|| unreachable!()), 10.0);
+        assert_eq!(sessions(&mine)["new"]["name"], "given");
+        assert!(!sessions(&mine).contains_key("gone")); // dropped by this run on purpose
     }
 }
