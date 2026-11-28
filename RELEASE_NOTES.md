@@ -1,23 +1,25 @@
-Ten bug fixes found in review. (#186, #187)
+Ten bug fixes found in review. (#190, #191)
 
-- **Every opencode chat.** opencode lists only its 100 newest chats unless asked for more, so older ones never showed up. The researcher now asks for all of them.
-- **A hung opencode no longer blocks a load.** Every opencode call gives up after 60 seconds, and the chats are left out with an `OPENCODE SKIPPED` line.
-- **Chats deleted in opencode go.** They are dropped from the list along with their cached copy.
-- **A broken usage id is replaced.** An id file the receiver would refuse (not lower-case hex) is made again. Before, every shared record of it was refused without a word.
-- **A crash is never "loaded".** An exit code outside 0 to 255, such as a Windows crash of the chooser after the first-run window, now exits 1 instead of 0.
-- **Your own files are safe in the text folder.** With `--out` or `text_dir` on a folder that holds your own files, a file the researcher did not make is never written over. The copy takes its other name.
-- **A copy that could not be written is tried again.** A full disk or a missing permission no longer marks the document unreadable until the file changes.
-- **The Code tab keeps its own view.** It opened with the Research tab's chip, so "Week" hid older source files.
-- **Profile presets keep unreadable papers.** A paper that can not be read right now keeps its tick when you save the preset.
-- **`--init` takes any folder name.** A newline or tab in the name gave a config that would not load.
+- **Code in Markdown stays.** A `<!--` shown in a code span or a fenced code block is text. Before, it hid everything up to a later `-->`, sometimes whole sections.
+- **No fake table gaps.** A run of `&nbsp;` in a web page is spacing, not a ` | ` column break.
+- **Files in other encodings read right.** UTF-16 files (as Windows PowerShell writes them), old Western files (windows-1252) and web pages that name their own charset no longer come out garbled.
+- **Web pages keep their structure.** List items and paragraphs without an end tag start a new line; `</ul>`, `</pre>`, `<hr>` and friends break; code in `<pre>` keeps its indentation.
+- **Numbers on PDF pages stay.** A lone number at the top or foot of a page is only dropped when it runs with the page numbers. A total like "1250" on one page is content.
+- **Odd file names are read.** Files and folders whose name is not UTF-8 (old Latin-1 archives) were left out of the library without a word.
+- **Rename chains work.** When `--retitle` renames one document to a name another one just gave up, the set lists in the config are rewritten instead of refused.
+- **Mark notes may start with a dash.** `/mark -> finish the refactor` works; the skill passes the note as `--mark="..."`.
+- **Clashing flags are refused.** `--mark` with `--unmark`, `--chat` without either, and `--profile` with `--setup` or `--context` give an error instead of one being silently dropped.
+- **Chat names from another run are kept.** A chat registered and named by another run while a long scan ran is no longer wiped when the scan saves.
 
-Install (Linux): download `researcher-v0.7.24-x86_64-linux`, check it against `SHA256SUMS.txt`, and put it on your PATH as `researcher`:
+The text copies are made again once (the converter changed).
+
+Install (Linux): download `researcher-v0.7.25-x86_64-linux`, check it against `SHA256SUMS.txt`, and put it on your PATH as `researcher`:
 
 ```bash
 sha256sum -c SHA256SUMS.txt
-install -m 755 researcher-v0.7.24-x86_64-linux ~/.local/bin/researcher
+install -m 755 researcher-v0.7.25-x86_64-linux ~/.local/bin/researcher
 ```
 
-Install (Windows): download `researcher-v0.7.24-x86_64-windows.exe` and `install.ps1`, then run `.\install.ps1` in PowerShell.
+Install (Windows): download `researcher-v0.7.25-x86_64-windows.exe` and `install.ps1`, then run `.\install.ps1` in PowerShell.
 
 Or build it yourself with `cargo install --locked --path .`. Then install the skills as described in the README.
