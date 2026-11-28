@@ -1889,6 +1889,60 @@ fn opencode_missing_program_is_said_not_fatal() {
 
 #[cfg(unix)]
 #[test]
+fn opencode_lists_every_chat_and_drops_deleted_ones() {
+    let (s, fake) = opencode_env(true, [3600, 7200]);
+    let (_, out) = s.e.run(&["--sessions"]);
+    assert!(out.contains(OC2), "{out}");
+    // opencode lists only the 100 newest chats unless asked for more
+    let calls = read(&fake.join("calls.log"));
+    assert!(calls.contains("session list --max-count"), "{calls}");
+    // OC2 deleted in opencode: its copy goes, it is no longer listed
+    let list: Value = serde_json::from_str(&read(&fake.join("list.json"))).unwrap();
+    write(&fake.join("list.json"), &Value::Array(vec![list[0].clone()]).to_string());
+    let (code, out) = s.e.run(&["--sessions"]);
+    assert_eq!(code, 0, "{out}");
+    assert!(out.contains(OC1), "{out}");
+    assert!(!out.contains(OC2), "{out}");
+}
+
+#[cfg(unix)]
+#[test]
+fn an_old_opencode_without_max_count_still_lists_and_prunes_nothing() {
+    use std::os::unix::fs::PermissionsExt;
+    let (s, fake) = opencode_env(true, [3600, 7200]);
+    s.e.run(&["--sessions"]);
+    let script = fake.join("opencode");
+    write(
+        &script,
+        "#!/bin/sh\nd=\"$(dirname \"$0\")\"\necho \"$*\" >> \"$d/calls.log\"\ncase \"$*\" in *max-count*) exit 1 ;; esac\ncase \"$1\" in\n  session) cat \"$d/list.json\" ;;\n  export) cat \"$d/export-$2.json\" ;;\nesac\n",
+    );
+    fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+    // the short list may be cut off at 100: a chat missing from it is not taken as deleted
+    let list: Value = serde_json::from_str(&read(&fake.join("list.json"))).unwrap();
+    write(&fake.join("list.json"), &Value::Array(vec![list[0].clone()]).to_string());
+    let (code, out) = s.e.run(&["--sessions"]);
+    assert_eq!(code, 0, "{out}");
+    assert!(!out.contains("OPENCODE SKIPPED"), "{out}");
+    assert!(out.contains(OC2), "{out}");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_hung_opencode_is_given_up_on() {
+    use std::os::unix::fs::PermissionsExt;
+    let (s, fake) = opencode_env(true, [3600, 7200]);
+    let script = fake.join("opencode");
+    write(&script, "#!/bin/sh\nexec sleep 30\n");
+    fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+    let start = std::time::Instant::now();
+    let (code, out) = s.e.run_with(&["--sessions"], &[("RESEARCHER_OPENCODE_TIMEOUT", "1")]);
+    assert_eq!(code, 0, "{out}");
+    assert!(out.contains("OPENCODE SKIPPED") && out.contains("no answer in 1 s"), "{out}");
+    assert!(start.elapsed() < std::time::Duration::from_secs(20), "{:?}", start.elapsed());
+}
+
+#[cfg(unix)]
+#[test]
 fn a_linked_file_counts_only_when_it_points_inside_the_library() {
     let e = Env::new();
     write(&e.tmp.join("secret.md"), "SECRET");

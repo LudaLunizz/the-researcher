@@ -17,7 +17,7 @@ use self::context::{chat_catalog, chat_label, chat_label_short, chat_to_mark, ch
 use self::opencode::scan_opencode;
 use self::registry::{
     find_session, label, load_registry, local_time, rec_name, register, save_registry, save_registry_noted,
-    scan_sessions, sessions, set_name, up_to_date, when,
+    scan_sessions, sessions, sessions_mut, set_name, up_to_date, when,
 };
 use self::settings::{NAME_MAX, SESSION_ID_RE, SESSION_LOAD_MAX};
 pub(crate) use self::settings::{Settings, settings};
