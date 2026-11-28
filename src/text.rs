@@ -14,7 +14,7 @@ use serde_json::{Map, Value, json};
 use crate::util::{self, chars, py_rstrip, py_splitlines, py_strip};
 
 /// Bump when `html_text`, `drop_comments`, `free_store_name`, `convert` or `squeeze` changes: every stored copy is made again.
-pub(crate) const TEXT_VERSION: i64 = 5;
+pub(crate) const TEXT_VERSION: i64 = 6;
 
 fn re(p: &str) -> Regex {
     util::regex(p)
@@ -28,12 +28,19 @@ static HIDDEN: LazyLock<Regex> =
 // Markdown: closed comments, and an unclosed one only when it starts a line (CommonMark HTML
 // block); a `<!--` inside inline code must not swallow the rest of the file.
 static MD_COMMENT: LazyLock<Regex> = LazyLock::new(|| re(r"(?ms)<!--(?:>|->|.*?-->)|^<!--.*"));
-static BREAKS: LazyLock<Regex> =
-    LazyLock::new(|| re(r"(?i)<br[\s\x1c-\x1f]*/?>|</(p|div|li|tr|h[1-6]|section|table)>"));
+// closing block tags, and the opening ones whose end tag HTML lets you leave out (`<li>a<li>b`)
+static BREAKS: LazyLock<Regex> = LazyLock::new(|| {
+    re(r"(?i)<br[\s\x1c-\x1f]*/?>|<hr\b[^>]*>|</(p|div|li|tr|h[1-6]|section|table|ul|ol|dl|dd|dt|pre|blockquote)>")
+});
+// opening tags whose end tag may be left out: a soft break, merged with a break next to it
+static OPENERS: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)<(p|tr|dd|dt|h[1-6]|pre|blockquote)\b[^>]*>"));
+static SOFT_AFTER_BREAK: LazyLock<Regex> = LazyLock::new(|| re(r"\n[ \t]*\x{e003}|\x{e003}[ \t]*\n"));
+static PRE: LazyLock<Regex> = LazyLock::new(|| re(r"(?is)(<pre\b[^>]*>)(.*?)(</pre>|\z)"));
 static CELL: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)<(td|th)\b[^>]*>"));
 static ITEM: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)<li\b[^>]*>"));
 static TAG: LazyLock<Regex> = LazyLock::new(|| re(r"<[A-Za-z/!?][^>]*>"));
-static INLINE_WS: LazyLock<Regex> = LazyLock::new(|| re(r"[ \t\r\x0c\x0b]+"));
+// `&nbsp;` too: a run of them is spacing, not a table gap
+static INLINE_WS: LazyLock<Regex> = LazyLock::new(|| re(r"[ \t\r\x0c\x0b\x{a0}]+"));
 static BLANK_RUNS: LazyLock<Regex> = LazyLock::new(|| re(r"\n[\s\x1c-\x1f]*\n+"));
 static PAGE_NUMBER: LazyLock<Regex> =
     LazyLock::new(|| re(r"(?i)^(page[\s\x1c-\x1f]+)?\d{1,4}([\s\x1c-\x1f]*(/|of)[\s\x1c-\x1f]*\d{1,4})?$"));
@@ -43,21 +50,152 @@ static DIGITS: LazyLock<Regex> = LazyLock::new(|| re(r"\d+"));
 static WIDE_GAP: LazyLock<Regex> = LazyLock::new(|| re(r" {3,}"));
 static SPACE_RUN: LazyLock<Regex> = LazyLock::new(|| re(r"[ \t]{2,}"));
 
+/// A fence line of Markdown (up to three spaces, then three or more `` ` `` or `~`): the fence
+/// character and its length.
+fn fence(line: &str) -> Option<(char, usize)> {
+    let t = line.trim_start_matches(' ');
+    if line.len() - t.len() > 3 {
+        return None;
+    }
+    let c = t.chars().next().filter(|c| *c == '`' || *c == '~')?;
+    let n = t.chars().take_while(|x| *x == c).count();
+    (n >= 3).then_some((c, n))
+}
+
 /// Remove `<!-- ... -->` comments of a Markdown file as a unit, so nothing hidden in one reaches
-/// the model.
+/// the model. Fenced code blocks and `` `code spans` `` are copied as they are: a `<!--` shown
+/// there is text, and must not swallow everything up to a later `-->`.
 pub(crate) fn drop_comments(raw: &str) -> String {
-    MD_COMMENT.replace_all(raw, " ").into_owned()
+    let mut out = String::with_capacity(raw.len());
+    let mut prose = String::new();
+    let mut open: Option<(char, usize)> = None;
+    for line in raw.split_inclusive('\n') {
+        if let Some((c, n)) = open {
+            out.push_str(line);
+            let t = line.trim();
+            if fence(line).is_some_and(|(fc, len)| fc == c && len >= n) && t.chars().all(|x| x == c) {
+                open = None;
+            }
+            continue;
+        }
+        // inside an open comment, what looks like a fence is still comment
+        if !comment_open(&prose)
+            && let Some(f) = fence(line)
+        {
+            out.push_str(&prose_comments(&prose));
+            prose.clear();
+            out.push_str(line);
+            open = Some(f);
+            continue;
+        }
+        prose.push_str(line);
+    }
+    out.push_str(&prose_comments(&prose));
+    out
+}
+
+/// Whether `prose` ends inside a `<!--` comment.
+fn comment_open(prose: &str) -> bool {
+    prose.rfind("<!--").is_some_and(|i| !prose[i + 4..].contains("-->"))
+}
+
+/// The comment pass over Markdown prose, with its code spans set aside first.
+fn prose_comments(prose: &str) -> String {
+    const OPEN: char = '\u{e000}';
+    const SHUT: char = '\u{e001}';
+    // private-use marks carry no text: dropped so they can't clash with the placeholders
+    let prose: String = prose.chars().filter(|c| *c != OPEN && *c != SHUT).collect();
+    let raw = prose.as_bytes();
+    let ticks = |at: usize| raw[at..].iter().take_while(|x| **x == b'`').count();
+    let mut spans: Vec<&str> = Vec::new();
+    let mut masked = String::with_capacity(prose.len());
+    let (mut i, mut last, mut in_comment) = (0, 0, false);
+    while i < raw.len() {
+        if in_comment {
+            if raw[i..].starts_with(b"-->") {
+                in_comment = false;
+                i += 3;
+            } else {
+                i += 1;
+            }
+        } else if raw[i..].starts_with(b"<!--") {
+            in_comment = true;
+            i += 4;
+        } else if raw[i] == b'`' {
+            let n = ticks(i);
+            // the closer: a run of exactly as many backticks, before the paragraph ends
+            let mut j = i + n;
+            let mut end = None;
+            while j < raw.len() && !raw[j..].starts_with(b"\n\n") {
+                if raw[j] == b'`' {
+                    let m = ticks(j);
+                    if m == n {
+                        end = Some(j + m);
+                        break;
+                    }
+                    j += m;
+                } else {
+                    j += 1;
+                }
+            }
+            match end {
+                Some(end) => {
+                    masked.push_str(&prose[last..i]);
+                    masked.push(OPEN);
+                    masked.push_str(&spans.len().to_string());
+                    masked.push(SHUT);
+                    spans.push(&prose[i..end]);
+                    (i, last) = (end, end);
+                }
+                None => i += n,
+            }
+        } else {
+            i += 1;
+        }
+    }
+    masked.push_str(&prose[last..]);
+    let mut done = MD_COMMENT.replace_all(&masked, " ").into_owned();
+    for (k, s) in spans.iter().enumerate() {
+        done = done.replacen(&format!("{OPEN}{k}{SHUT}"), s, 1);
+    }
+    done
+}
+
+/// Stands for a space inside `<pre>` until the squeeze is done, so its indentation survives.
+const PRE_SPACE: char = '\u{e002}';
+/// A soft line break of an opening tag, see `OPENERS`.
+const SOFT: char = '\u{e003}';
+
+/// Put back the spaces of `<pre>` blocks that [`html_marked`] set aside.
+fn pre_spaces(s: &str) -> String {
+    s.replace(PRE_SPACE, " ")
 }
 
 /// HTML → plain text (block tags become line breaks, table cells " | ", list items "- ").
+#[cfg(test)]
 pub(crate) fn html_text(raw: &str) -> String {
+    pre_spaces(&html_marked(raw))
+}
+
+/// `html_text` with the spaces of `<pre>` blocks still set aside as [`PRE_SPACE`].
+fn html_marked(raw: &str) -> String {
+    let raw: String = raw.chars().filter(|c| *c != PRE_SPACE).collect();
     // before the tag step: a `>` inside a comment must not end it early
-    let t = HIDDEN.replace_all(raw, " ");
+    let t = HIDDEN.replace_all(&raw, " ");
+    let t = PRE.replace_all(&t, |c: &regex::Captures| {
+        let body =
+            c[2].replace('\t', "    ").replace(' ', &PRE_SPACE.to_string()).replace("&nbsp;", &PRE_SPACE.to_string());
+        format!("{}{body}{}", &c[1], &c[3])
+    });
+    let t: String = t.chars().filter(|c| *c != SOFT).collect();
+    let t = OPENERS.replace_all(&t, "$0\u{e003}");
     let t = BREAKS.replace_all(&t, "\n");
     let t = CELL.replace_all(&t, " | ");
-    let t = ITEM.replace_all(&t, "- ");
+    let t = ITEM.replace_all(&t, "\u{e003}- ");
     let t = TAG.replace_all(&t, " ");
-    let t = htmlize::unescape(t.as_ref());
+    let t = SOFT_AFTER_BREAK.replace_all(&t, "\n");
+    let t = t.replace(SOFT, "\n");
+    let t = htmlize::unescape(t.as_str());
     let t = INLINE_WS.replace_all(&t, " ");
     let t = BLANK_RUNS.replace_all(&t, "\n\n");
     let joined = py_splitlines(&t).into_iter().map(py_strip).collect::<Vec<_>>().join("\n");
@@ -106,18 +244,36 @@ fn drop_page_furniture(pages: Vec<Vec<&str>>) -> Vec<Vec<&str>> {
         }
     }
     let need = 3.max(pages.len() * 2 / 5);
+    // a lone number is a page number only when it runs with the pages: number - page index is
+    // the same on most of them (a total "1250" at the foot of one page is content)
+    let number = |k: &str| -> Option<i64> {
+        PAGE_NUMBER.is_match(k).then(|| DIGITS.find(k).and_then(|m| m.as_str().parse().ok())).flatten()
+    };
+    let mut offsets: HashMap<i64, usize> = HashMap::new();
+    for (p, (lines, cand)) in pages.iter().zip(&cands).enumerate() {
+        let mut offs: Vec<i64> =
+            cand.iter().filter_map(|&i| number(py_strip(lines[i]))).map(|n| n - p as i64).collect();
+        offs.sort_unstable();
+        offs.dedup();
+        for o in offs {
+            *offsets.entry(o).or_default() += 1;
+        }
+    }
+    let run: Vec<i64> = offsets.into_iter().filter(|(_, c)| *c >= need).map(|(o, _)| o).collect();
     pages
         .into_iter()
         .zip(cands)
-        .map(|(lines, cand)| {
+        .enumerate()
+        .map(|(p, (lines, cand))| {
             lines
                 .into_iter()
                 .enumerate()
                 .filter(|(i, ln)| {
                     let k = py_strip(ln);
+                    let numbered = number(k).is_some_and(|n| run.contains(&(n - p as i64)));
                     let furniture = cand.contains(i)
                         && !k.is_empty()
-                        && (PAGE_NUMBER.is_match(k) || seen.get(&furniture_key(k)).copied().unwrap_or(0) >= need);
+                        && (numbered || seen.get(&furniture_key(k)).copied().unwrap_or(0) >= need);
                     !furniture
                 })
                 .map(|(_, ln)| ln)
@@ -212,15 +368,40 @@ pub(crate) fn convert(path: &Path) -> Result<(String, String), ConvertError> {
         return Ok((raw, text));
     }
     let bytes = fs::read(path)?;
-    let raw = util::universal_newlines(&String::from_utf8_lossy(&bytes));
-    if ext == ".html" || ext == ".htm" {
-        let raw = html_text(&raw);
+    let html = ext == ".html" || ext == ".htm";
+    let raw = util::universal_newlines(&decode(&bytes, html));
+    if html {
+        let raw = html_marked(&raw);
         let text = squeeze(&raw, Kind::Html);
-        return Ok((raw, text));
+        return Ok((pre_spaces(&raw), pre_spaces(&text)));
     }
     let raw = if ext == ".md" { drop_comments(&raw) } else { raw };
     let text = squeeze(&raw, Kind::Plain);
     Ok((raw, text))
+}
+
+static CHARSET: LazyLock<Regex> = LazyLock::new(|| re(r#"(?i)<meta\b[^>]*charset\s*=\s*["']?([A-Za-z0-9_:.\-]+)"#));
+
+/// The text of a file: a byte-order mark wins (UTF-8, UTF-16 as Windows PowerShell writes it);
+/// else UTF-8 when the bytes are UTF-8; else the `<meta charset>` of a web page; else
+/// windows-1252, the usual encoding of old Western text files.
+fn decode(bytes: &[u8], html: bool) -> String {
+    use encoding_rs::{Encoding, WINDOWS_1252};
+    if let Some((enc, bom)) = Encoding::for_bom(bytes) {
+        return enc.decode_without_bom_handling(&bytes[bom..]).0.into_owned();
+    }
+    if let Ok(s) = std::str::from_utf8(bytes) {
+        return s.to_string();
+    }
+    let lossy = String::from_utf8_lossy(bytes);
+    let head: String = lossy.chars().take(2048).collect();
+    let declared = html.then(|| CHARSET.captures(&head).and_then(|c| Encoding::for_label(c[1].as_bytes()))).flatten();
+    match declared {
+        Some(e) if e != encoding_rs::UTF_8 => e.decode_without_bom_handling(bytes).0.into_owned(),
+        // UTF-8 with a damaged byte here and there (it has real multi-byte letters): keep the rest
+        _ if declared.is_some() || lossy.chars().any(|c| !c.is_ascii() && c != '\u{fffd}') => lossy.into_owned(),
+        _ => WINDOWS_1252.decode_without_bom_handling(bytes).0.into_owned(),
+    }
 }
 
 /// A PDF reader gets this long per document; a PDF that takes longer is reported as failed.
@@ -521,7 +702,7 @@ impl Texts {
         }
         self.index.insert(
             d.to_string(),
-            json!({"file": file, "src": src, "size": st.len(), "mtime_ns": util::mtime_ns(st),
+            json!({"file": file, "src": src.to_string_lossy(), "size": st.len(), "mtime_ns": util::mtime_ns(st),
                    "raw": raw, "v": TEXT_VERSION}),
         );
         self.dirty = true;
@@ -846,6 +1027,77 @@ mod tests {
     #[test]
     fn script_style_svg_removed_even_unclosed_first() {
         assert_eq!(html_text("<p>a</p><SCRIPT>x()</script><p>b</p>"), "a\nb");
-        assert_eq!(html_text("<svg>open<p>keep</p><style>s</style>"), "open keep");
+        assert_eq!(html_text("<svg>open<p>keep</p><style>s</style>"), "open\nkeep");
+    }
+
+    #[test]
+    fn markdown_comment_signs_in_code_are_text() {
+        // a `<!--` in a code span must not swallow everything up to a later `-->`
+        let md = "Open with `<!--`.\n\nStep 1: important.\n\nClose with `-->`.\n";
+        assert_eq!(drop_comments(md), md);
+        let fenced = "Text\n```html\n<!-- shown, never closed\n```\nAfter the code.\n<!-- hidden -->end\n";
+        assert_eq!(drop_comments(fenced), "Text\n```html\n<!-- shown, never closed\n```\nAfter the code.\n end\n");
+        // a real comment around a code span still goes as a whole
+        assert_eq!(drop_comments("a <!-- see `x` here --> b"), "a   b");
+        // an unclosed comment still runs through a fence-looking line
+        assert_eq!(drop_comments("a\n<!-- open\n```\nhidden\n"), "a\n ");
+        // multi-byte letters around backticks: no slicing inside a character
+        assert_eq!(drop_comments("é `ü<!--` ß <!-- x --> ñ"), "é `ü<!--` ß   ñ");
+        assert_eq!(drop_comments("``a ` b`` <!--c-->"), "``a ` b``  ");
+    }
+
+    #[test]
+    fn nbsp_runs_are_spacing_not_table_gaps() {
+        assert_eq!(squeeze(&html_text("<p>Total: &nbsp; 5</p>"), Kind::Html), "Total: 5");
+        assert_eq!(squeeze(&html_text("Name:&nbsp;&nbsp;&nbsp;Alice"), Kind::Html), "Name: Alice");
+    }
+
+    #[test]
+    fn html_left_out_end_tags_and_pre() {
+        assert_eq!(html_text("<ul><li>a<li>b</ul>after"), "- a\n- b\nafter");
+        assert_eq!(html_text("<p>one<p>two"), "one\ntwo");
+        assert_eq!(html_text("<p>a</p><p>b</p>"), "a\nb");
+        assert_eq!(html_text("a<hr>b"), "a\nb");
+        let tmp = tempfile::tempdir().unwrap();
+        let f = tmp.path().join("code.html");
+        fs::write(&f, "<p>Code:</p><pre>def f():\n    return    1\n</pre><p>end</p>").unwrap();
+        let (raw, text) = convert(&f).unwrap();
+        assert_eq!(text, "Code:\ndef f():\n    return    1\n\nend");
+        assert!(!raw.contains(PRE_SPACE) && !text.contains(PRE_SPACE));
+    }
+
+    #[test]
+    fn other_encodings_are_read() {
+        let tmp = tempfile::tempdir().unwrap();
+        let utf16: Vec<u8> =
+            [0xff, 0xfe].into_iter().chain("héllo\n".encode_utf16().flat_map(u16::to_le_bytes)).collect();
+        let f = tmp.path().join("ps.txt");
+        fs::write(&f, utf16).unwrap();
+        assert_eq!(convert(&f).unwrap().1, "héllo");
+        let f = tmp.path().join("old.md");
+        fs::write(&f, b"caf\xe9 \x93quoted\x94").unwrap();
+        assert_eq!(convert(&f).unwrap().1, "café \u{201c}quoted\u{201d}");
+        let f = tmp.path().join("page.html");
+        fs::write(&f, b"<meta charset=\"iso-8859-2\"><p>\xb1</p>").unwrap();
+        assert_eq!(convert(&f).unwrap().1, "\u{105}");
+        // UTF-8 with one broken byte stays UTF-8
+        let f = tmp.path().join("mixed.txt");
+        fs::write(&f, b"na\xc3\xafve \xff end").unwrap();
+        assert_eq!(convert(&f).unwrap().1, "na\u{ef}ve \u{fffd} end");
+    }
+
+    #[test]
+    fn pdf_lone_numbers_go_only_when_they_run_with_the_pages() {
+        let mut pages: Vec<String> = (1..6).map(|i| format!("body {i}\nmore {i}\n{}\n", i + 10)).collect();
+        pages[2] = "body 3\nTotal\n1250\n".into();
+        let out = squeeze(&pages.join("\x0c"), Kind::Pdf);
+        assert!(out.contains("1250"), "{out}");
+        for n in [11, 12, 14, 15] {
+            assert!(!out.lines().any(|l| l == n.to_string()), "{out}");
+        }
+        // a year in the title block of one page is content
+        let pages: Vec<String> =
+            (1..5).map(|i| format!("Chapter {i}\n{}\ntext {i}\n", if i == 2 { "2026" } else { "x" })).collect();
+        assert!(squeeze(&pages.join("\x0c"), Kind::Pdf).contains("2026"));
     }
 }

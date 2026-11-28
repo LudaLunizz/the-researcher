@@ -3366,6 +3366,7 @@ dependencies = [
  "dirs",
  "eframe",
  "egui_kittest",
+ "encoding_rs",
  "getrandom 0.4.3",
  "htmlize",
  "jiff",
