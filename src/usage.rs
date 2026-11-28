@@ -242,12 +242,17 @@ pub(crate) fn url(cfg: &toml::Table) -> String {
         .to_string()
 }
 
+/// 16 lower-case hex characters: the only id the receiver takes.
+fn valid_id(v: &str) -> bool {
+    v.len() == 16 && v.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
 /// A random id for this install, made on first use; delete the file to start a new one.
 fn install_id() -> std::io::Result<String> {
     let path = util::join(&data_home(), "usage-id");
     if let Ok(s) = fs::read_to_string(&path) {
         let v = util::py_strip(&s);
-        if v.len() == 16 && v.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)) {
+        if valid_id(v) {
             return Ok(v.to_string());
         }
     }
@@ -266,8 +271,9 @@ fn install_id() -> std::io::Result<String> {
     match made {
         Ok(()) => Ok(val),
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => match fs::read_to_string(&path) {
-            Ok(s) if util::py_strip(&s).len() == 16 => Ok(util::py_strip(&s).to_string()),
-            // a broken id file: replace it
+            // made by another load just now: use theirs
+            Ok(s) if valid_id(util::py_strip(&s)) => Ok(util::py_strip(&s).to_string()),
+            // a broken id file (the receiver would refuse every record of it): replace it
             _ => util::write_atomic(&path, format!("{val}\n").as_bytes()).map(|()| val),
         },
         // no hard links here (some network or FAT drives): write it as before

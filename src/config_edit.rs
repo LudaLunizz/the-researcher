@@ -71,9 +71,17 @@ pub(crate) fn init_config(path: &Path, library: &str) -> i32 {
         println!("CONFIG ERROR: {} already exists; not overwriting", path.display());
         return 6;
     }
-    let escaped = library.replace('\\', "\\\\").replace('"', "\\\"");
-    let res = util::make_parent(path)
-        .and_then(|()| util::write_atomic(path, STARTER.replace("{library}", &escaped).as_bytes()));
+    // toml_edit writes the string with every escape it needs (a newline, a tab, a control
+    // character in a folder name); the result is read back before it is written
+    let quoted = Value::from(library).decorated("", "").to_string();
+    let body = STARTER.replace("\"{library}\"", &quoted);
+    if body.parse::<library::Config>().ok().and_then(|c| c.get("library").and_then(|v| v.as_str().map(String::from)))
+        != Some(library.to_string())
+    {
+        println!("CONFIG ERROR: {library:?} can not be written as the library folder; nothing written");
+        return 6;
+    }
+    let res = util::make_parent(path).and_then(|()| util::write_atomic(path, body.as_bytes()));
     match res {
         Ok(()) => {
             println!("wrote {}", path.display());

@@ -45,12 +45,23 @@ pub(crate) fn rename(path: &Path, key: &str, changes: &BTreeMap<String, String>)
     library::save_choices(path, &all)
 }
 
-/// (chip, group by time) last used in a tab; first run: chats on Week by time, research on All
-/// by folder.
+/// The record of a tab's window look: each tab has its own (the code tab once read research's).
+fn ui_key(kind: TabKind) -> &'static str {
+    if kind.is_chats() {
+        "chats"
+    } else if kind.is_code() {
+        "code"
+    } else {
+        "research"
+    }
+}
+
+/// (chip, group by time) last used in a tab; first run: chats on Week by time, research and code
+/// on All by folder.
 pub(crate) fn ui(path: &Path, kind: TabKind) -> (Chip, Grouping) {
     let chats = kind.is_chats();
     let all: Choices = library::load_choices(path);
-    let rec = all.get(if chats { "chats" } else { "research" });
+    let rec = all.get(ui_key(kind));
     let chip = rec.and_then(|r| r.get("chip")).and_then(Value::as_str).and_then(Chip::from_key);
     let group = rec
         .and_then(|r| r.get("group"))
@@ -60,15 +71,14 @@ pub(crate) fn ui(path: &Path, kind: TabKind) -> (Chip, Grouping) {
     (chip.unwrap_or(if chats { Chip::Week } else { Chip::All }), group.unwrap_or(by_default))
 }
 
-/// Save the window look (chip, grouping) for the chats or research tab.
+/// Save the window look (chip, grouping) for the chats, research or code tab.
 ///
 /// # Errors
 /// The I/O error when the file can not be written.
 pub(crate) fn save_ui(path: &Path, kind: TabKind, chip: Chip, group: Grouping) -> std::io::Result<()> {
-    let chats = kind.is_chats();
     let mut all = library::load_choices(path);
     all.insert(
-        (if chats { "chats" } else { "research" }).to_string(),
+        ui_key(kind).to_string(),
         json!({"chip": chip.key(), "group": if group.is_time() { "time" } else { "folder" }}),
     );
     library::save_choices(path, &all)
@@ -133,6 +143,12 @@ mod tests {
         save_ui(u, TabKind::Chats, Chip::Month, Grouping::Folder).unwrap();
         assert_eq!(ui(u, TabKind::Chats), (Chip::Month, Grouping::Folder));
         assert_eq!(ui(u, TabKind::Research), (Chip::All, Grouping::Folder));
+        // the code tab has its own look: research on Week does not hide older source files
+        save_ui(u, TabKind::Research, Chip::Week, Grouping::Time).unwrap();
+        assert_eq!(ui(u, TabKind::Code), (Chip::All, Grouping::Folder));
+        save_ui(u, TabKind::Code, Chip::Day, Grouping::Time).unwrap();
+        assert_eq!(ui(u, TabKind::Code), (Chip::Day, Grouping::Time));
+        assert_eq!(ui(u, TabKind::Research), (Chip::Week, Grouping::Time));
         let ch = |k: &str, v: &str| BTreeMap::from([(k.to_string(), v.to_string())]);
         rename(n, "docs", &ch("rust/linux", "Linux notes")).unwrap();
         rename(n, "sets", &ch("rust", "Rust")).unwrap();
