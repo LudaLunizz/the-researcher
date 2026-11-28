@@ -251,7 +251,13 @@ pub(crate) fn main() -> ExitCode {
     let _ = popup::remaining();
     let args = Args::parse();
     let code = run(&args);
-    ExitCode::from(code.clamp(0, 255) as u8)
+    exit_code(code)
+}
+
+/// A code outside 0..=255 is a failure, never success: a Windows crash of the restarted chooser
+/// (0xC0000005 is negative as an i32) must not clamp to 0, which the skill reads as "loaded".
+fn exit_code(code: i32) -> ExitCode {
+    ExitCode::from(u8::try_from(code).unwrap_or(1))
 }
 
 fn run(args: &Args) -> i32 {
@@ -454,6 +460,8 @@ struct Research {
     texts: Texts,
     alldocs: Vec<String>,
     missing: Vec<String>,
+    /// Ids of documents in the library that can not be read now (their rows can not be ticked).
+    unreadable: Vec<String>,
     secs: Vec<library::Section>,
     /// The other tab of a load that started on chats: quiet, and only loaded when ticked.
     role: Role,
@@ -601,12 +609,13 @@ fn research_prep(args: &Args, cfg_path: &Path, state_path: &Path, role: Role) ->
 
     let alldocs: Vec<String> = library::dedupe(names.iter().flat_map(|n| sets.docs[n].iter().cloned()));
     let mut texts = Texts::new(&paths, &store);
-    let mut missing = Vec::new();
+    let (mut missing, mut unreadable) = (Vec::new(), Vec::new());
     for d in &alldocs {
         if !paths.contains_key(d) {
             missing.push(format!("MISSING  {d} (not in {})", lib.display()));
         } else if !texts.has(d) {
             missing.push(format!("UNREADABLE  {} ({})", paths[d].display(), texts.error(d)));
+            unreadable.push(d.clone());
         }
     }
     let mut sections = library::sections_for(&names, &sets, &conf, &mut texts, Mode::of(args.setup && !secondary));
@@ -618,7 +627,7 @@ fn research_prep(args: &Args, cfg_path: &Path, state_path: &Path, role: Role) ->
             }
         }
     }
-    Ok(Research { cfg, paths, conf, names, sets, texts, alldocs, missing, secs: sections, role })
+    Ok(Research { cfg, paths, conf, names, sets, texts, alldocs, missing, unreadable, secs: sections, role })
 }
 
 /// The popup tab of the research.
@@ -669,7 +678,7 @@ fn research_finish(
     names_path: &Path,
     ui_path: &Path,
 ) -> i32 {
-    let Research { cfg, paths, mut conf, names, sets, mut texts, alldocs, missing, secs, role } = r;
+    let Research { cfg, paths, mut conf, names, sets, mut texts, alldocs, missing, secs, role, .. } = r;
     let setup = mode.is_setup();
     let secondary = role.is_secondary();
     let unsaved: Vec<&str> = names
@@ -1210,7 +1219,14 @@ fn load_profile(args: &Args, name: &str, cfg_path: &Path, state_path: &Path) -> 
                 save_as = save;
                 for (k, p) in kinds.iter().zip(picked) {
                     match *k {
-                        "code" => code_pick = p.map(|t| t.picks.into_iter().flat_map(|p| p.ticked).collect()),
+                        "code" => {
+                            if let Some(t) = &p
+                                && let Err(e) = state::save_ui(&ui_path, TabKind::Code, t.chip, t.group)
+                            {
+                                println!("could not save the window settings to {}: {e}", ui_path.display());
+                            }
+                            code_pick = p.map(|t| t.picks.into_iter().flat_map(|p| p.ticked).collect());
+                        }
                         "chats" => chat_pick = p,
                         _ => research_pick = p,
                     }
@@ -1249,7 +1265,8 @@ fn load_profile(args: &Args, name: &str, cfg_path: &Path, state_path: &Path) -> 
         let chat_rows = chats.as_ref().map(|c| rows_of(&c.secs)).unwrap_or_default();
         let (doc_rows, doc_gone) = research
             .as_ref()
-            .map(|r| (r.paths.keys().cloned().collect::<BTreeSet<_>>(), r.missing.clone()))
+            // the ids, not the printed MISSING/UNREADABLE lines: those never matched an id
+            .map(|r| (r.paths.keys().cloned().collect::<BTreeSet<_>>(), r.unreadable.clone()))
             .unwrap_or_default();
         let code_list = match &code_pick {
             Some(c) => c.iter().cloned().collect::<Vec<_>>(),
@@ -1312,4 +1329,19 @@ fn load_profile(args: &Args, name: &str, cfg_path: &Path, state_path: &Path) -> 
         }
     }
     code
+}
+
+#[cfg(test)]
+mod tests {
+    use super::exit_code;
+    use std::process::ExitCode;
+
+    #[test]
+    fn codes_out_of_range_are_failures() {
+        assert_eq!(exit_code(0), ExitCode::SUCCESS);
+        assert_eq!(exit_code(5), ExitCode::from(5));
+        assert_eq!(exit_code(0xC000_0005_u32 as i32), ExitCode::from(1));
+        assert_eq!(exit_code(-1), ExitCode::from(1));
+        assert_eq!(exit_code(256), ExitCode::from(1));
+    }
 }

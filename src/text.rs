@@ -383,12 +383,33 @@ fn free_store_name(d: &str, index: &Map<String, Value>) -> String {
     if !taken && file.len() <= LONGEST_NAME {
         return file;
     }
+    hashed_store_name(d)
+}
+
+/// The copy name with a hash of the id in it: never the plain name of another document.
+fn hashed_store_name(d: &str) -> String {
     let stem = d.replace('/', " - ");
     let mut cut = stem.len().min(LONGEST_NAME - 15); // room for " (xxxxxxxx).txt"
     while !stem.is_char_boundary(cut) {
         cut -= 1;
     }
     format!("{} ({:08x}).txt", &stem[..cut], id_hash(d))
+}
+
+/// A file there that the researcher did not write (its copies start with `SOURCE: `): with
+/// `--out` or `text_dir` pointing at a folder of the user's own, it must never be written over.
+fn foreign_file(path: &Path) -> bool {
+    use std::io::Read;
+    let Ok(mut f) = fs::File::open(path) else { return false };
+    let mut head = [0u8; 8];
+    let mut got = 0;
+    while got < head.len() {
+        match f.read(&mut head[got..]) {
+            Ok(0) | Err(_) => break,
+            Ok(n) => got += n,
+        }
+    }
+    &head[..got] != b"SOURCE: "
 }
 
 /// Longest copy name in bytes.
@@ -472,7 +493,16 @@ impl Texts {
     fn save(&mut self, d: &str, text: &str, raw: usize, st: &fs::Metadata) -> std::io::Result<()> {
         util::private_dir(&self.store)?;
         let src = self.paths[d].clone();
-        let file = free_store_name(d, &self.index);
+        let mut file = free_store_name(d, &self.index);
+        if foreign_file(&util::join(&self.store, &file)) {
+            file = hashed_store_name(d);
+            if foreign_file(&util::join(&self.store, &file)) {
+                return Err(std::io::Error::other(format!(
+                    "{} is not a copy the researcher made; not written over",
+                    util::join(&self.store, &file).display()
+                )));
+            }
+        }
         util::write_atomic(
             &util::join(&self.store, &file),
             format!("SOURCE: {}\n\n{text}\n", src.display()).as_bytes(),
@@ -538,19 +568,22 @@ impl Texts {
                     return false;
                 }
             };
-            let res = convert(&src).and_then(|(raw, text)| {
-                self.save(d, &text, chars(&raw), &st)?;
-                Ok(text)
-            });
-            match res {
-                Ok(t) => t,
+            let (raw, text) = match convert(&src) {
+                Ok(rt) => rt,
                 Err(e) => {
                     let why = e.to_string();
                     self.remember_failure(d, &why, &st);
                     self.errors.insert(d.to_string(), why);
                     return false;
                 }
+            };
+            // the copy could not be written (disk full, no permission, a folder in the way):
+            // that says nothing about the document, so it is not remembered as broken
+            if let Err(e) = self.save(d, &text, chars(&raw), &st) {
+                self.errors.insert(d.to_string(), e.to_string());
+                return false;
             }
+            text
         };
         let raw = self.index.get(d).and_then(|r| r.get("raw")).and_then(Value::as_u64);
         self.raw.insert(d.to_string(), raw.map_or_else(|| chars(&text), |n| n as usize));

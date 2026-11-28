@@ -178,6 +178,17 @@ fn same_install_id_every_load() {
 }
 
 #[test]
+fn a_broken_install_id_is_replaced() {
+    let e = Env::new();
+    // 16 characters, but not lower-case hex: the receiver would refuse every record with it
+    write(&e.data.join("researcher/usage-id"), "ABCDEF012345678Z\n");
+    e.run(&["--no-popup", "rust"]);
+    let id = e.records()[0]["id"].as_str().unwrap().to_string();
+    assert!(id.len() == 16 && id.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()), "{id}");
+    assert_eq!(read(&e.data.join("researcher/usage-id")).trim(), id);
+}
+
+#[test]
 fn log_can_be_switched_off() {
     let e = Env::new();
     e.append_cfg("\n[usage]\nlog = false\n");
@@ -964,6 +975,36 @@ fn unreadable_choices_are_kept_aside_not_wiped() {
     assert!(read(&e.conf_dir.join("choices.json")).contains("\"rust\""));
 }
 
+#[test]
+fn a_file_of_the_user_in_the_text_folder_is_never_written_over() {
+    let e = Env::new();
+    write(&e.out.join("rust - memory-a.txt"), "PRECIOUS USER FILE");
+    let (code, out) = e.run(&["--no-popup", "rust"]);
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(read(&e.out.join("rust - memory-a.txt")), "PRECIOUS USER FILE");
+    // the copy went under its other name and loads
+    assert!(out.contains("rust - memory-a (") && !out.contains("UNREADABLE"), "{out}");
+}
+
+#[test]
+fn a_copy_that_could_not_be_written_is_tried_again() {
+    let e = Env::new();
+    // folders where both names of the copy go: this run can not write it (the index it can)
+    let blocks = [e.out.join("rust - memory-a.txt"), e.out.join("rust - memory-a (50dafb79).txt")];
+    for b in &blocks {
+        fs::create_dir_all(b).unwrap();
+    }
+    let (_, out) = e.run(&["--no-popup", "rust"]);
+    assert!(out.contains("UNREADABLE"), "{out}");
+    for b in &blocks {
+        fs::remove_dir(b).unwrap();
+    }
+    // the document itself was fine: the next run makes the copy
+    let (code, out) = e.run(&["--no-popup", "rust"]);
+    assert_eq!(code, 0, "{out}");
+    assert!(!out.contains("UNREADABLE"), "{out}");
+}
+
 #[cfg(unix)]
 #[test]
 fn a_new_text_folder_inside_a_symlinked_library_is_refused() {
@@ -1029,6 +1070,18 @@ fn init() {
     let o = e.cmd().arg("--config").arg(&e.cfg).args(["--init", &lib]).output().unwrap();
     assert_eq!(o.status.code(), Some(6)); // no overwrite: a config problem
     assert!(String::from_utf8_lossy(&o.stdout).starts_with("CONFIG ERROR: "));
+}
+
+#[test]
+fn init_writes_a_config_that_reads_back_for_any_folder_name() {
+    for lib in ["/tmp/a\nb", "/tmp/tab\there", "C:\\Users\\me\\\"research\"", "/tmp/it's"] {
+        let e = Env::new();
+        fs::remove_file(&e.cfg).unwrap();
+        let o = e.cmd().arg("--config").arg(&e.cfg).args(["--init", lib]).output().unwrap();
+        assert_eq!(o.status.code(), Some(0), "{lib:?}: {}", String::from_utf8_lossy(&o.stdout));
+        let cfg: toml::Table = read(&e.cfg).parse().unwrap();
+        assert_eq!(cfg["library"].as_str(), Some(lib));
+    }
 }
 
 fn repo() -> PathBuf {
