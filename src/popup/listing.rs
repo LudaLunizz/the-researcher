@@ -179,6 +179,12 @@ pub(super) struct View<'a> {
     pub(super) editing: Option<&'a mut Edit>,
 }
 
+/// Every word of the filter appears in `text`, in any order ("redirects login" finds "login
+/// page flash before it redirects"); `text` and `filter` are lower case already.
+pub(super) fn words_match(text: &str, filter: &str) -> bool {
+    filter.split_whitespace().all(|w| text.contains(w))
+}
+
 impl View<'_> {
     pub(super) fn visible(&self, r: &Row) -> bool {
         if !chip_shows(self.chip, self.now, r) || !topic_shows(self.topic, r) {
@@ -187,7 +193,7 @@ impl View<'_> {
         if self.filter.is_empty() {
             return true;
         }
-        r.filter_text(self.renames).contains(self.filter)
+        words_match(&r.filter_text(self.renames), self.filter)
     }
 }
 
@@ -309,6 +315,15 @@ pub(super) fn draw_rows(ui: &mut egui::Ui, rows: &mut [Row], v: &mut View, inden
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn filter_words_match_in_any_order() {
+        let t = "why does the login page flash before it redirects?";
+        assert!(super::words_match(t, "redirects login"));
+        assert!(super::words_match(t, "login page"));
+        assert!(super::words_match(t, "  "));
+        assert!(!super::words_match(t, "login logout"));
+    }
+
     use super::*;
 
     #[test]

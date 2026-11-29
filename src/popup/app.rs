@@ -398,7 +398,7 @@ impl eframe::App for App {
                     let in_view = |r: &Row| {
                         chip_shows(chip, &now, r)
                             && topic_shows(topic.as_ref(), r)
-                            && (filter.is_empty() || r.filter_text(&tab.renames).contains(&filter))
+                            && (filter.is_empty() || super::listing::words_match(&r.filter_text(&tab.renames), &filter))
                     };
                     // a folded "other" list shows nothing (a filter always unfolds it)
                     let other_rows = if narrowed && !sec.other_open && filter.is_empty() { 0 } else { sec.other.len() };
