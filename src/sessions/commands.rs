@@ -2,9 +2,9 @@
 //! The chat commands of the command line: list, rename, resume, load, mark, unmark, marked.
 
 use super::{
-    chat_catalog, chat_label, chat_label_short, chat_to_mark, chats_up_to, find_session, label, last_of, load_registry,
-    read_transcript, rec_name, save_registry, save_registry_noted, scan_sessions, session_text, sessions, set_name,
-    settings, usage_of_chats, when,
+    chat_catalog, chat_label, chat_label_short, chat_to_mark, chats_up_to, find_session, is_opencode, label, last_of,
+    load_registry, read_transcript, rec_name, save_registry, save_registry_noted, scan_sessions, session_text,
+    sessions, set_name, settings, usage_of_chats, when,
 };
 use crate::library::{Config, ConfigError};
 use crate::marks;
@@ -94,7 +94,7 @@ pub(crate) fn main(action: &Action, cfg: &Config, cfg_path: &Path, reg_path: &Pa
         let io = |e: std::io::Error| ConfigError(e.to_string());
         match action {
             Action::Rename { id, name } => {
-                let sid = find_session(&reg, id)?;
+                let sid = find_session(&reg, id, st.opencode)?;
                 set_name(&mut reg, &sid, name); // an empty name gives it its automatic name back
                 save_registry(reg_path, &reg).map_err(io)?;
                 println!("RENAMED {}", label(&sid, &sessions(&reg)[&sid]));
@@ -102,7 +102,7 @@ pub(crate) fn main(action: &Action, cfg: &Config, cfg_path: &Path, reg_path: &Pa
             }
             Action::Resume { id } => {
                 save_registry_noted(reg_path, &reg);
-                let sid = find_session(&reg, id)?;
+                let sid = find_session(&reg, id, st.opencode)?;
                 let rec = &sessions(&reg)[&sid];
                 println!("SESSION {}", label(&sid, rec));
                 let cmd = if rec.get("source").and_then(Value::as_str) == Some("opencode") {
@@ -118,7 +118,7 @@ pub(crate) fn main(action: &Action, cfg: &Config, cfg_path: &Path, reg_path: &Pa
             }
             Action::Load { id } => {
                 save_registry_noted(reg_path, &reg);
-                let sid = find_session(&reg, id)?;
+                let sid = find_session(&reg, id, st.opencode)?;
                 let rec = sessions(&reg)[&sid].clone();
                 let file = PathBuf::from(rec.get("file").and_then(Value::as_str).unwrap_or(""));
                 if !fs::metadata(&file).is_ok_and(|m| m.is_file()) {
@@ -135,7 +135,10 @@ pub(crate) fn main(action: &Action, cfg: &Config, cfg_path: &Path, reg_path: &Pa
                 println!("{n:>7} chars  {}", written[0].display());
                 println!("total: 1 session, {n} chars (~{}k tokens)", n / CHARS_PER_K);
                 // one chat, against every chat up to it (last active at or before it)
-                let lib = chats_up_to(chat_catalog(&reg, &[]).iter().map(|s| &sessions(&reg)[s]), &last_of(&rec));
+                let lib = chats_up_to(
+                    chat_catalog(&reg, &[], st.opencode).iter().map(|s| &sessions(&reg)[s]),
+                    &last_of(&rec),
+                );
                 let bytes = fs::metadata(&file).map_or(0, |m| m.len());
                 if let Some(note) = usage_of_chats(cfg, cfg_path, &[(n, bytes)], lib) {
                     println!("{note}");
@@ -144,7 +147,7 @@ pub(crate) fn main(action: &Action, cfg: &Config, cfg_path: &Path, reg_path: &Pa
             }
             Action::Mark { id, note } => {
                 save_registry_noted(reg_path, &reg);
-                let (sid, open) = chat_to_mark(&reg, id.as_deref())?;
+                let (sid, open) = chat_to_mark(&reg, id.as_deref(), st.opencode)?;
                 let path = marks::path_near(reg_path);
                 let again = marks::mark(&path, &sid, note).map_err(io)?;
                 let what = match sessions(&reg).get(&sid) {
@@ -167,7 +170,8 @@ pub(crate) fn main(action: &Action, cfg: &Config, cfg_path: &Path, reg_path: &Pa
             }
             Action::Unmark { id } => {
                 save_registry_noted(reg_path, &reg);
-                let (sid, open) = chat_to_mark(&reg, id.as_deref())?;
+                // a mark can always be taken off, also of an opencode chat while those are off
+                let (sid, open) = chat_to_mark(&reg, id.as_deref(), true)?;
                 let what = match sessions(&reg).get(&sid) {
                     Some(rec) => chat_label(&sid, rec),
                     None if open => format!("this chat ({sid})"),
@@ -225,7 +229,8 @@ pub(crate) fn main(action: &Action, cfg: &Config, cfg_path: &Path, reg_path: &Pa
     // --context also registers sessions that were open a moment ago; the list shows closed ones
     let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64());
     let closed = |r: &Value| r.get("mtime").and_then(Value::as_f64).is_none_or(|m| now - m >= st.idle_minutes * 60.0);
-    let mut items: Vec<(&String, &Value)> = sessions(&reg).iter().filter(|(_, r)| closed(r)).collect();
+    let mut items: Vec<(&String, &Value)> =
+        sessions(&reg).iter().filter(|(_, r)| closed(r) && (st.opencode || !is_opencode(r))).collect();
     let key = |rec: &Value| -> String {
         ["last", "started"]
             .iter()

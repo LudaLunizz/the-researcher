@@ -229,20 +229,28 @@ pub(super) fn scan_sessions(
 }
 
 /// A registry id from a full id or a unique prefix (4+ characters).
-pub(super) fn find_session(reg: &Map<String, Value>, ident: &str) -> Result<String, ConfigError> {
+/// `opencode` = opencode's chats count (`[sessions] opencode`): with it off, the ones registered
+/// before stay in the registry (switching back on brings them back) but are not found.
+pub(super) fn find_session(reg: &Map<String, Value>, ident: &str, opencode: bool) -> Result<String, ConfigError> {
     let ident = py_strip(ident).to_lowercase();
-    let map = sessions(reg);
+    let keys: Vec<&String> =
+        sessions(reg).iter().filter(|(_, r)| opencode || !is_opencode(r)).map(|(k, _)| k).collect();
     // opencode ids mix upper and lower case: match without case, answer with the real id
-    if let Some(k) = map.keys().find(|k| k.to_lowercase() == ident) {
-        return Ok(k.clone());
+    if let Some(k) = keys.iter().find(|k| k.to_lowercase() == ident) {
+        return Ok((*k).clone());
     }
     let hits: Vec<&String> =
-        map.keys().filter(|i| chars(&ident) >= 4 && i.to_lowercase().starts_with(&ident)).collect();
+        keys.into_iter().filter(|i| chars(&ident) >= 4 && i.to_lowercase().starts_with(&ident)).collect();
     match hits.len() {
         1 => Ok(hits[0].clone()),
         0 => Err(ConfigError(format!("no session matches '{ident}'"))),
         n => Err(ConfigError(format!("'{ident}' matches {n} sessions; give more of the id"))),
     }
+}
+
+/// A chat from opencode (not Claude Code).
+pub(super) fn is_opencode(rec: &Value) -> bool {
+    rec.get("source").and_then(Value::as_str) == Some("opencode")
 }
 
 pub(super) fn rec_name(rec: &Value) -> &str {

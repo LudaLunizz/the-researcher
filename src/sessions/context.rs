@@ -2,8 +2,8 @@
 //! `--context`: the chats tab, its presets, loading the picked chats and the usage note.
 
 use super::{
-    find_session, load_registry, read_transcript, rec_name, save_registry, scan_sessions, session_text, sessions,
-    set_name, settings, write_outputs,
+    find_session, is_opencode, load_registry, read_transcript, rec_name, save_registry, scan_sessions, session_text,
+    sessions, set_name, settings, write_outputs,
 };
 use crate::kinds::{Mode, Role, TabKind};
 use crate::library::{self, Choices, Config, ConfigError, Section, SetKind};
@@ -35,9 +35,13 @@ pub(super) fn shown_name(rec: &Value) -> String {
 
 /// The chat a mark goes on: the one named (a full id or a prefix), else the chat that runs this
 /// (Claude Code tells its id; inside opencode it must be named). The bool: it is the running chat.
-pub(super) fn chat_to_mark(reg: &Map<String, Value>, ident: Option<&str>) -> Result<(String, bool), ConfigError> {
+pub(super) fn chat_to_mark(
+    reg: &Map<String, Value>,
+    ident: Option<&str>,
+    opencode: bool,
+) -> Result<(String, bool), ConfigError> {
     if let Some(i) = ident.filter(|i| !py_strip(i).is_empty()) {
-        return find_session(reg, i).map(|s| (s, false));
+        return find_session(reg, i, opencode).map(|s| (s, false));
     }
     let me = std::env::var("CLAUDE_CODE_SESSION_ID").unwrap_or_default().to_lowercase();
     if me.is_empty() {
@@ -78,13 +82,17 @@ pub(super) fn last_of(rec: &Value) -> String {
 
 /// Every chat that can be loaded, by folder (the folder used most recently first), newest first
 /// inside a folder.
-pub(super) fn chat_catalog(reg: &Map<String, Value>, skip: &[&str]) -> Vec<String> {
+/// `opencode` = opencode's chats count (`[sessions] opencode`).
+pub(super) fn chat_catalog(reg: &Map<String, Value>, skip: &[&str], opencode: bool) -> Vec<String> {
     /// (folder, its newest last-active time, [(last-active, session id)])
     type Folder = (String, String, Vec<(String, String)>);
     let mut by_folder: Vec<Folder> = Vec::new();
     for (sid, rec) in sessions(reg) {
         let file = rec.get("file").and_then(Value::as_str).unwrap_or("");
-        if skip.contains(&sid.as_str()) || !fs::metadata(file).is_ok_and(|m| m.is_file()) {
+        if skip.contains(&sid.as_str())
+            || (!opencode && is_opencode(rec))
+            || !fs::metadata(file).is_ok_and(|m| m.is_file())
+        {
             continue;
         }
         let (folder, last) = (chat_folder(rec), last_of(rec));
@@ -241,7 +249,7 @@ pub(crate) fn prep(cfg: &Config, a: &ContextArgs, role: Role) -> Result<Chats, u
     if let Err(e) = save_registry(a.reg_path, &reg) {
         say(format!("could not save the session registry to {}: {e}", a.reg_path.display()));
     }
-    let catalog = chat_catalog(&reg, &[&me, live.as_deref().unwrap_or("")]);
+    let catalog = chat_catalog(&reg, &[&me, live.as_deref().unwrap_or("")], st.opencode);
     if catalog.is_empty() {
         if st.opencode {
             say(format!(

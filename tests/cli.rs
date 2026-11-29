@@ -1909,6 +1909,25 @@ fn opencode_chats_are_off_unless_asked() {
 
 #[cfg(unix)]
 #[test]
+fn opencode_chats_go_out_of_sight_when_switched_off() {
+    let (s, _fake) = opencode_env(true, [3600, 7200]);
+    let (_, out) = s.e.run(&["--sessions"]);
+    assert!(out.contains(OC1), "{out}");
+    let on = read(&s.e.cfg);
+    fs::write(&s.e.cfg, on.replace("opencode = true", "opencode = false")).unwrap();
+    let (code, out) = s.e.run(&["--sessions"]);
+    assert_eq!(code, 0, "{out}");
+    assert!(!out.contains("ses_"), "{out}");
+    let (code, out) = s.e.run(&["--session-load", "ses_abc1"]);
+    assert_ne!(code, 0, "{out}");
+    // kept in the registry: switched on again, they are back
+    fs::write(&s.e.cfg, on).unwrap();
+    let (_, out) = s.e.run(&["--sessions"]);
+    assert!(out.contains(OC1), "{out}");
+}
+
+#[cfg(unix)]
+#[test]
 fn opencode_chats_are_listed_loaded_and_cached() {
     let (s, fake) = opencode_env(true, [3600, 7200]);
     let (code, out) = s.e.run(&["--sessions"]);
