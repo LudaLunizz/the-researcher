@@ -2584,3 +2584,17 @@ fn retitle_with_a_closed_stdout_still_runs_its_after_command_and_frees_the_lock(
     assert!(flag.exists(), "the after command ran: {:?}", o.status);
     assert!(!e.data.join("researcher/retitle.lock").exists(), "the lock is gone");
 }
+
+#[test]
+fn retitle_does_not_hide_a_text_document_behind_a_new_html_one() {
+    let e = Env::new();
+    write(&e.lib.join("notes/Alpha Study 2026.txt"), "Alpha Study, kept as text");
+    write(&e.lib.join("notes/alpha_study.html"), "<html><title>Alpha Study</title><body>b</body>");
+    e.append_cfg("[retitle]\nfolders = [\"notes\"]\nmin_age = 0\n");
+    let (code, out) = e.run(&["--retitle"]);
+    assert_eq!(code, 0, "{out}");
+    let names = names_in(&e.lib.join("notes"));
+    assert!(names.contains(&"Alpha Study 2026.txt".to_string()), "{names:?}");
+    assert!(!names.contains(&"Alpha Study 2026.html".to_string()), "{names:?}");
+    assert_eq!(names.len(), 2, "{names:?}");
+}

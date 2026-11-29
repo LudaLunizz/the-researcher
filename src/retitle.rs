@@ -696,14 +696,16 @@ fn settled(path: &Path, min_age: Duration) -> bool {
 }
 
 /// A free file name: `stem` + `ext` in `dir`, or `stem (2)` + `ext`, ... (checked for every
-/// extension in `exts`, so an HTML and its PDF keep the same stem).
+/// extension in `exts`, so an HTML and its PDF keep the same stem, and for every document
+/// extension on disk: the library knows a document by its stem, so a new `X.html` beside an
+/// old `X.txt` would hide the `.txt`).
 fn free_stem(dir: &Path, stem: &str, exts: &[String], reserved: &[PathBuf]) -> String {
     for n in 1..1000 {
         let cand = if n == 1 { stem.to_string() } else { format!("{stem} ({n})") };
         let taken = exts.iter().any(|e| {
             let p = dir.join(format!("{cand}{e}"));
             p.exists() || reserved.contains(&p)
-        });
+        }) || library::DOC_EXTS.iter().any(|e| dir.join(format!("{cand}{e}")).exists());
         if !taken {
             return cand;
         }
