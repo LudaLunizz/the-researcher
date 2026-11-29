@@ -10,6 +10,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
+#[cfg(unix)]
+use std::time::Instant;
 use std::time::{Duration, SystemTime};
 
 use serde_json::Value;
@@ -1097,6 +1099,29 @@ fn manual_version_matches_cargo_toml() {
     assert!(manual.lines().any(|l| l.starts_with(&want)), "docs/MANUAL.md needs a line starting {want:?}");
 }
 
+#[cfg(unix)]
+#[test]
+fn a_closed_output_pipe_ends_quietly() {
+    let s = sessions_env();
+    // a pipe whose reading end is already gone, like `| head` that has read enough
+    let (r, w) = std::io::pipe().unwrap();
+    drop(r);
+    let out =
+        s.e.cmd()
+            .arg("--config")
+            .arg(&s.e.cfg)
+            .arg("--out")
+            .arg(&s.e.out)
+            .arg("--sessions")
+            .stdout(w)
+            .stderr(std::process::Stdio::piped())
+            .output()
+            .unwrap();
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(!err.contains("panicked"), "{err}");
+    assert_eq!(out.status.code(), Some(141), "{err}");
+}
+
 #[test]
 fn example_library_loads() {
     let e = Env::new();
@@ -1924,6 +1949,45 @@ fn opencode_chats_go_out_of_sight_when_switched_off() {
     fs::write(&s.e.cfg, on).unwrap();
     let (_, out) = s.e.run(&["--sessions"]);
     assert!(out.contains(OC1), "{out}");
+}
+
+#[cfg(unix)]
+fn fake_opencode(fake: &Path, body: &str) {
+    use std::os::unix::fs::PermissionsExt;
+    let script = fake.join("opencode");
+    write(&script, &format!("#!/bin/sh\nd=\"$(dirname \"$0\")\"\n{body}"));
+    fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn a_helper_opencode_leaves_running_does_not_hold_the_load() {
+    let (s, fake) = opencode_env(true, [3600, 7200]);
+    // opencode answers, but a helper it started keeps the output pipe open for 30 s
+    fake_opencode(
+        &fake,
+        "( sleep 30 ) &\ncase \"$1\" in\n  session) cat \"$d/list.json\" ;;\n  export) cat \"$d/export-$2.json\" ;;\nesac\n",
+    );
+    let t = Instant::now();
+    let (_, out) = s.e.run_with(&["--sessions"], &[("RESEARCHER_OPENCODE_TIMEOUT", "2")]);
+    assert!(t.elapsed() < Duration::from_secs(15), "took {:?}: {out}", t.elapsed());
+}
+
+#[cfg(unix)]
+#[test]
+fn hung_exports_stop_the_rest_and_say_so() {
+    let (s, fake) = opencode_env(true, [3600, 7200]);
+    let t = now_ms();
+    let many: Vec<Value> = (0..12)
+        .map(|i| serde_json::json!({"id": format!("ses_Hang{i:02}xyz"), "title": format!("Chat {i}"), "updated": t - 3_600_000, "created": t - 9_000_000, "directory": "/w"}))
+        .collect();
+    write(&fake.join("list.json"), &Value::Array(many).to_string());
+    fake_opencode(&fake, "case \"$1\" in\n  session) cat \"$d/list.json\" ;;\n  export) exec sleep 30 ;;\nesac\n");
+    let start = Instant::now();
+    let (_, out) = s.e.run_with(&["--sessions"], &[("RESEARCHER_OPENCODE_TIMEOUT", "2")]);
+    // four at a time, stopped after the first round: not 12 / 4 × 2 s
+    assert!(start.elapsed() < Duration::from_secs(5), "took {:?}: {out}", start.elapsed());
+    assert!(out.contains("OPENCODE PARTIAL") && out.contains("12 of 12"), "{out}");
 }
 
 #[cfg(unix)]

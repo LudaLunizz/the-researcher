@@ -47,6 +47,9 @@ pub(super) fn oc_run(cmd: &str, args: &[&str]) -> Result<Vec<u8>, OpencodeError>
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         c.creation_flags(CREATE_NO_WINDOW); // the popup may run without a console
     }
+    // its own process group, so a hung opencode is stopped with the helpers it started
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(&mut c, 0);
     let mut child = c
         .args(args)
         .stdin(Stdio::null())
@@ -55,13 +58,16 @@ pub(super) fn oc_run(cmd: &str, args: &[&str]) -> Result<Vec<u8>, OpencodeError>
         .spawn()
         .map_err(|source| OpencodeError::Start { cmd: cmd.to_string(), source })?;
     // read the output on its own thread, so a full pipe never blocks the wait below
+    // (and hand it over by channel: a helper opencode left running keeps the pipe open after
+    // opencode itself is gone, and waiting for the end of the pipe would wait for that helper)
     let mut stdout = child.stdout.take();
-    let reader = std::thread::spawn(move || {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
         let mut buf = Vec::new();
         if let Some(o) = stdout.as_mut() {
             let _ = std::io::Read::read_to_end(o, &mut buf);
         }
-        buf
+        let _ = tx.send(buf);
     });
     let (start, limit) = (Instant::now(), oc_timeout());
     let status = loop {
@@ -69,8 +75,7 @@ pub(super) fn oc_run(cmd: &str, args: &[&str]) -> Result<Vec<u8>, OpencodeError>
             Ok(Some(st)) => break Some(st),
             Ok(None) if start.elapsed() < limit => std::thread::sleep(Duration::from_millis(50)),
             Ok(None) => {
-                let _ = child.kill();
-                let _ = child.wait();
+                kill_group(&mut child);
                 // the reader thread ends with the pipe (a grandchild holding it open is let go)
                 return Err(OpencodeError::Timeout {
                     cmd: cmd.to_string(),
@@ -81,12 +86,31 @@ pub(super) fn oc_run(cmd: &str, args: &[&str]) -> Result<Vec<u8>, OpencodeError>
             Err(_) => break None,
         }
     };
-    let out = reader.join().unwrap_or_default();
+    // what is left of the time limit (at least a moment: the output may still be on its way)
+    let rest = limit.saturating_sub(start.elapsed()).max(Duration::from_secs(1));
+    let Ok(out) = rx.recv_timeout(rest) else {
+        kill_group(&mut child);
+        return Err(OpencodeError::Timeout { cmd: cmd.to_string(), args: args.join(" "), secs: limit.as_secs() });
+    };
     if status.is_some_and(|s| s.success()) {
         Ok(out)
     } else {
         Err(OpencodeError::Failed { cmd: cmd.to_string(), args: args.join(" ") })
     }
+}
+
+/// Stop a child and, on Unix, everything in its process group (it was started as the leader).
+fn kill_group(child: &mut std::process::Child) {
+    #[cfg(unix)]
+    if let Ok(pid) = i32::try_from(child.id()) {
+        let _ = Command::new("kill")
+            .args(["-KILL", "--", &format!("-{pid}")])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+    }
+    let _ = child.kill();
+    let _ = child.wait();
 }
 
 pub(super) fn iso_ms(ms: i64) -> String {
@@ -201,17 +225,29 @@ pub(super) fn scan_opencode(
         todo.push((sid.to_string(), mtime, dir, path));
     }
     // opencode takes about two seconds per export: four at a time
+    // the first export that hangs stops the rest: each would wait its full limit, and forty of
+    // them would outlast the skill's own limit on the whole load
     let next = AtomicUsize::new(0);
+    let stop = std::sync::atomic::AtomicBool::new(false);
     let done: Mutex<Vec<Option<Value>>> = Mutex::new(vec![None; todo.len()]);
     std::thread::scope(|sc| {
         for _ in 0..4.min(todo.len()) {
             sc.spawn(|| {
                 loop {
+                    if stop.load(Ordering::Relaxed) {
+                        break;
+                    }
                     let i = next.fetch_add(1, Ordering::Relaxed);
                     let Some((sid, ..)) = todo.get(i) else { break };
-                    let ex = oc_run(&st.opencode_cmd, &["export", sid])
-                        .ok()
-                        .and_then(|b| serde_json::from_slice::<Value>(&b).ok());
+                    let ex = match oc_run(&st.opencode_cmd, &["export", sid]) {
+                        Ok(b) => serde_json::from_slice::<Value>(&b).ok(),
+                        Err(e) => {
+                            if matches!(e, OpencodeError::Timeout { .. }) {
+                                stop.store(true, Ordering::Relaxed);
+                            }
+                            None
+                        }
+                    };
                     if let Ok(mut d) = done.lock() {
                         d[i] = ex;
                     }
@@ -220,18 +256,34 @@ pub(super) fn scan_opencode(
         }
     });
     let done = done.into_inner().unwrap_or_default();
+    let mut left_out = 0;
     for ((sid, mtime, dir, path), ex) in todo.iter().zip(done) {
-        let Some(ex) = ex else { continue };
+        let Some(ex) = ex else {
+            left_out += 1;
+            continue;
+        };
         let entries = oc_entries(&ex, dir);
         let body: Vec<String> = entries.iter().map(Value::to_string).collect();
         if util::private_dir(&util::dirname(path)).is_err()
             || util::write_atomic(path, (body.join("\n") + "\n").as_bytes()).is_err()
         {
+            left_out += 1;
             continue;
         }
         let maps: Vec<Map<String, Value>> =
             entries.into_iter().filter_map(|e| if let Value::Object(m) = e { Some(m) } else { None }).collect();
         added += register(reg, sid, path, *mtime, "opencode", Some("opencode"), &maps);
+    }
+    if left_out > 0 {
+        let why = if stop.load(Ordering::Relaxed) {
+            format!("opencode export gave no answer in {} s", oc_timeout().as_secs())
+        } else {
+            "opencode export failed or gave no readable chat".to_string()
+        };
+        println!(
+            "OPENCODE PARTIAL ({why}): {left_out} of {} changed opencode chats left out, tried again next time",
+            todo.len()
+        );
     }
     added
 }

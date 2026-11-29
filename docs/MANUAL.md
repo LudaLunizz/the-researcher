@@ -379,6 +379,7 @@ The paths are the only thing to read; every status line begins with a capitalise
 | `CONFIG ERROR: ...` | The config or a setting in it is wrong (exit 6). |
 | `NOT LOADED: ...` | A profile's chats or library could not be read, or the chooser could not be started after the first-run window (exit 6). |
 | `OPENCODE SKIPPED (...)` | opencode's chats could not be read; Claude Code's chats still loaded. |
+| `OPENCODE PARTIAL (...): N of M ...` | some changed opencode chats could not be exported (opencode hung or failed; the first one that hangs stops the rest); they are tried again next time. |
 | `USAGE SHARING: not decided` | Sharing was never answered; the skill asks once. |
 | `MISSING` / `UNREADABLE` | A source or a chat transcript is gone or cannot be read; the rest loaded. |
 | `RENAMED: OLD -> NEW (...)` / `IMPORTED: SOURCE -> NEW (...)` / `ARCHIVED: SOURCE -> FOLDER` | `--retitle`: a document was renamed, an inbox file was copied in, a source was moved away. |
@@ -401,6 +402,7 @@ Exit codes:
 | 8 | session id not found, or a prefix matches more than one |
 | 9 | usage sharing is not switched on (`--usage-send`) |
 | 11 | another `--retitle` is running |
+| 141 | the output was closed early (`researcher ... \| head`): stopped quietly |
 
 ## 12. Troubleshooting
 
