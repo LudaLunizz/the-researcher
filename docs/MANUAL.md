@@ -397,7 +397,7 @@ Exit codes:
 | 3 | cancelled |
 | 4 | the window timed out |
 | 5 | custom set with no saved choice and no window |
-| 6 | config or library problem |
+| 6 | config or library problem, or every document asked for was missing or unreadable (`NOT LOADED`) |
 | 7 | sessions are switched off |
 | 8 | session id not found, or a prefix matches more than one |
 | 9 | usage sharing is not switched on (`--usage-send`) |

@@ -780,6 +780,11 @@ fn research_finish(
     for line in &missing {
         println!("{line}");
     }
+    if docs.is_empty() && !missing.is_empty() {
+        // every document asked for was missing or unreadable: 0 would tell a caller it loaded
+        println!("NOT LOADED: nothing was loaded and some documents could not be read");
+        return 6;
+    }
     let skipped: Vec<&str> =
         alldocs.iter().filter(|d| !chosen.contains(d) && texts.has(d)).map(String::as_str).collect();
     if skipped.len() > SKIPPED_NAMED {
