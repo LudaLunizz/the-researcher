@@ -64,12 +64,13 @@ index=$work/text/.index.json
 # count_tokens FILE_WITH_JSON_CONTENT -> prints input_tokens. $1 is a JSON file holding the
 # "content" of the one user message. Retries a rate limit (429) a few times.
 count() {
-  local body resp code try=0
-  body=$(jq -c --arg m "$model" '{model: $m, messages: [{role: "user", content: .}]}' "$1")
+  local code try=0
+  # the request goes from a file: a PDF's base64 is far over the 128 KiB one argument may hold
+  jq -c --arg m "$model" '{model: $m, messages: [{role: "user", content: .}]}' "$1" >"$work/body.json"
   while :; do
     code=$(curl -sS -o "$work/resp.json" -w '%{http_code}' "$base/v1/messages/count_tokens" \
       -H "x-api-key: $ANTHROPIC_API_KEY" -H "anthropic-version: 2023-06-01" \
-      -H "content-type: application/json" --data-binary "$body")
+      -H "content-type: application/json" --data-binary @"$work/body.json")
     if [ "$code" = 200 ]; then
       jq -er '.input_tokens' "$work/resp.json"
       return 0
