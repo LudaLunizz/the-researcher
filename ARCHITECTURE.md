@@ -13,6 +13,7 @@ one function; the modules are private, so `cargo doc --document-private-items` i
 | `marks` | Chats the user marked (`marks.json`) |
 | `code` | Source files of a project profile (the Code tab) |
 | `popup` | The chooser window (egui/eframe). Children in `popup/`: `types` (picks, outcome, look), `listing` (rows, filters), `tabs`, `app` (the window and `popup()`), `window` (deadline, errors, screenshots), `first_use`, `host` |
+| `kinds` | The small enums the CLI and the window share (tab kind, grouping, mode, naming) |
 | `bands` | Day/Week/Month chips and the Today/Yesterday headings (jiff dates) |
 | `state` | Small state files: display names, window look |
 | `usage` | The local anonymous usage log and the opt-in daily send to the receiver |

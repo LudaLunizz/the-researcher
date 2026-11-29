@@ -10,6 +10,7 @@ commands.
 | `src/` | the Rust program `researcher` (popup in egui) |
 | `skills/researcher/` | the Claude Code skill |
 | `skills/load-context/` | the `/load-context` skill |
+| `skills/mark/` | the `/mark` skill |
 | `tests/` | `cli.rs`, the command-line tests |
 | `tools/` | `screenshots.sh` (README pictures), `sign-release.sh` (release signing), `measure-tokens.sh` (token counts with `count_tokens`) |
 | `worker/` | the Cloudflare Worker that receives opt-in usage counts |

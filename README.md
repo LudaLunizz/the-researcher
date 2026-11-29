@@ -210,7 +210,7 @@ powershell -ExecutionPolicy Bypass -File .\install.ps1
 
 It checks the `.exe` against `SHA256SUMS.txt`, puts it in `%LOCALAPPDATA%\Programs\researcher\researcher.exe`, adds that folder to your user PATH (no admin rights needed), and copies the `researcher`, `load-context` and `mark` skills of the same version into `%USERPROFILE%\.claude\skills` (`-NoSkills` skips that; a skill folder that is a link is left alone). `-Version v0.8.0` installs a given release. Then open a new terminal, start Claude Code and type `/researcher`: on the first load a window asks for your research folder.
 
-By hand: check the file with `Get-FileHash researcher-*-x86_64-windows.exe` against its line in `SHA256SUMS.txt`, rename it to `researcher.exe`, put it in any folder on your PATH, and copy `skills\researcher` and `skills\load-context` into `%USERPROFILE%\.claude\skills`.
+By hand: check the file with `Get-FileHash researcher-*-x86_64-windows.exe` against its line in `SHA256SUMS.txt`, rename it to `researcher.exe`, put it in any folder on your PATH, and copy `skills\researcher`, `skills\load-context` and `skills\mark` into `%USERPROFILE%\.claude\skills`.
 
 Good to know:
 - The `.exe` is not code-signed yet, so Windows SmartScreen may warn the first time ("More info", "Run anyway"). The checksum is how you know it is the released file.

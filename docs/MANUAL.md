@@ -37,7 +37,7 @@ It works in Claude Code and in opencode, and the same program loads earlier chat
 1. Download `researcher-<version>-x86_64-linux` and `SHA256SUMS.txt` from the [latest release](https://github.com/LudaLunizz/the-researcher/releases/latest).
 2. Check and install:
    ```bash
-   sha256sum -c SHA256SUMS.txt
+   sha256sum -c --ignore-missing SHA256SUMS.txt
    install -m 755 researcher-*-x86_64-linux ~/.local/bin/researcher
    ```
 3. Install the skill so Claude knows the command:
@@ -268,10 +268,11 @@ With sharing on, a load starts a sender in the background at most once a day, so
 | Chat presets | `~/.config/researcher/contexts.json` |
 | Profile presets | `~/.config/researcher/profiles.json` |
 | Display names | `~/.config/researcher/names.json` |
+| Marked chats | `~/.config/researcher/marks.json` |
 | Last chip and grouping | `~/.config/researcher/ui.json` |
 | Retitle log and memory | `~/.local/share/researcher/` (`retitle.jsonl`, `retitle.json`, `retitle-last.json`) |
 | Text copy of the library | `~/.local/share/researcher/text/` (or `text_dir` in the config) |
-| Usage log, install id, send marker | `~/.local/share/researcher/` (`usage.jsonl`, `usage.jsonl.1`, `usage-id`, `usage-sent`, `usage-base`) |
+| Usage log, install id, send marker | `~/.local/share/researcher/` (`usage.jsonl`, `usage.jsonl.1`, `usage-id`, `usage-sent`, `usage-last-send`, `usage-base`) |
 | Loaded chats | `~/.cache/researcher/` |
 | opencode chat transcripts | `sessions-opencode/` next to `sessions.json` |
 
@@ -288,11 +289,13 @@ All JSON files are written through a temporary file and a rename, so a crash nev
 | `profiles.json` | `{PROFILE: {"presets": {PRESET: {"code": [file id, ...], "chats": [chat id, ...], "research": [doc id, ...]}}}}`. |
 | `names.json` | Display names: `{"docs": {doc id: name}, "sets": {set name: name}}`. An empty name removes it. |
 | `ui.json` | `{"research" or "chats": {"chip": "day"\|"week"\|"month"\|"all", "group": "time"\|"folder"}}`: the grouping of the chats tab is kept; both tabs always open on All (research by folder). |
+| `marks.json` | `{chat id: {"at": day and time, "note": text}}`: the chats set apart with `--mark` or the window's mark button. |
 | `sessions.json` | `{"version": 1, "sessions": {chat id: {"name", "name_source", "registered", "file", "mtime", "project", "cwd", "started", "last", "first", "chars"}}}`: the registry of earlier chats. `name_source` says whether `name` is the automatic one or one you set. |
 | `text/.index.json` | `{doc id: {"file", "src", "size", "mtime_ns", "raw", "v"}}`: which source each text copy came from, the source's size and modified time, the characters before squeezing, and the converter version `v` (a copy is made again when any of them changes). |
 | `usage.jsonl` | One JSON object per line, one line per load: `v` (record version, now 3), `day`, `id` (install id), `docs`, `fmt` and `fmt_chars` (documents and characters per format `pdf`, `html`, `md`, `txt`, `chat`), `vs_chars` (the same characters counted against the format you read before), `src_bytes`, `raw`, `chars`, `lib_docs`, `lib_chars`, `tk` (characters per 1000 tokens, 2400). Lines that are not this schema are skipped. |
 | `usage-id` | The install id: 16 lowercase hex characters. Delete the file to start a new one. |
 | `usage-sent` | The `seq` of the last record sent (one number). |
+| `usage-last-send` | When the last send went through (unix seconds): the once-a-day clock of the background send. |
 | `usage-base` | How many lines were rotated out of `usage.jsonl` (one number); a record's `seq` is this plus its line number, so it does not change when the log is rotated. |
 
 The `.index.json` of the text copy and the chat output folder's `.manifest.json` (a JSON list of the files the researcher wrote there, so only those are replaced next time) are the program's own bookkeeping; do not edit them.
@@ -362,6 +365,8 @@ The paths are the only thing to read; every status line begins with a capitalise
 | `<chars>  <path>.txt` | A loaded document. Claude reads it in full. |
 | `DOC "name" (id)` | The display name of the next document (you renamed it). |
 | `CHAT "name" (id)` | A loaded chat, followed by its path. |
+| `SESSION "name" (id)` | `--session-load` or `--resume`: the chat that follows (its size and path, or the line to run). |
+| `SESSION ERROR: ...` | The chat id was not found, matches more than one chat, or its transcript is gone (exit 8). |
 | `CODE <id>` | A source file of a profile, followed by its size in bytes and full path. |
 | `left out by choice (N)` | Documents you did not tick (named only when there are 20 or fewer). |
 | `total: N docs, X chars (~T tokens)` | What was loaded. |
