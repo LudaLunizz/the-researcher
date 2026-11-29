@@ -47,6 +47,8 @@ const DEFAULT_SEND_TEXT: usize = 600;
 const UNCLEAR_MARK: &str = "?unclear";
 /// A lock older than this is from a run that died.
 const STALE_LOCK: Duration = Duration::from_secs(3600);
+/// A render command gets this long per file (well inside `STALE_LOCK`).
+const RENDER_TIMEOUT: Duration = Duration::from_secs(600);
 
 const MONTHS: [&str; 12] = [
     "January",
@@ -288,14 +290,15 @@ fn find_title(path: &Path) -> Found {
     let ext = util::ext_lower(path);
     let mut title = String::new();
     if ext == ".html" || ext == ".htm" {
-        if let Ok(raw) = fs::read_to_string(path) {
+        // read as the text copies are (BOM, <meta charset>, windows-1252), not UTF-8 only
+        if let Ok(raw) = fs::read(path).map(|b| text::decode(&b, true)) {
             let t = TITLE_RE.captures(&raw).map(|c| html_inner(&c[1])).unwrap_or_default();
             let h = H1_RE.captures(&raw).map(|c| html_inner(&c[2])).unwrap_or_default();
             // the longer of the two: a <title> is sometimes cut short, an <h1> sometimes a logo
             title = if h.chars().count() > t.chars().count() { h } else { t };
         }
     } else if ext == ".md"
-        && let Ok(raw) = fs::read_to_string(path)
+        && let Ok(raw) = fs::read(path).map(|b| text::decode(&b, false))
     {
         title = raw.lines().find_map(|l| l.strip_prefix("# ")).map(clean_space).unwrap_or_default();
     }
@@ -488,7 +491,7 @@ struct Ledger {
 }
 
 impl Ledger {
-    fn open() -> Ledger {
+    fn open() -> Result<Ledger, String> {
         let path = util::join(&usage::data_home(), "retitle.json");
         let data = match fs::read(&path) {
             Ok(b) => {
@@ -499,9 +502,12 @@ impl Ledger {
                     serde_json::Map::new()
                 }
             }
-            Err(_) => serde_json::Map::new(),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => serde_json::Map::new(),
+            // unreadable (permissions, a folder, a disk error): saving an empty ledger over it
+            // would forget every inbox file done, and the next run would bring them all in again
+            Err(e) => return Err(format!("{}: {e}", path.display())),
         };
-        Ledger { path, data }
+        Ok(Ledger { path, data })
     }
 
     fn section(&mut self, key: &str) -> &mut serde_json::Map<String, Value> {
@@ -528,6 +534,15 @@ impl Ledger {
     fn mark_done(&mut self, src: &Path, to: &str) {
         let rec = json!({"to": to, "when": jiff::Timestamp::now().to_string()});
         self.section("done").insert(src.to_string_lossy().into_owned(), rec);
+    }
+
+    /// An inbox file moved to the archive is gone from its path: a new file there later is new.
+    fn forget_under(&mut self, unit: &Path) {
+        let key = unit.to_string_lossy().into_owned();
+        let sep = std::path::MAIN_SEPARATOR;
+        self.section("done").retain(|k, _| {
+            k != &key && !k.strip_prefix(&key).is_some_and(|r| r.starts_with(sep) || r.starts_with('/'))
+        });
     }
 
     fn title_for(&self, clean: &str) -> Option<String> {
@@ -562,12 +577,35 @@ impl Lock {
     fn take() -> Option<Lock> {
         let path = util::join(&usage::data_home(), "retitle.lock");
         let _ = util::make_parent(&path);
-        if let Ok(m) = fs::metadata(&path)
-            && m.modified().ok().and_then(|t| t.elapsed().ok()).is_some_and(|age| age > STALE_LOCK)
-        {
-            let _ = fs::remove_file(&path);
+        let stale = |p: &Path| {
+            fs::metadata(p)
+                .ok()
+                .and_then(|m| m.modified().ok())
+                .and_then(|t| t.elapsed().ok())
+                .is_some_and(|age| age > STALE_LOCK)
+        };
+        if stale(&path) {
+            // moved aside under a name of our own rather than removed: if another run took the
+            // stale lock over between our look and now, we moved its fresh lock, see that and
+            // put it back (a plain remove would have deleted it, and both runs would go on)
+            let aside = util::with_suffix(&path, &format!(".stale-{}", std::process::id()));
+            if fs::rename(&path, &aside).is_ok() {
+                if stale(&aside) {
+                    let _ = fs::remove_file(&aside);
+                } else {
+                    let _ = fs::rename(&aside, &path);
+                    return None;
+                }
+            }
         }
         fs::OpenOptions::new().write(true).create_new(true).open(&path).ok().map(|_| Lock(path))
+    }
+
+    /// A run still busy says so, so a long run is not taken for a dead one after an hour.
+    fn touch(&self) {
+        if let Ok(f) = fs::OpenOptions::new().write(true).open(&self.0) {
+            let _ = f.set_modified(SystemTime::now());
+        }
     }
 }
 
@@ -578,6 +616,18 @@ impl Drop for Lock {
 }
 
 // ---------------------------------------------------------------- finding files
+
+/// The fixed folder a glob starts from (its path parts before the first one with a wildcard).
+fn glob_base(pattern: &str) -> PathBuf {
+    let mut base = PathBuf::new();
+    for comp in util::user_path(pattern).components() {
+        if library::is_glob(&comp.as_os_str().to_string_lossy()) {
+            break;
+        }
+        base.push(comp.as_os_str());
+    }
+    base
+}
 
 /// Files matching a glob whose `*`, `?` and `[...]` stay inside one path part.
 fn fs_glob(pattern: &str) -> Vec<PathBuf> {
@@ -671,6 +721,8 @@ struct Report {
     failed: usize,
     /// {old doc id: new doc id} for the state files.
     renamed_ids: BTreeMap<String, String>,
+    /// Ids renamed in the config's sets.
+    config_renamed: usize,
 }
 
 struct Run<'a> {
@@ -683,11 +735,44 @@ struct Run<'a> {
     llm_down: bool,
     /// Names given out this run (a dry run makes no files, so it must not give one out twice).
     reserved: Vec<PathBuf>,
+    cfg_path: &'a Path,
+    /// The run's lock (None in a dry run), kept fresh while the run works.
+    lock: Option<&'a Lock>,
+    /// The ledger could not be saved once this run: said once.
+    ledger_note: bool,
 }
 
 impl Run<'_> {
     /// The new title of a document (cached per clean source title).
     /// (new title, round, how it was made: `endpoint|rules|memory, from "<clean title>"`).
+    /// Saved after every change, so a run killed halfway does not bring the same files in again.
+    fn save_ledger(&mut self) {
+        if let Err(e) = self.ledger.save()
+            && !self.ledger_note
+        {
+            self.ledger_note = true;
+            self.rep.lines.push(format!("NOTE: {}: {e}", self.ledger.path.display()));
+        }
+    }
+
+    /// Put renamed ids in the sets and state files straight away, so a run killed halfway leaves
+    /// nothing pointing at a name that is gone.
+    fn flush_ids(&mut self) {
+        if self.rep.renamed_ids.is_empty() {
+            return;
+        }
+        let ids = std::mem::take(&mut self.rep.renamed_ids);
+        match config_edit::rename_doc_ids(self.cfg_path, &ids) {
+            Ok(n) => self.rep.config_renamed += n,
+            Err(e) => {
+                self.rep.failed += 1;
+                self.rep.lines.push(format!("FAILED: sets in {} still name the old ids: {e}", self.cfg_path.display()));
+            }
+        }
+        let notes = rename_in_state(&util::dirname(self.cfg_path), &ids);
+        self.rep.lines.extend(notes);
+    }
+
     fn new_title(&mut self, found: &Found) -> (String, Option<u32>, String) {
         let (title, round, how, clean) = self.make_title(found);
         (title, round, format!("{how}, from {:?}", util::take_chars(&clean, 100)))
@@ -725,8 +810,14 @@ impl Run<'_> {
         // (folder → (all files done, id of the last copy)); a folder with a file still waiting,
         // failed or unclear stays where it is
         let mut units: BTreeMap<PathBuf, (bool, String)> = BTreeMap::new();
+        let base = glob_base(&ib.files);
         for src in fs_glob(&ib.files) {
-            let unit = if ib.archive_folder {
+            if let Some(l) = self.lock {
+                l.touch();
+            }
+            // a file straight in the glob's fixed folder (`~/out/*.html`) is archived alone: its
+            // folder is the inbox itself, with other files in it, not one run's folder
+            let unit = if ib.archive_folder && src.parent() != Some(base.as_path()) {
                 src.parent().map_or_else(|| src.clone(), Path::to_path_buf)
             } else {
                 src.clone()
@@ -752,6 +843,7 @@ impl Run<'_> {
                 self.rep.lines.push(format!("SKIPPED: {} is a link, not brought in", util::tilde(&src)));
                 if !self.dry {
                     self.ledger.mark_done(&src, UNCLEAR_MARK);
+                    self.save_ledger();
                 }
                 hold(false, None);
                 continue;
@@ -771,6 +863,7 @@ impl Run<'_> {
                 self.rep.lines.push(format!("SKIPPED: {} is not a document type the library reads", util::tilde(&src)));
                 if !self.dry {
                     self.ledger.mark_done(&src, UNCLEAR_MARK);
+                    self.save_ledger();
                 }
                 hold(false, None);
                 continue;
@@ -786,6 +879,7 @@ impl Run<'_> {
                         ));
                         if !self.dry {
                             self.ledger.mark_done(&src, UNCLEAR_MARK);
+                            self.save_ledger();
                         }
                         hold(false, None);
                         continue;
@@ -801,6 +895,7 @@ impl Run<'_> {
             // a retry (an archive that failed before) keeps the id the import gave
             if !self.dry && !self.ledger.done(&src) {
                 self.ledger.mark_done(&src, &to_id);
+                self.save_ledger();
             }
             hold(true, Some(&to_id));
             if let (Some(arch), false) = (&ib.archive, ib.archive_folder) {
@@ -839,17 +934,26 @@ impl Run<'_> {
         }
         let dest = dest_dir.join(format!("{stem}{ext}"));
         let id = id_of(&ib.to, &stem);
-        self.rep.lines.push(format!("IMPORTED: {} -> {id}{ext} (title by {how})", util::tilde(src)));
+        let line = format!("IMPORTED: {} -> {id}{ext} (title by {how})", util::tilde(src));
         if self.dry {
+            self.rep.lines.push(line);
             return Ok(Some(id));
         }
         fs::create_dir_all(&dest_dir).map_err(|e| format!("{}: {e}", dest_dir.display()))?;
         let data = if is_html {
-            let raw = fs::read_to_string(src).map_err(|e| e.to_string())?;
-            set_html_title(&raw, &stem).into_bytes()
+            // a file that is not UTF-8 is copied as it is: rewriting its title would mangle its
+            // other letters (the new name is in the file name all the same)
+            let raw = fs::read(src).map_err(|e| e.to_string())?;
+            match String::from_utf8(raw) {
+                Ok(t) => set_html_title(&t, &stem).into_bytes(),
+                Err(e) => e.into_bytes(),
+            }
         } else if ext == ".md" {
-            let raw = fs::read_to_string(src).map_err(|e| e.to_string())?;
-            set_md_title(&raw, &stem).into_bytes()
+            let raw = fs::read(src).map_err(|e| e.to_string())?;
+            match String::from_utf8(raw) {
+                Ok(t) => set_md_title(&t, &stem).into_bytes(),
+                Err(e) => e.into_bytes(),
+            }
         } else {
             fs::read(src).map_err(|e| e.to_string())?
         };
@@ -880,6 +984,7 @@ impl Run<'_> {
             }
             files.push(util::tilde(&pdf));
         }
+        self.rep.lines.push(line);
         let rec =
             json!({"when": jiff::Timestamp::now().to_string(), "kind": "import", "from": src, "to": files, "id": id});
         log_line(&rec);
@@ -899,6 +1004,8 @@ impl Run<'_> {
         let res = fs::create_dir_all(arch).and_then(|()| move_path(unit, &dest));
         match res {
             Ok(()) => {
+                self.ledger.forget_under(unit);
+                self.save_ledger();
                 let rec = json!({"when": jiff::Timestamp::now().to_string(), "kind": "archive", "from": unit, "to": dest, "id": id});
                 log_line(&rec);
                 self.rep.changes.push(rec);
@@ -939,6 +1046,9 @@ impl Run<'_> {
             return;
         }
         for (stem, mut exts) in docs {
+            if let Some(l) = self.lock {
+                l.touch();
+            }
             let id = id_of(folder, &stem);
             // `index.*` stands for the folder it sits in: renaming it would change that document
             if stem.eq_ignore_ascii_case("index")
@@ -998,6 +1108,7 @@ impl Run<'_> {
                 let rec = json!({"when": jiff::Timestamp::now().to_string(), "kind": "rename", "from": id, "to": new_id, "files": moved});
                 log_line(&rec);
                 self.rep.changes.push(rec);
+                self.flush_ids();
             }
         }
     }
@@ -1070,12 +1181,42 @@ fn copy_all(from: &Path, to: &Path) -> std::io::Result<()> {
 /// Run the render command: `{html}` and `{pdf}` become the quoted paths.
 fn run_render(cmd: &str, html: &Path, pdf: &Path) -> Result<(), String> {
     let line = cmd.replace("{html}", &quote_path(html)).replace("{pdf}", &quote_path(pdf));
-    let out = shell(&line).output().map_err(|e| e.to_string())?;
-    if out.status.success() {
+    let mut cmd = shell(&line);
+    cmd.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::piped());
+    // its own process group, so a render that hangs is stopped with everything it started
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
+    let mut child = cmd.spawn().map_err(|e| e.to_string())?;
+    let mut stderr = child.stderr.take();
+    let err = std::thread::spawn(move || {
+        use std::io::Read;
+        let mut buf = Vec::new();
+        if let Some(e) = stderr.as_mut() {
+            let _ = e.take(64 << 10).read_to_end(&mut buf);
+            let _ = std::io::copy(e, &mut std::io::sink());
+        }
+        buf
+    });
+    let start = std::time::Instant::now();
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(st)) => break st,
+            Ok(None) if start.elapsed() < RENDER_TIMEOUT => std::thread::sleep(Duration::from_millis(50)),
+            Ok(None) => {
+                #[cfg(unix)]
+                let _ = Command::new("kill").args(["-KILL", "--", &format!("-{}", child.id())]).status();
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(format!("no result after {} s, stopped", RENDER_TIMEOUT.as_secs()));
+            }
+            Err(e) => return Err(e.to_string()),
+        }
+    };
+    let msg = String::from_utf8_lossy(&err.join().unwrap_or_default()).into_owned();
+    if status.success() {
         Ok(())
     } else {
-        let msg = String::from_utf8_lossy(&out.stderr);
-        Err(format!("exit {}: {}", out.status.code().unwrap_or(-1), util::take_chars(msg.trim(), 300)))
+        Err(format!("exit {}: {}", status.code().unwrap_or(-1), util::take_chars(msg.trim(), 300)))
     }
 }
 
@@ -1193,7 +1334,7 @@ pub(crate) fn main(cfg: &Config, cfg_path: &Path, library: &Path, dry: bool) -> 
             return 6;
         }
     };
-    let _lock = if dry {
+    let lock = if dry {
         None
     } else {
         let Some(l) = Lock::take() else {
@@ -1204,14 +1345,26 @@ pub(crate) fn main(cfg: &Config, cfg_path: &Path, library: &Path, dry: bool) -> 
     };
     let exclude: Vec<Glob> =
         library::str_list(cfg.get("exclude"), "exclude").unwrap_or_default().iter().map(|p| Glob::new(p)).collect();
+    let ledger = match Ledger::open() {
+        Ok(l) => l,
+        Err(e) => {
+            println!(
+                "FAILED: the retitle ledger could not be read ({e}); nothing done, so no file is brought in twice"
+            );
+            return 1;
+        }
+    };
     let mut run = Run {
         s: &s,
         lib: library.to_path_buf(),
         dry,
-        ledger: Ledger::open(),
+        ledger,
         rep: Report::default(),
         llm_down: false,
         reserved: Vec::new(),
+        cfg_path,
+        lock: lock.as_ref(),
+        ledger_note: false,
     };
     for ib in &s.inbox {
         run.inbox(ib);
@@ -1219,24 +1372,17 @@ pub(crate) fn main(cfg: &Config, cfg_path: &Path, library: &Path, dry: bool) -> 
     for f in &s.folders {
         run.folder(f, &exclude);
     }
-    let Run { ledger, mut rep, .. } = run;
     if !dry {
-        if let Err(e) = ledger.save() {
-            println!("NOTE: {}: {e}", ledger.path.display());
-        }
-        if !rep.renamed_ids.is_empty() {
-            match config_edit::rename_doc_ids(cfg_path, &rep.renamed_ids) {
-                Ok(0) => {}
-                Ok(n) => {
-                    rep.lines.push(format!("CONFIG: {n} document id(s) renamed in the sets of {}", cfg_path.display()));
-                }
-                Err(e) => {
-                    rep.failed += 1;
-                    rep.lines.push(format!("FAILED: sets in {} still name the old ids: {e}", cfg_path.display()));
-                }
-            }
-            rep.lines.extend(rename_in_state(&util::dirname(cfg_path), &rep.renamed_ids));
-        }
+        run.save_ledger();
+        run.flush_ids();
+    }
+    let Run { mut rep, .. } = run;
+    if rep.config_renamed > 0 {
+        rep.lines.push(format!(
+            "CONFIG: {} document id(s) renamed in the sets of {}",
+            rep.config_renamed,
+            cfg_path.display()
+        ));
     }
     for l in &rep.lines {
         println!("{l}");
@@ -1261,11 +1407,15 @@ pub(crate) fn main(cfg: &Config, cfg_path: &Path, library: &Path, dry: bool) -> 
         }
     }
     let verb = if dry { "DRY RUN" } else { "RETITLE DONE" };
-    let planned = rep
-        .lines
-        .iter()
-        .filter(|l| l.starts_with("RENAMED") || l.starts_with("IMPORTED") || l.starts_with("ARCHIVED"))
-        .count();
+    // a dry run counts what it would do; a real run only what got done (a failed move is no change)
+    let planned = if dry {
+        rep.lines
+            .iter()
+            .filter(|l| l.starts_with("RENAMED") || l.starts_with("IMPORTED") || l.starts_with("ARCHIVED"))
+            .count()
+    } else {
+        changed
+    };
     let failed = if rep.failed > 0 { format!(", {} failed", rep.failed) } else { String::new() };
     if planned == 0 {
         println!("{verb}: nothing to rename{failed}");
