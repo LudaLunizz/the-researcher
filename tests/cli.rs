@@ -2598,3 +2598,13 @@ fn retitle_does_not_hide_a_text_document_behind_a_new_html_one() {
     assert!(!names.contains(&"Alpha Study 2026.html".to_string()), "{names:?}");
     assert_eq!(names.len(), 2, "{names:?}");
 }
+
+#[test]
+fn unquoted_words_after_mark_and_rename_are_refused_not_dropped() {
+    let s = sessions_env();
+    let (code, out) = s.e.run(&["--mark", "fix", "login", "bug", "--chat", SID1]);
+    assert_eq!(code, 2, "{out}");
+    assert!(out.contains("quotes") && !s.e.conf_dir.join("marks.json").exists(), "{out}");
+    let (code, out) = s.e.run(&["--rename", SID1, "My", "new", "name"]);
+    assert_eq!(code, 2, "{out}");
+}

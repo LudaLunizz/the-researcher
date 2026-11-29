@@ -392,7 +392,7 @@ Exit codes:
 |---:|---|
 | 0 | ok |
 | 1 | a usage send failed (the records stay queued), `--usage-export` could not write its file, or a `--retitle` step failed (the `FAILED` lines say which) |
-| 2 | a mistyped flag or missing argument (the command-line parser's own error; its text goes to stderr) |
+| 2 | a mistyped flag, a missing argument, or extra words after `--mark`/`--rename` (the command-line parser's own error; its text goes to stderr) |
 | 10 | a set, preset or profile name that is not valid (lowercase letters, digits, `. _ -`) or not known |
 | 3 | cancelled |
 | 4 | the window timed out |
