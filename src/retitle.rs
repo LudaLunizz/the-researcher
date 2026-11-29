@@ -782,6 +782,11 @@ impl Run<'_> {
 
     fn make_title(&mut self, found: &Found) -> (String, Option<u32>, &'static str, String) {
         let (clean, round) = clean_title(self.s, &found.title);
+        if !clean.chars().any(char::is_alphanumeric) {
+            // only a date, "round N" or punctuation was left: no name to give (the caller leaves
+            // the file as it is, rather than naming it by its date alone)
+            return (String::new(), round, "nothing left", clean);
+        }
         if let Some(t) = self.ledger.title_for(&clean) {
             return (t, round, "memory", clean);
         }
@@ -922,6 +927,9 @@ impl Run<'_> {
             return Ok(None);
         }
         let (title, round, how) = self.new_title(&found);
+        if title.is_empty() {
+            return Ok(None);
+        }
         let (year, month) = when(src, &found.title, fs::metadata(src).and_then(|m| m.modified()).ok());
         let stem = render_name(self.s, &title, year, month, round);
         let dest_dir = if ib.to.is_empty() { self.lib.clone() } else { util::join(&self.lib, &ib.to) };
@@ -1071,6 +1079,12 @@ impl Run<'_> {
                 continue;
             }
             let (title, round, how) = self.new_title(&found);
+            if title.is_empty() {
+                self.rep
+                    .lines
+                    .push(format!("UNCLEAR: {id} (nothing is left of its title to name it by; left as it is)"));
+                continue;
+            }
             let (year, month) = when(&main, &found.title, fs::metadata(&main).and_then(|m| m.modified()).ok());
             let new_stem = render_name(self.s, &title, year, month, round);
             // `T 2026 (2)` already is `T 2026` made free: renaming it again would only swap it
