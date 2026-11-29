@@ -10,7 +10,7 @@ Six fixes left from the last review. (#198, #199)
 Install (Linux): download `researcher-v0.7.27-x86_64-linux`, check it against `SHA256SUMS.txt`, and put it on your PATH as `researcher`:
 
 ```bash
-sha256sum -c SHA256SUMS.txt
+sha256sum -c --ignore-missing SHA256SUMS.txt
 install -m 755 researcher-v0.7.27-x86_64-linux ~/.local/bin/researcher
 ```
 
