@@ -35,6 +35,21 @@ pub(super) struct Row {
 }
 
 impl Row {
+    /// What the filter box searches, in lower case: the name shown, the saved name and the
+    /// automatic one (a chat's first prompt, also once it was renamed), its folder and its id.
+    pub(super) fn filter_text(&self, renames: &BTreeMap<String, String>) -> String {
+        let mut t = self.shown(renames, Naming::Full);
+        for extra in
+            [self.label.as_deref(), self.default.as_deref(), Some(self.folder.as_str()), Some(self.doc.as_str())]
+                .into_iter()
+                .flatten()
+        {
+            t.push(' ');
+            t.push_str(extra);
+        }
+        t.to_lowercase()
+    }
+
     /// The name shown: a rename made in this window, else the saved label, else from the id
     /// (`Naming::Short`: only its last part, when it sits under its folder heading).
     pub(super) fn shown(&self, renames: &BTreeMap<String, String>, naming: Naming) -> String {
@@ -165,14 +180,14 @@ pub(super) struct View<'a> {
 }
 
 impl View<'_> {
-    pub(super) fn visible(&self, r: &Row, naming: Naming) -> bool {
+    pub(super) fn visible(&self, r: &Row) -> bool {
         if !chip_shows(self.chip, self.now, r) || !topic_shows(self.topic, r) {
             return false;
         }
         if self.filter.is_empty() {
             return true;
         }
-        format!("{} {} {}", r.shown(self.renames, naming), r.folder, r.doc).to_lowercase().contains(self.filter)
+        r.filter_text(self.renames).contains(self.filter)
     }
 }
 
@@ -203,7 +218,7 @@ pub(super) fn draw_rows(ui: &mut egui::Ui, rows: &mut [Row], v: &mut View, inden
     let pad = if folder_heads || v.group.is_time() { indent + 12.0 } else { indent };
     for i in order {
         let r = &mut rows[i];
-        if !v.visible(r, naming) {
+        if !v.visible(r) {
             continue;
         }
         let head = if v.group.is_time() {
@@ -290,4 +305,33 @@ pub(super) fn draw_rows(ui: &mut egui::Ui, rows: &mut [Row], v: &mut View, inden
         });
     }
     asked
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_filter_finds_a_renamed_chat_by_its_first_prompt() {
+        let r = Row {
+            doc: "abc".into(),
+            label: Some("Release blocker".into()),
+            default: Some("Fix the popup crash on start-up".into()),
+            note: String::new(),
+            folder: "/work/app".into(),
+            when: None,
+            on: false,
+            kept: false,
+            readable: true,
+            new: false,
+            marked: false,
+            mark_note: String::new(),
+        };
+        let mut renames = BTreeMap::new();
+        assert!(r.filter_text(&renames).contains("popup crash"));
+        assert!(r.filter_text(&renames).contains("release blocker"));
+        renames.insert("abc".to_string(), "Window work".to_string());
+        let t = r.filter_text(&renames);
+        assert!(t.contains("window work") && t.contains("popup crash") && t.contains("/work/app"), "{t}");
+    }
 }

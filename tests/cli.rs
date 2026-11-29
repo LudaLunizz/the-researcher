@@ -1218,6 +1218,26 @@ fn lists_closed_sessions_with_full_id() {
 }
 
 #[test]
+fn a_title_set_with_rename_in_claude_code_is_the_shown_name() {
+    let s = sessions_env();
+    jl(
+        &s.proj.join(format!("-work-app/{SID4}.jsonl")),
+        &[
+            user("A long first prompt about something"),
+            serde_json::json!({"type": "custom-title", "customTitle": "Release blocker"}),
+        ],
+        3600,
+    );
+    s.e.run(&["--sessions"]);
+    let (code, out) = s.e.run(&["--mark", "--chat", SID4]);
+    assert_eq!(code, 0, "{out}");
+    assert!(out.contains("Release blocker"), "{out}");
+    // a title Claude Code made up is not a name the user gave: the first prompt shows
+    let (_, out) = s.e.run(&["--mark", "--chat", SID2]);
+    assert!(out.contains("Second one"), "{out}");
+}
+
+#[test]
 fn moved_chats_are_found_in_extra_dirs() {
     let s = sessions_env();
     s.e.run(&["--sessions"]);

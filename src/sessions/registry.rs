@@ -132,6 +132,10 @@ pub(super) fn register(
     });
     if s(&rec, "name_source") != Some("manual") {
         rec.insert("name".into(), Value::String(auto));
+        // a title set with Claude Code's /rename is the user's own name for the chat: the picker
+        // shows it instead of the first prompt (an opencode or AI title is not)
+        let how = if info.custom && source != Some("opencode") { "custom" } else { "auto" };
+        rec.insert("name_source".into(), Value::String(how.into()));
     }
     rec.insert("file".into(), Value::String(path.to_string_lossy().into_owned()));
     rec.insert("mtime".into(), json!(mtime));
