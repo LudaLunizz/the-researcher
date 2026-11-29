@@ -2629,3 +2629,16 @@ fn retitle_leaves_a_file_whose_title_is_only_a_round_number() {
     assert!(out.contains("UNCLEAR"), "{out}");
     assert_eq!(names_in(&e.lib.join("notes")), vec!["rtm_audio_teardown.html".to_string()]);
 }
+
+#[test]
+fn a_chat_whose_transcript_was_deleted_is_not_listed_or_resumed() {
+    let s = sessions_env();
+    let (_, out) = s.e.run(&["--sessions"]);
+    assert!(out.contains(SID1), "{out}");
+    fs::remove_file(s.proj.join("-work-app").join(format!("{SID1}.jsonl"))).unwrap();
+    let (_, out) = s.e.run(&["--sessions"]);
+    assert!(!out.contains(SID1), "{out}");
+    let (code, out) = s.e.run(&["--resume", SID1]);
+    assert_eq!(code, 8, "{out}");
+    assert!(out.contains("is gone"), "{out}");
+}

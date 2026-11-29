@@ -104,6 +104,10 @@ pub(crate) fn main(action: &Action, cfg: &Config, cfg_path: &Path, reg_path: &Pa
                 save_registry_noted(reg_path, &reg);
                 let sid = find_session(&reg, id, st.opencode)?;
                 let rec = &sessions(&reg)[&sid];
+                if transcript_gone(rec) {
+                    // claude can not resume a chat whose transcript it deleted
+                    return Err(ConfigError(format!("the transcript of {} is gone", label(&sid, rec))));
+                }
                 println!("SESSION {}", label(&sid, rec));
                 let cmd = if rec.get("source").and_then(Value::as_str) == Some("opencode") {
                     format!("opencode -s {sid}")
@@ -229,8 +233,10 @@ pub(crate) fn main(action: &Action, cfg: &Config, cfg_path: &Path, reg_path: &Pa
     // --context also registers sessions that were open a moment ago; the list shows closed ones
     let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64());
     let closed = |r: &Value| r.get("mtime").and_then(Value::as_f64).is_none_or(|m| now - m >= st.idle_minutes * 60.0);
-    let mut items: Vec<(&String, &Value)> =
-        sessions(&reg).iter().filter(|(_, r)| closed(r) && (st.opencode || !is_opencode(r))).collect();
+    let mut items: Vec<(&String, &Value)> = sessions(&reg)
+        .iter()
+        .filter(|(_, r)| closed(r) && (st.opencode || !is_opencode(r)) && !transcript_gone(r))
+        .collect();
     let key = |rec: &Value| -> String {
         ["last", "started"]
             .iter()
@@ -248,6 +254,14 @@ pub(crate) fn main(action: &Action, cfg: &Config, cfg_path: &Path, reg_path: &Pa
         println!("... {} more (--limit N)", items.len() - limit);
     }
     0
+}
+
+/// A Claude Code chat whose transcript file was deleted (Claude does it after its retention
+/// period): listed and resumed no more. opencode records are pruned elsewhere; a record that
+/// names no file is kept.
+fn transcript_gone(rec: &Value) -> bool {
+    !is_opencode(rec)
+        && rec.get("file").and_then(Value::as_str).is_some_and(|f| !f.is_empty() && !Path::new(f).is_file())
 }
 
 #[cfg(test)]
