@@ -2618,3 +2618,14 @@ fn a_load_where_every_document_is_unreadable_is_not_a_success() {
     assert_eq!(code, 6, "{out}");
     assert!(out.contains("UNREADABLE") && out.contains("NOT LOADED"), "{out}");
 }
+
+#[test]
+fn retitle_leaves_a_file_whose_title_is_only_a_round_number() {
+    let e = Env::new();
+    write(&e.lib.join("notes/rtm_audio_teardown.html"), "<html><title>Round 2</title><body>b</body>");
+    e.append_cfg("[retitle]\nfolders = [\"notes\"]\nmin_age = 0\n");
+    let (code, out) = e.run(&["--retitle"]);
+    assert_eq!(code, 0, "{out}");
+    assert!(out.contains("UNCLEAR"), "{out}");
+    assert_eq!(names_in(&e.lib.join("notes")), vec!["rtm_audio_teardown.html".to_string()]);
+}
