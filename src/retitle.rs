@@ -1316,6 +1316,13 @@ fn replace_ids(file: &str, v: &mut Value, ids: &BTreeMap<String, String>) -> usi
     n
 }
 
+/// One report line to stdout. A closed pipe (`| head`, `>&-`) must not abort the run here: the
+/// renames are done by now, and a panic would skip the `after` command and leave the lock behind.
+fn say(line: &str) {
+    use std::io::Write;
+    let _ = writeln!(std::io::stdout(), "{line}");
+}
+
 /// `researcher --retitle [--dry-run]`. Exit 0 = done (or nothing to do), 1 = something failed,
 /// 6 = config error or no `[retitle]` section, 11 = another run holds the lock.
 pub(crate) fn main(cfg: &Config, cfg_path: &Path, library: &Path, dry: bool) -> i32 {
@@ -1385,7 +1392,7 @@ pub(crate) fn main(cfg: &Config, cfg_path: &Path, library: &Path, dry: bool) -> 
         ));
     }
     for l in &rep.lines {
-        println!("{l}");
+        say(l);
     }
     let changed = rep.changes.len();
     if !dry
@@ -1398,11 +1405,11 @@ pub(crate) fn main(cfg: &Config, cfg_path: &Path, library: &Path, dry: bool) -> 
             Ok(st) if st.success() => {}
             Ok(st) => {
                 rep.failed += 1;
-                println!("FAILED: after command exit {}", st.code().unwrap_or(-1));
+                say(&format!("FAILED: after command exit {}", st.code().unwrap_or(-1)));
             }
             Err(e) => {
                 rep.failed += 1;
-                println!("FAILED: after command: {e}");
+                say(&format!("FAILED: after command: {e}"));
             }
         }
     }
@@ -1418,9 +1425,9 @@ pub(crate) fn main(cfg: &Config, cfg_path: &Path, library: &Path, dry: bool) -> 
     };
     let failed = if rep.failed > 0 { format!(", {} failed", rep.failed) } else { String::new() };
     if planned == 0 {
-        println!("{verb}: nothing to rename{failed}");
+        say(&format!("{verb}: nothing to rename{failed}"));
     } else {
-        println!("{verb}: {planned} change(s){failed}");
+        say(&format!("{verb}: {planned} change(s){failed}"));
     }
     i32::from(rep.failed > 0)
 }
