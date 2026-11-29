@@ -385,7 +385,7 @@ static CHARSET: LazyLock<Regex> = LazyLock::new(|| re(r#"(?i)<meta\b[^>]*charset
 /// The text of a file: a byte-order mark wins (UTF-8, UTF-16 as Windows PowerShell writes it);
 /// else UTF-8 when the bytes are UTF-8; else the `<meta charset>` of a web page; else
 /// windows-1252, the usual encoding of old Western text files.
-fn decode(bytes: &[u8], html: bool) -> String {
+pub(crate) fn decode(bytes: &[u8], html: bool) -> String {
     use encoding_rs::{Encoding, WINDOWS_1252};
     if let Some((enc, bom)) = Encoding::for_bom(bytes) {
         return enc.decode_without_bom_handling(&bytes[bom..]).0.into_owned();

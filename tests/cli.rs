@@ -2160,6 +2160,72 @@ fn retitle_brings_in_an_inbox_and_archives_it() {
     assert!(out.contains("nothing to rename"), "{out}");
 }
 
+#[test]
+fn retitle_brings_in_a_new_file_at_an_archived_path() {
+    let e = Env::new();
+    let inbox = e.tmp.join("out");
+    write(&inbox.join("report.html"), "<html><title>Wireguard setup notes</title><body>one</body>");
+    write(&inbox.join("keep.txt"), "not a match");
+    let tp = |p: &Path| toml_path(p);
+    // archive_folder with files straight in the glob's folder: the file moves, not the folder
+    e.append_cfg(&format!(
+        "[retitle]\nmin_age = 0\n[[retitle.inbox]]\nfiles = {}\nto = \"Research\"\narchive = {}\narchive_folder = true\n",
+        tp(&inbox.join("*.html")),
+        tp(&e.tmp.join("arch")),
+    ));
+    let (code, out) = e.run(&["--retitle"]);
+    assert_eq!(code, 0, "{out}");
+    assert!(inbox.join("keep.txt").exists(), "the inbox folder stays: {out}");
+    assert!(e.tmp.join("arch/report.html").exists(), "{out}");
+    assert_eq!(names_in(&e.lib.join("Research")).len(), 1, "{out}");
+    // the same tool writes the same name again: a new report, brought in as well
+    write(&inbox.join("report.html"), "<html><title>Bluetooth pairing guide</title><body>two</body>");
+    let (code, out) = e.run(&["--retitle"]);
+    assert_eq!(code, 0, "{out}");
+    assert!(out.contains("IMPORTED:"), "{out}");
+    assert_eq!(names_in(&e.lib.join("Research")).len(), 2, "{out}");
+}
+
+#[test]
+fn retitle_brings_in_html_that_is_not_utf8() {
+    let e = Env::new();
+    let inbox = e.tmp.join("in");
+    fs::create_dir_all(&inbox).unwrap();
+    // windows-1252: "Caf\xe9" is not UTF-8
+    fs::write(inbox.join("x.html"), b"<html><title>Caf\xe9 culture in Paris today</title><body>caf\xe9</body>")
+        .unwrap();
+    e.append_cfg(&format!(
+        "[retitle]\nmin_age = 0\n[[retitle.inbox]]\nfiles = {}\nto = \"Research\"\n",
+        toml_path(&inbox.join("*.html")),
+    ));
+    let (code, out) = e.run(&["--retitle"]);
+    assert_eq!(code, 0, "{out}");
+    let names = names_in(&e.lib.join("Research"));
+    assert_eq!(names.len(), 1, "{out}");
+    assert!(names[0].starts_with("Caf\u{e9}"), "{names:?}");
+    // the bytes are kept as they were (no U+FFFD)
+    let copy = fs::read(e.lib.join("Research").join(&names[0])).unwrap();
+    assert!(copy.windows(4).any(|w| w == b"Caf\xe9"), "{out}");
+    let (_, out) = e.run(&["--retitle"]);
+    assert!(out.contains("nothing to rename"), "{out}");
+}
+
+#[test]
+fn retitle_stops_when_its_ledger_cannot_be_read() {
+    let e = Env::new();
+    let inbox = e.tmp.join("in");
+    write(&inbox.join("a.html"), "<html><title>Wireguard setup notes</title></html>");
+    fs::create_dir_all(e.data.join("researcher/retitle.json")).unwrap();
+    e.append_cfg(&format!(
+        "[retitle]\nmin_age = 0\n[[retitle.inbox]]\nfiles = {}\nto = \"Research\"\n",
+        toml_path(&inbox.join("*.html")),
+    ));
+    let (code, out) = e.run(&["--retitle"]);
+    assert_eq!(code, 1, "{out}");
+    assert!(out.contains("ledger could not be read"), "{out}");
+    assert!(!e.lib.join("Research").exists(), "{out}");
+}
+
 #[cfg(unix)]
 #[test]
 fn retitle_tries_a_failed_render_again() {
