@@ -405,6 +405,15 @@ fn run(args: &Args) -> i32 {
         None
     };
     if let Some(action) = session_action {
+        // `--mark fix login bug` / `--rename ID My new name`: the extra words would fall through
+        // as set names and be dropped without a word, so say what to do
+        if !args.sets.is_empty() {
+            println!(
+                "ERROR: unexpected extra words ({}); put a note or name with spaces in quotes",
+                args.sets.join(" ")
+            );
+            return 2;
+        }
         let cfg = match library::load_config(&cfg_path) {
             Ok(c) => c,
             Err(e) => {
