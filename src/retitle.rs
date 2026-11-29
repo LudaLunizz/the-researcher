@@ -1169,13 +1169,18 @@ fn move_path(from: &Path, to: &Path) -> std::io::Result<()> {
     match fs::rename(from, to) {
         Err(e) if e.kind() == std::io::ErrorKind::CrossesDevices || e.raw_os_error() == Some(18) => {
             if let Err(e) = copy_all(from, to) {
-                let _ = if to.is_dir() { fs::remove_dir_all(to) } else { fs::remove_file(to) };
+                let _ = if is_real_dir(to) { fs::remove_dir_all(to) } else { fs::remove_file(to) };
                 return Err(e);
             }
-            if from.is_dir() { fs::remove_dir_all(from) } else { fs::remove_file(from) }
+            if is_real_dir(from) { fs::remove_dir_all(from) } else { fs::remove_file(from) }
         }
         r => r,
     }
+}
+
+/// A folder that is not a link to one (`remove_dir_all` on a link would fail, `remove_file` is right).
+fn is_real_dir(p: &Path) -> bool {
+    fs::symlink_metadata(p).is_ok_and(|m| m.is_dir())
 }
 
 fn copy_all(from: &Path, to: &Path) -> std::io::Result<()> {
@@ -1188,7 +1193,16 @@ fn copy_all(from: &Path, to: &Path) -> std::io::Result<()> {
         }
         Ok(())
     } else if meta.file_type().is_symlink() {
-        Ok(()) // links are never followed out of an inbox; the source keeps it
+        // a link is made again as a link (never followed out of an inbox); the source is removed
+        // after the copy, so skipping it here would lose it from both places
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(fs::read_link(from)?, to)
+        }
+        #[cfg(not(unix))]
+        {
+            Err(std::io::Error::new(std::io::ErrorKind::Unsupported, "a link can not be moved across drives here"))
+        }
     } else {
         fs::copy(from, to).map(|_| ())
     }
