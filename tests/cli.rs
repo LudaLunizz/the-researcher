@@ -2558,3 +2558,29 @@ fn retitle_keeps_a_folder_with_a_skipped_file() {
     assert_eq!(code, 0, "{out}");
     assert_eq!(names_in(&e.lib.join("in")).len(), 1, "not brought in twice: {out}");
 }
+
+// ---------------------------------------------------------------- review fixes (30 Nov 2026)
+
+#[cfg(unix)]
+#[test]
+fn retitle_with_a_closed_stdout_still_runs_its_after_command_and_frees_the_lock() {
+    let e = Env::new();
+    write(&e.lib.join("notes/a_one.md"), "# Wireguard Setup Notes For The Home Network 2025");
+    let flag = e.tmp.join("after-ran");
+    e.append_cfg(&format!("[retitle]\nfolders = [\"notes\"]\nmin_age = 0\nafter = \"touch {}\"\n", flag.display()));
+    // the same command with a pipe whose reader is gone (`researcher --retitle | head -c0`);
+    // a plain closed descriptor would not do: Rust ignores EBADF on stdout, not EPIPE
+    let inner = e.cmd();
+    let mut c = std::process::Command::new("sh");
+    c.arg("-c").arg("\"$0\" \"$@\" | head -c0").arg(inner.get_program());
+    for (k, v) in inner.get_envs() {
+        match v {
+            Some(v) => c.env(k, v),
+            None => c.env_remove(k),
+        };
+    }
+    c.arg("--config").arg(&e.cfg).arg("--out").arg(&e.out).arg("--retitle");
+    let o = c.output().unwrap();
+    assert!(flag.exists(), "the after command ran: {:?}", o.status);
+    assert!(!e.data.join("researcher/retitle.lock").exists(), "the lock is gone");
+}
