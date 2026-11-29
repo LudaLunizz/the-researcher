@@ -24,11 +24,13 @@ pub(super) static PRESET_RE: LazyLock<Regex> = LazyLock::new(|| util::regex(r"^[
 /// The preset used when none is named.
 pub(crate) const DEFAULT_PRESET: &str = "default";
 
-/// What a chat is called in the picker: a name the user gave it, otherwise its first prompt.
+/// What a chat is called in the picker: a name the user gave it (here, or with Claude Code's
+/// `/rename`), otherwise its first prompt.
 pub(super) fn shown_name(rec: &Value) -> String {
     let first = rec.get("first").and_then(Value::as_str).filter(|f| !f.is_empty());
+    let given = matches!(rec.get("name_source").and_then(Value::as_str), Some("manual" | "custom"));
     match first {
-        Some(f) if rec.get("name_source").and_then(Value::as_str) != Some("manual") => f.to_string(),
+        Some(f) if !given => f.to_string(),
         _ => rec_name(rec).to_string(),
     }
 }

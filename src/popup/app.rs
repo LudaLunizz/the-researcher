@@ -6,7 +6,7 @@ use super::{
     draw_rows, have_display, host_name, host_short, remaining, run, shot_taken, topic_shows, valid_preset,
 };
 use crate::bands::Chip;
-use crate::kinds::{Grouping, Mode, Naming};
+use crate::kinds::{Grouping, Mode};
 use crate::usage::CHARS_PER_K;
 use crate::util;
 use eframe::egui::{self, Color32, RichText};
@@ -162,10 +162,17 @@ impl eframe::App for App {
         }
         let now = ZonedDateTime::now();
         self.tabs.iter_mut().filter_map(|s| s.state.as_mut()).for_each(TabState::keep_ticked);
-        let (button, line, n) = self.totals();
+        let (mut button, line, n) = self.totals();
+        // marks placed or names changed with nothing ticked: Load saves them and loads nothing
+        // (before, it stayed grey and Cancel threw the changes away)
+        let edits =
+            self.tabs.iter().filter_map(|s| s.state.as_ref()).any(|t| !t.marks.is_empty() || !t.renames.is_empty());
+        if n == 0 && edits && !self.mode.is_setup() {
+            button = "Save marks and names".to_string();
+        }
         let bad = self.tabs.iter().filter_map(|s| s.state.as_ref()).find_map(TabState::bad_name).or(self.bad_save());
         let loading = self.tabs.iter().any(|s| s.loading.is_some());
-        let can_ok = (self.mode.is_setup() || n > 0) && bad.is_none() && self.edit.is_none() && !loading;
+        let can_ok = (self.mode.is_setup() || n > 0 || edits) && bad.is_none() && self.edit.is_none() && !loading;
         if can_ok && ctx.input(|i| i.key_pressed(egui::Key::Enter)) && ctx.memory(|m| m.focused().is_none()) {
             self.done(&ctx);
             return;
@@ -391,10 +398,7 @@ impl eframe::App for App {
                     let in_view = |r: &Row| {
                         chip_shows(chip, &now, r)
                             && topic_shows(topic.as_ref(), r)
-                            && (filter.is_empty()
-                                || format!("{} {} {}", r.shown(&tab.renames, Naming::Full), r.folder, r.doc)
-                                    .to_lowercase()
-                                    .contains(&filter))
+                            && (filter.is_empty() || r.filter_text(&tab.renames).contains(&filter))
                     };
                     // a folded "other" list shows nothing (a filter always unfolds it)
                     let other_rows = if narrowed && !sec.other_open && filter.is_empty() { 0 } else { sec.other.len() };

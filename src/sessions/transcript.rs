@@ -83,6 +83,8 @@ pub(super) fn real_prompt(e: &Map<String, Value>) -> String {
 #[derive(Default)]
 pub(super) struct Info {
     pub(super) title: Option<String>,
+    /// The title is one the user set in Claude Code (`/rename`), not one made up for the chat.
+    pub(super) custom: bool,
     pub(super) first: Option<String>,
     pub(super) cwd: Option<String>,
     pub(super) started: Option<String>,
@@ -95,6 +97,7 @@ pub(super) fn session_info(entries: &[Map<String, Value>]) -> Info {
         match s(e, "type") {
             Some("custom-title") if s(e, "customTitle").is_some_and(|t| !t.is_empty()) => {
                 i.title = s(e, "customTitle").map(str::to_string);
+                i.custom = true;
             }
             Some("ai-title") if s(e, "aiTitle").is_some_and(|t| !t.is_empty()) && i.title.is_none() => {
                 i.title = s(e, "aiTitle").map(str::to_string);
