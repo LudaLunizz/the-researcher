@@ -41,5 +41,21 @@ pub(crate) const EXIT_NAME: i32 = 10;
     reason = "ExitCode is already must_use; newer clippy calls an extra attribute redundant"
 )]
 pub fn run() -> ExitCode {
+    quiet_on_closed_stdout();
     cli::main()
+}
+
+/// `researcher ... | head` closes the pipe early: every later `println!` then fails, and Rust
+/// turns that into a panic with a backtrace hint. Stop quietly instead, with the exit code a shell
+/// gives a program ended by SIGPIPE (128 + 13). Other panics keep the normal report.
+fn quiet_on_closed_stdout() {
+    let normal = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let p = info.payload();
+        let msg = p.downcast_ref::<String>().map(String::as_str).or_else(|| p.downcast_ref::<&str>().copied());
+        if msg.is_some_and(|m| m.starts_with("failed printing to stdout")) {
+            std::process::exit(141);
+        }
+        normal(info);
+    }));
 }
