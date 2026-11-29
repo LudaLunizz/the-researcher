@@ -2608,3 +2608,13 @@ fn unquoted_words_after_mark_and_rename_are_refused_not_dropped() {
     let (code, out) = s.e.run(&["--rename", SID1, "My", "new", "name"]);
     assert_eq!(code, 2, "{out}");
 }
+
+#[test]
+fn a_load_where_every_document_is_unreadable_is_not_a_success() {
+    let e = Env::new();
+    write(&e.lib.join("rust/broken.pdf"), "%PDF-1.4 not really");
+    e.append_cfg("[sets.only-broken]\ndocs = [\"rust/broken\"]\n");
+    let (code, out) = e.run_with(&["--no-popup", "only-broken"], &[("RESEARCHER_PDF_READER", "builtin")]);
+    assert_eq!(code, 6, "{out}");
+    assert!(out.contains("UNREADABLE") && out.contains("NOT LOADED"), "{out}");
+}
