@@ -342,8 +342,27 @@ pub(crate) fn record(
     paths: &BTreeMap<String, PathBuf>,
     before: Option<&str>,
 ) -> std::io::Result<Value> {
-    let mut counts: BTreeMap<&str, (usize, usize)> = BTreeMap::new();
-    let mut vs: BTreeMap<&str, usize> = BTreeMap::new();
+    let (counts, vs, src_bytes) = tally(docs, texts, paths, before);
+    let lib: Vec<&String> = paths.keys().filter(|d| texts.has(d)).collect();
+    let lib_chars: usize = lib.iter().map(|d| texts.len(d)).sum();
+    build(&counts, Some(&vs), src_bytes, docs.iter().map(|d| texts.raw_chars(d)).sum(), (lib.len(), lib_chars))
+}
+
+/// (documents, characters) per format.
+type PerFormat = BTreeMap<&'static str, (usize, usize)>;
+
+/// The numbers of a library load: (documents, characters) per format, the characters per format
+/// counted against (see `counted_as`) and the bytes of the sources. A source that is gone by now
+/// (renamed or deleted while the load ran, by `--retitle` on a timer say) adds 0 bytes: its text
+/// was loaded, so the load is still logged and counted.
+fn tally(
+    docs: &[String],
+    texts: &mut Texts,
+    paths: &BTreeMap<String, PathBuf>,
+    before: Option<&str>,
+) -> (PerFormat, BTreeMap<&'static str, usize>, u64) {
+    let mut counts = PerFormat::new();
+    let mut vs: BTreeMap<&'static str, usize> = BTreeMap::new();
     let mut src_bytes = 0u64;
     for d in docs {
         let n = texts.len(d);
@@ -351,11 +370,9 @@ pub(crate) fn record(
         c.0 += 1;
         c.1 += n;
         *vs.entry(counted_as(&paths[d], before)).or_default() += n;
-        src_bytes += fs::metadata(&paths[d])?.len();
+        src_bytes += fs::metadata(&paths[d]).map_or(0, |m| m.len());
     }
-    let lib: Vec<&String> = paths.keys().filter(|d| texts.has(d)).collect();
-    let lib_chars: usize = lib.iter().map(|d| texts.len(d)).sum();
-    build(&counts, Some(&vs), src_bytes, docs.iter().map(|d| texts.raw_chars(d)).sum(), (lib.len(), lib_chars))
+    (counts, vs, src_bytes)
 }
 
 /// The record of earlier Claude Code chats loaded as context: `chats` = (characters, transcript
@@ -755,6 +772,27 @@ mod tests {
         assert_eq!(counted_as(&p("notes.md"), Some("pdf")), "pdf");
         assert_eq!(counted_as(&p("notes.md"), Some("html")), "md");
         assert_eq!(counted_as(&p("paper.pdf"), Some("html")), "pdf");
+    }
+
+    #[test]
+    fn a_source_gone_during_the_load_is_still_counted() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (lib, store) = (tmp.path().join("lib"), tmp.path().join("store"));
+        fs::create_dir_all(&lib).unwrap();
+        fs::create_dir_all(&store).unwrap();
+        fs::write(lib.join("a.md"), "alpha text").unwrap();
+        fs::write(lib.join("b.md"), "beta").unwrap();
+        let paths: BTreeMap<String, PathBuf> =
+            [("a".to_string(), lib.join("a.md")), ("b".to_string(), lib.join("b.md"))].into();
+        let docs = vec!["a".to_string(), "b".to_string()];
+        let mut texts = Texts::new(&paths, &store);
+        let chars: usize = docs.iter().map(|d| texts.len(d)).sum(); // read while loading
+        assert!(chars > 0);
+        fs::remove_file(lib.join("a.md")).unwrap(); // renamed away before the record is made
+        let (counts, vs, bytes) = tally(&docs, &mut texts, &paths, None);
+        assert_eq!(counts["md"], (2, chars));
+        assert_eq!(vs["md"], chars);
+        assert_eq!(bytes, 4); // b.md only
     }
 
     #[test]
