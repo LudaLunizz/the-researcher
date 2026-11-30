@@ -164,7 +164,7 @@ The choices below are the reasons, and where they are open to doubt, so you can 
 
 ### Not done
 
-No tokenizer, no MCP mode, no macOS release, no Office formats, no OCR (a scanned PDF has no text to extract), no search over the library, no warning when a selection is bigger than the model's context window, and no output as JSON: the lines the agent reads are described in the [manual](docs/MANUAL.md#11-output-lines-and-exit-codes).
+No tokenizer, no MCP mode, no macOS release, no Office formats, no OCR (a scanned PDF has no text to extract; it is reported as `UNREADABLE ... no text found`, not loaded empty), no search over the library, no warning when a selection is bigger than the model's context window, and no output as JSON: the lines the agent reads are described in the [manual](docs/MANUAL.md#11-output-lines-and-exit-codes).
 
 ## Requirements
 
