@@ -14,7 +14,7 @@ use serde_json::{Map, Value, json};
 use crate::util::{self, chars, py_rstrip, py_splitlines, py_strip};
 
 /// Bump when `html_text`, `drop_comments`, `free_store_name`, `convert` or `squeeze` changes: every stored copy is made again.
-pub(crate) const TEXT_VERSION: i64 = 6;
+pub(crate) const TEXT_VERSION: i64 = 7;
 
 fn re(p: &str) -> Regex {
     util::regex(p)
@@ -29,16 +29,22 @@ static HIDDEN: LazyLock<Regex> =
 // block); a `<!--` inside inline code must not swallow the rest of the file.
 static MD_COMMENT: LazyLock<Regex> = LazyLock::new(|| re(r"(?ms)<!--(?:>|->|.*?-->)|^<!--.*"));
 // closing block tags, and the opening ones whose end tag HTML lets you leave out (`<li>a<li>b`)
+// A `>` inside a quoted attribute value (`onclick="a>b"`, `alt="1 > 0"`) does not end the tag.
+// `PRE_SPACE` is allowed in `<br />`: the spaces of a `<pre>` block are set aside before this runs.
+const ATTRS: &str = r#"(?:"[^"]*"|'[^']*'|[^>"'])*"#;
 static BREAKS: LazyLock<Regex> = LazyLock::new(|| {
-    re(r"(?i)<br[\s\x1c-\x1f]*/?>|<hr\b[^>]*>|</(p|div|li|tr|h[1-6]|section|table|ul|ol|dl|dd|dt|pre|blockquote)>")
+    re(&format!(
+        r"(?i)<br[\s\x1c-\x1f\x{{e002}}]*/?>|<hr\b{ATTRS}>|</(p|div|li|tr|h[1-6]|section|table|ul|ol|dl|dd|dt|pre|blockquote)[\s\x1c-\x1f]*>"
+    ))
 });
 // opening tags whose end tag may be left out: a soft break, merged with a break next to it
-static OPENERS: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)<(p|tr|dd|dt|h[1-6]|pre|blockquote)\b[^>]*>"));
+static OPENERS: LazyLock<Regex> = LazyLock::new(|| re(&format!(r"(?i)<(p|tr|dd|dt|h[1-6]|pre|blockquote)\b{ATTRS}>")));
 static SOFT_AFTER_BREAK: LazyLock<Regex> = LazyLock::new(|| re(r"\n[ \t]*\x{e003}|\x{e003}[ \t]*\n"));
 static PRE: LazyLock<Regex> = LazyLock::new(|| re(r"(?is)(<pre\b[^>]*>)(.*?)(</pre>|\z)"));
-static CELL: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)<(td|th)\b[^>]*>"));
-static ITEM: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)<li\b[^>]*>"));
-static TAG: LazyLock<Regex> = LazyLock::new(|| re(r"<[A-Za-z/!?][^>]*>"));
+static CELL: LazyLock<Regex> = LazyLock::new(|| re(&format!(r"(?i)<(td|th)\b{ATTRS}>")));
+static ITEM: LazyLock<Regex> = LazyLock::new(|| re(&format!(r"(?i)<li\b{ATTRS}>")));
+// the plain form second: a tag with an unbalanced quote still ends at its first `>`
+static TAG: LazyLock<Regex> = LazyLock::new(|| re(&format!(r"<[A-Za-z/!?]{ATTRS}>|<[A-Za-z/!?][^>]*>")));
 // `&nbsp;` too: a run of them is spacing, not a table gap
 static INLINE_WS: LazyLock<Regex> = LazyLock::new(|| re(r"[ \t\r\x0c\x0b\x{a0}]+"));
 static BLANK_RUNS: LazyLock<Regex> = LazyLock::new(|| re(r"\n[\s\x1c-\x1f]*\n+"));
@@ -1074,6 +1080,30 @@ mod tests {
     fn nbsp_runs_are_spacing_not_table_gaps() {
         assert_eq!(squeeze(&html_text("<p>Total: &nbsp; 5</p>"), Kind::Html), "Total: 5");
         assert_eq!(squeeze(&html_text("Name:&nbsp;&nbsp;&nbsp;Alice"), Kind::Html), "Name: Alice");
+    }
+
+    #[test]
+    fn a_comment_sign_in_a_code_span_does_not_hide_the_next_fence() {
+        let md = "Use `<!--` to open a comment:\n\n```html\n<!-- note -->\n<p>x</p>\n```\n";
+        assert_eq!(drop_comments(md), md);
+        // a long file of plain lines is read in one pass (it was quadratic in the lines)
+        let big = "plain prose line\n".repeat(50_000);
+        assert_eq!(drop_comments(&big), big);
+    }
+
+    #[test]
+    fn a_greater_than_in_an_attribute_does_not_end_the_tag() {
+        assert_eq!(html_text(r#"<a href="x" onclick="if(a>b)go()">link</a>"#).trim(), "link");
+        assert_eq!(html_text(r#"<img alt="1 > 0">after"#).trim(), "after");
+        assert_eq!(html_text(r#"<td title="a>b">cell</td>"#).trim(), "| cell");
+        // an unbalanced quote still ends the tag at its first `>`
+        assert_eq!(html_text(r#"<a href="x>link</a>"#).trim(), "link");
+    }
+
+    #[test]
+    fn closing_tags_with_a_space_and_breaks_in_pre_keep_their_line_breaks() {
+        assert_eq!(html_text("<div>a</div >b<div>c</div\n>d"), "a\nb c\nd");
+        assert_eq!(html_text("<pre>a<br />b</pre>"), "a\nb");
     }
 
     #[test]
