@@ -2659,3 +2659,23 @@ fn prune_keeps_every_copy_when_the_library_is_empty() {
     assert!(!out.contains("pruned 2") && !out.contains("pruned 5"), "{out}");
     assert!(e.out.join("web - seo.txt").exists(), "{out}");
 }
+
+#[cfg(unix)]
+#[test]
+fn a_read_that_failed_once_is_tried_again() {
+    use std::os::unix::fs::PermissionsExt;
+    let e = Env::new();
+    let f = e.lib.join("rust/locked.md");
+    write(&f, "# Locked\n\nwords inside");
+    e.append_cfg("[sets.locked]\ndocs = [\"rust/locked\"]\n");
+    fs::set_permissions(&f, fs::Permissions::from_mode(0o000)).unwrap();
+    if fs::read(&f).is_ok() {
+        return; // running as root: the file can be read anyway
+    }
+    let (_, out) = e.run(&["--no-popup", "locked"]);
+    assert!(out.contains("UNREADABLE"), "{out}");
+    fs::set_permissions(&f, fs::Permissions::from_mode(0o644)).unwrap();
+    let (code, out) = e.run(&["--no-popup", "locked"]);
+    assert_eq!(code, 0, "{out}");
+    assert!(out.contains("total: 1 docs"), "{out}");
+}
