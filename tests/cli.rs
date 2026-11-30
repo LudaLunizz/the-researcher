@@ -2689,3 +2689,10 @@ fn a_page_with_no_text_is_unreadable_not_loaded_empty() {
     assert_eq!(code, 6, "{out}");
     assert!(out.contains("UNREADABLE") && out.contains("no text found"), "{out}");
 }
+
+#[test]
+fn usage_counts_the_rotated_log_when_the_current_one_is_gone() {
+    let e = Env::new();
+    write(&e.data.join("researcher/usage.jsonl.1"), "{\"v\": 1, \"docs\": 1, \"day\": \"2026-11-16\"}\n");
+    assert!(e.run(&["--usage"]).1.contains("1 loads on 1 days"));
+}
