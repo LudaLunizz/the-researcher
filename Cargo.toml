@@ -1,6 +1,6 @@
 [package]
 name = "the-researcher"
-version = "0.7.27"
+version = "0.7.28"
 edition = "2024"
 rust-version = "1.95"
 license = "MIT"
