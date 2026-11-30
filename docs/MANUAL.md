@@ -419,7 +419,7 @@ Exit codes:
 | `NO POPUP` | There is no display. Run it in a desktop session, or use `--no-popup` on purpose. |
 | `SESSIONS OFF` (exit 7) | Add `[sessions]` with `enabled = true` to the config. |
 | `OPENCODE SKIPPED` | Set `opencode_cmd` under `[sessions]` to the full path of the `opencode` program. |
-| A PDF shows no text | A scanned PDF has no text to extract (there is no OCR). `pdftotext` (`poppler-utils`) is used when installed and keeps the page layout better; without it the built-in reader is used (`RESEARCHER_PDF_READER=builtin` forces the built-in one). |
+| A PDF shows no text | A scanned PDF has no text to extract (there is no OCR); it is listed as `UNREADABLE` with "no text found in it". The same goes for a web page with only pictures. `pdftotext` (`poppler-utils`) is used when installed and keeps the page layout better; without it the built-in reader is used (`RESEARCHER_PDF_READER=builtin` forces the built-in one). |
 | A document stays `UNREADABLE` after you fixed it (or installed `pdftotext`) | Run `researcher --sync`: it tries the failed ones again. |
 | A document looks out of date | The text copy refreshes when the source changes. Force it by deleting that file in `~/.local/share/researcher/text/`, or run `--sync`. |
 | A new paper is missing from a set | Add its id to that set's `docs` in the config (it shows as NEW until then). |
