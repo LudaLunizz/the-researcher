@@ -79,8 +79,9 @@ pub(crate) fn drop_comments(raw: &str) -> String {
             continue;
         }
         // inside an open comment, what looks like a fence is still comment
-        if !comment_open(&prose)
-            && let Some(f) = fence(line)
+        // the (costly) comment test only on a fence line: on every line it made a long file quadratic
+        if let Some(f) = fence(line)
+            && !comment_open(&prose)
         {
             out.push_str(&prose_comments(&prose));
             prose.clear();
@@ -94,17 +95,35 @@ pub(crate) fn drop_comments(raw: &str) -> String {
     out
 }
 
-/// Whether `prose` ends inside a `<!--` comment.
+const SPAN_OPEN: char = '\u{e000}';
+const SPAN_SHUT: char = '\u{e001}';
+
+/// Whether `prose` ends inside a `<!--` comment. A `<!--` shown in a `` `code span` `` is text,
+/// not the start of a comment, so this walks the prose the way [`prose_comments`] does.
 fn comment_open(prose: &str) -> bool {
-    prose.rfind("<!--").is_some_and(|i| !prose[i + 4..].contains("-->"))
+    mask_spans(&clean_marks(prose)).2
+}
+
+/// `prose` without the private-use marks that stand in for code spans.
+fn clean_marks(prose: &str) -> String {
+    // private-use marks carry no text: dropped so they can't clash with the placeholders
+    prose.chars().filter(|c| *c != SPAN_OPEN && *c != SPAN_SHUT).collect()
 }
 
 /// The comment pass over Markdown prose, with its code spans set aside first.
 fn prose_comments(prose: &str) -> String {
-    const OPEN: char = '\u{e000}';
-    const SHUT: char = '\u{e001}';
-    // private-use marks carry no text: dropped so they can't clash with the placeholders
-    let prose: String = prose.chars().filter(|c| *c != OPEN && *c != SHUT).collect();
+    let prose = clean_marks(prose);
+    let (masked, spans, _) = mask_spans(&prose);
+    let mut done = MD_COMMENT.replace_all(&masked, " ").into_owned();
+    for (k, s) in spans.iter().enumerate() {
+        done = done.replacen(&format!("{SPAN_OPEN}{k}{SPAN_SHUT}"), s, 1);
+    }
+    done
+}
+
+/// `prose` with each code span replaced by a numbered mark; the spans, and whether the prose
+/// ends inside an unclosed `<!--`.
+fn mask_spans(prose: &str) -> (String, Vec<&str>, bool) {
     let raw = prose.as_bytes();
     let ticks = |at: usize| raw[at..].iter().take_while(|x| **x == b'`').count();
     let mut spans: Vec<&str> = Vec::new();
@@ -141,9 +160,9 @@ fn prose_comments(prose: &str) -> String {
             match end {
                 Some(end) => {
                     masked.push_str(&prose[last..i]);
-                    masked.push(OPEN);
+                    masked.push(SPAN_OPEN);
                     masked.push_str(&spans.len().to_string());
-                    masked.push(SHUT);
+                    masked.push(SPAN_SHUT);
                     spans.push(&prose[i..end]);
                     (i, last) = (end, end);
                 }
@@ -154,11 +173,7 @@ fn prose_comments(prose: &str) -> String {
         }
     }
     masked.push_str(&prose[last..]);
-    let mut done = MD_COMMENT.replace_all(&masked, " ").into_owned();
-    for (k, s) in spans.iter().enumerate() {
-        done = done.replacen(&format!("{OPEN}{k}{SHUT}"), s, 1);
-    }
-    done
+    (masked, spans, in_comment)
 }
 
 /// Stands for a space inside `<pre>` until the squeeze is done, so its indentation survives.
