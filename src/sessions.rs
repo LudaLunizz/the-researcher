@@ -66,7 +66,9 @@ mod tests {
         assert_eq!(real_prompt(&other), "");
         // a slash command with arguments is what the user asked; without them it says nothing
         assert_eq!(
-            tool("<command-message>goal</command-message>\n<command-name>/goal</command-name>\n<command-args>find 20 issues</command-args>"),
+            tool(
+                "<command-message>goal</command-message>\n<command-name>/goal</command-name>\n<command-args>find 20 issues</command-args>"
+            ),
             "/goal find 20 issues"
         );
         assert_eq!(tool("<command-name>/clear</command-name>\n<command-args></command-args>"), "");
