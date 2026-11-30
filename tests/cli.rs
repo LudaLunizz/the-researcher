@@ -2757,3 +2757,16 @@ fn retitle_does_not_bring_in_its_own_archive_again() {
     assert_eq!(names_in(&e.lib.join("Research")).len(), 1);
     assert_eq!(names_in(&out_dir.join("done")), ["report.html"]);
 }
+
+#[test]
+fn retitle_lock_that_can_not_be_made_is_no_busy() {
+    let e = Env::new();
+    write(&e.lib.join("notes/some_notes.md"), "# Notes on Some Things");
+    e.append_cfg("[retitle]\nfolders = [\"notes\"]\nmin_age = 0\n");
+    // the data folder is a file: no lock can be made there
+    write(&e.data.join("researcher"), "not a folder");
+    let (code, out) = e.run(&["--retitle"]);
+    assert_eq!(code, 1, "{out}");
+    assert!(out.contains("FAILED: the retitle lock"), "{out}");
+    assert!(!out.contains("BUSY"), "{out}");
+}
