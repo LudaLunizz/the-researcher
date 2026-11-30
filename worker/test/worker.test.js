@@ -319,6 +319,24 @@ test("version 2 records: chats, characters per format, and they must add up", ()
   assert.equal(parsePayload(payload(record2()), NOW).error, undefined); // schema 1 file, v2 record
 });
 
+test("characters are tied to the documents of their format", () => {
+  const none = { chat: 0, html: 0, md: 0, pdf: 0, txt: 0 };
+  const cases = [
+    // PDF characters (1.2 tokens saved each) from a load with no PDF in it
+    [record2({ fmt_chars: { ...none, md: 29652, pdf: 40000 } }), "fmt_chars pdf without pdf documents"],
+    [record2({ fmt: { ...none, html: 7 } }), "fmt_chars md without md documents"],
+    // nothing loaded, yet characters squeezed and loaded
+    [record({ docs: 0, fmt: { html: 0, md: 0, pdf: 0, txt: 0 } }), "characters without documents"],
+    [record2({ docs: 0, fmt: none, fmt_chars: none, chars: 0 }), "characters without documents"],
+    // Markdown is never what a load is counted against unless it was loaded as Markdown
+    [record3({ vs_chars: { ...none, md: 69652 } }), "vs_chars md more than fmt_chars md"],
+  ];
+  for (const [rec, why] of cases) assert.equal(recordError(rec, NOW), why, JSON.stringify(rec));
+  // what the app writes still goes through: a blank document (0 characters) and a twin counted as PDF
+  assert.equal(recordError(record2({ fmt: { ...none, html: 4, md: 3, txt: 1 }, docs: 8 }), NOW), null);
+  assert.equal(recordError(record3(), NOW), null);
+});
+
 test("version 1 hashes are unchanged; version 2 adds its numbers to the hash", async () => {
   const old = createHash("sha256")
     .update("7d75b3c23f2e4970|2026-11-16|7|0|4|3|0|113432|69655|69652|114|2239282|2400")
