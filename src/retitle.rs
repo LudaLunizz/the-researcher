@@ -842,7 +842,9 @@ impl Run<'_> {
                     }
                 }
             };
-            if util::inside(&src, &self.lib) {
+            // nor what was archived already, when the glob also reaches the archive: it would
+            // come in again on every run
+            if util::inside(&src, &self.lib) || ib.archive.as_deref().is_some_and(|a| util::inside(&src, a)) {
                 continue;
             }
             if self.ledger.done(&src) && (ib.archive.is_none() || self.ledger.unclear(&src)) {
@@ -1055,7 +1057,10 @@ impl Run<'_> {
         // a folder with an index file is one document (as the library reads it): its other
         // files are parts the index links to, and renaming them would break the links
         if !folder.is_empty()
-            && docs.get("index").is_some_and(|e| e.iter().any(|x| library::DOC_EXTS.contains(&x.as_str())))
+            && docs.iter().any(|(stem, e)| {
+                stem.eq_ignore_ascii_case("index")
+                    && e.iter().any(|x| library::DOC_EXTS.contains(&x.to_lowercase().as_str()))
+            })
         {
             return;
         }
