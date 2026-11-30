@@ -821,6 +821,11 @@ impl Texts {
     /// library that is empty never gets here), and only files named in the index go. Returns
     /// how many copies were removed.
     pub(crate) fn prune(&mut self) -> usize {
+        // nothing in the library at all (an unmounted drive's empty mount point): every source
+        // would look gone, and every copy would be deleted
+        if self.paths.is_empty() {
+            return 0;
+        }
         let gone: Vec<(String, String)> = self
             .index
             .iter()
