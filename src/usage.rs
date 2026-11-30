@@ -85,7 +85,17 @@ fn base_file() -> PathBuf {
 }
 
 fn base() -> usize {
-    fs::read_to_string(base_file()).ok().and_then(|s| util::py_strip(&s).parse::<usize>().ok()).unwrap_or(0)
+    read_count(&base_file())
+}
+
+/// The `seq` of the last record sent (0 = none yet).
+fn sent_mark() -> usize {
+    read_count(&sent_file())
+}
+
+/// The number in a one-number state file; 0 when there is none.
+fn read_count(path: &Path) -> usize {
+    fs::read_to_string(path).ok().and_then(|s| util::py_strip(&s).parse::<usize>().ok()).unwrap_or(0)
 }
 
 /// Start a new log when this one is big. With sharing on, only when every record in it was sent
@@ -106,8 +116,7 @@ pub(crate) fn rotate_if_big(sharing_on: bool) {
                 .filter(|(_, l)| serde_json::from_str::<Value>(l).is_ok_and(|r| known_version(&r)))
                 .last()
                 .map_or(0, |(i, _)| i + 1);
-            let sent = fs::read_to_string(sent_file()).ok().and_then(|s| util::py_strip(&s).parse::<usize>().ok());
-            if sent.unwrap_or(0) < base() + last {
+            if sent_mark() < base() + last {
                 return Ok(());
             }
         }
@@ -378,10 +387,25 @@ pub(crate) fn finish(cfg: &toml::Table, cfg_path: &Path, rec: &Value) -> Option<
     }
 }
 
+/// A new log after the old one was deleted (a rotated log moves `base` along itself) starts at
+/// line 1 again. Its records must not get the `seq` numbers of records already sent: the sender
+/// would take them for sent and skip them once the new log is as long as the old mark. So the
+/// new log goes on after the last record sent.
+fn continue_after_sent() {
+    let sent = sent_mark();
+    if sent > base() {
+        // best effort: without it the new records are still logged, only numbered from 1
+        let _ = util::write_atomic(&base_file(), format!("{sent}\n").as_bytes());
+    }
+}
+
 /// Append one record. A failure here must never break a load.
 pub(crate) fn log(rec: &Value) {
     let _ = (|| -> std::io::Result<()> {
         util::private_dir(&data_home())?;
+        if fs::symlink_metadata(usage_file()).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound) {
+            continue_after_sent();
+        }
         let mut f = fs::OpenOptions::new().create(true).append(true).open(usage_file())?;
         // one write call, so two loads finishing together never split a line
         f.write_all(format!("{}\n", serde_json::to_string(&util::sorted(rec)).unwrap_or_default()).as_bytes())
@@ -505,13 +529,9 @@ pub(crate) fn pending() -> Vec<Value> {
     let Ok(text) = fs::read_to_string(usage_file()) else { return Vec::new() };
     let lines: Vec<&str> = text.lines().collect();
     let base = base();
-    let mut done = fs::read_to_string(sent_file())
-        .ok()
-        .and_then(|s| util::py_strip(&s).parse::<usize>().ok())
-        .unwrap_or(0)
-        .saturating_sub(base);
+    let mut done = sent_mark().saturating_sub(base);
     if done > lines.len() {
-        done = 0; // the log was deleted or cut: start again
+        done = 0; // the log was cut: start again
     }
     let mut out = Vec::new();
     for (i, line) in lines.iter().enumerate().skip(done) {
