@@ -232,7 +232,7 @@ researcher --profile myapp gui --no-popup   load the preset without a window
 researcher --profile myapp --list       show the presets
 ```
 
-Code is printed as `CODE <path>` and then its size and full path; Claude reads those files from disk. Hidden files, `target`, `node_modules`, `__pycache__`, `dist`, `build`, `venv`, symlinks, binaries and files over 1 MB are left out. Code is not counted in the usage log.
+Code is printed as `CODE <path>` and then its size and full path; Claude reads those files from disk. Hidden files, `target`, `node_modules`, `__pycache__`, `dist`, `build`, `venv`, symlinks, binaries and files over 1 MB are left out. A hidden or build folder is still read when a `code` glob spells out its path before the first wildcard: `src/build/*.rs`, `.github/workflows/*.yml`. Code is not counted in the usage log.
 
 ## 8. Usage log and sharing
 
