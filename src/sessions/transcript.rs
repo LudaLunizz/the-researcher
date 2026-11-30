@@ -67,17 +67,56 @@ pub(super) static TOOL_TEXT: LazyLock<Regex> = LazyLock::new(|| {
     )
 });
 
-/// The user's own prompt of an entry, or "" (tool results, meta and system text, commands).
+static COMMAND_NAME: LazyLock<Regex> = LazyLock::new(|| util::regex(r"(?s)<command-name>(.*?)</command-name>"));
+static COMMAND_ARGS: LazyLock<Regex> = LazyLock::new(|| util::regex(r"(?s)<command-args>(.*?)</command-args>"));
+
+/// Claude Code's own line when the user pressed Esc: not a prompt.
+static INTERRUPTED: LazyLock<Regex> = LazyLock::new(|| util::regex(r"^\[Request interrupted by user"));
+
+/// The user's own prompt of an entry, or "" (tool results, meta and system text, commands
+/// without arguments).
 pub(super) fn real_prompt(e: &Map<String, Value>) -> String {
-    if s(e, "type") != Some("user")
-        || ["isMeta", "isCompactSummary", "isVisibleInTranscriptOnly"].iter().any(|k| util::truthy_json(e.get(*k)))
-    {
-        return String::new(); // a compaction summary is Claude Code's text, not the user's
-    }
+    let raw = match s(e, "type") {
+        Some("user") => {
+            if ["isMeta", "isCompactSummary", "isVisibleInTranscriptOnly"].iter().any(|k| util::truthy_json(e.get(*k)))
+            {
+                return String::new(); // a compaction summary is Claude Code's text, not the user's
+            }
+            message_text(e)
+        }
+        // a prompt typed while Claude was busy is stored only as a queued command
+        Some("attachment") => {
+            let Some(a) = e.get("attachment").and_then(Value::as_object) else { return String::new() };
+            if s(a, "type") != Some("queued_command") || s(a, "commandMode").is_some_and(|m| m != "prompt") {
+                return String::new();
+            }
+            block_text(a.get("prompt"))
+        }
+        _ => return String::new(),
+    };
     // a large paste is the user's own prompt, wrapped in <pasted_content id="..."> tags
-    let text = PASTE_TAG.replace_all(&message_text(e), "").into_owned();
+    let text = PASTE_TAG.replace_all(&raw, "").into_owned();
     let text = py_strip(&text);
-    if text.is_empty() || TOOL_TEXT.is_match(text) { String::new() } else { text.to_string() }
+    if text.starts_with("<command-") {
+        return slash_command(text);
+    }
+    if text.is_empty() || TOOL_TEXT.is_match(text) || text.starts_with("<agent-message") || INTERRUPTED.is_match(text) {
+        String::new()
+    } else {
+        text.to_string()
+    }
+}
+
+/// A slash command the user typed, as `/name args`; "" for one without arguments (`/clear`,
+/// `/model`): those say nothing about what the chat is for.
+fn slash_command(text: &str) -> String {
+    let name = COMMAND_NAME.captures(text).map(|c| py_strip(&c[1]).to_string()).unwrap_or_default();
+    let args = COMMAND_ARGS.captures(text).map(|c| py_strip(&c[1]).to_string()).unwrap_or_default();
+    if name.is_empty() || args.is_empty() {
+        return String::new();
+    }
+    let slash = if name.starts_with('/') { "" } else { "/" };
+    format!("{slash}{name} {args}")
 }
 
 #[derive(Default)]
@@ -132,7 +171,7 @@ pub(super) fn session_text(sid: &str, rec: &Value, entries: &[Map<String, Value>
     ];
     for e in entries {
         let (who, text) = match s(e, "type") {
-            Some("user") => ("USER", real_prompt(e)),
+            Some("user" | "attachment") => ("USER", real_prompt(e)),
             Some("assistant") => ("ASSISTANT", py_strip(&message_text(e)).to_string()),
             _ => continue,
         };
