@@ -385,9 +385,10 @@ fn run(args: &Args) -> i32 {
         let lib =
             if lib.is_empty() { util::expanduser("~/research").to_string_lossy().into_owned() } else { lib.clone() };
         // a relative folder is made full now: kept as it is, it would be looked for under
-        // whatever folder a later run starts in (`~/...` stays: it means the same everywhere)
+        // whatever folder a later run starts in (`~/...` stays: it means the same everywhere; so does
+        // `/x` on Windows, a folder on the current drive)
         let drive = lib.as_bytes().get(1) == Some(&b':');
-        let lib = if !lib.starts_with('~') && !drive && Path::new(&lib).is_relative() {
+        let lib = if !lib.starts_with('~') && !drive && !Path::new(&lib).has_root() {
             util::abspath(Path::new(&lib)).to_str().map_or(lib, str::to_string)
         } else {
             lib
