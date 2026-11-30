@@ -52,6 +52,29 @@ mod tests {
     }
 
     #[test]
+    fn queued_prompts_commands_with_arguments_and_no_interrupt_lines() {
+        let e = |v: Value| v.as_object().unwrap().clone();
+        let tool = |t: &str| real_prompt(&e(json!({"type": "user", "message": {"content": t}})));
+        // a prompt typed while Claude was busy
+        let queued = e(json!({"type": "attachment", "attachment":
+            {"type": "queued_command", "commandMode": "prompt", "prompt": "ah now it left"}}));
+        assert_eq!(real_prompt(&queued), "ah now it left");
+        let handback = e(json!({"type": "attachment", "attachment":
+            {"type": "queued_command", "commandMode": "prompt", "prompt": "<agent-message from=\"x\">report"}}));
+        assert_eq!(real_prompt(&handback), "");
+        let other = e(json!({"type": "attachment", "attachment": {"type": "file", "prompt": "x"}}));
+        assert_eq!(real_prompt(&other), "");
+        // a slash command with arguments is what the user asked; without them it says nothing
+        assert_eq!(
+            tool("<command-message>goal</command-message>\n<command-name>/goal</command-name>\n<command-args>find 20 issues</command-args>"),
+            "/goal find 20 issues"
+        );
+        assert_eq!(tool("<command-name>/clear</command-name>\n<command-args></command-args>"), "");
+        assert_eq!(tool("[Request interrupted by user]"), "");
+        assert_eq!(tool("[Request interrupted by user for tool use]"), "");
+    }
+
+    #[test]
     fn names_are_cleaned_and_cut() {
         assert_eq!(clean_name("  a \n  b  "), "a b");
         let long = "x".repeat(100);
