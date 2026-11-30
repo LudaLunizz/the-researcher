@@ -375,6 +375,9 @@ pub(crate) enum ConvertError {
     /// The built-in PDF reader could not run or failed.
     #[error("built-in PDF reader failed: {0}")]
     Builtin(String),
+    /// A PDF or web page with no text in it (a scan, a page of pictures).
+    #[error("no text found in it (a scan or only pictures?)")]
+    NoText,
 }
 
 /// (text before squeezing, squeezed text) of one document.
@@ -386,6 +389,9 @@ pub(crate) fn convert(path: &Path) -> Result<(String, String), ConvertError> {
     if ext == ".pdf" {
         let raw = util::universal_newlines(&String::from_utf8_lossy(&pdf_raw(path)?));
         let text = squeeze(&raw, Kind::Pdf);
+        if text.is_empty() {
+            return Err(ConvertError::NoText);
+        }
         return Ok((raw, text));
     }
     let bytes = fs::read(path)?;
@@ -394,6 +400,9 @@ pub(crate) fn convert(path: &Path) -> Result<(String, String), ConvertError> {
     if html {
         let raw = html_marked(&raw);
         let text = squeeze(&raw, Kind::Html);
+        if text.is_empty() {
+            return Err(ConvertError::NoText);
+        }
         return Ok((pre_spaces(&raw), pre_spaces(&text)));
     }
     let raw = if ext == ".md" { drop_comments(&raw) } else { raw };
@@ -1077,12 +1086,6 @@ mod tests {
     }
 
     #[test]
-    fn nbsp_runs_are_spacing_not_table_gaps() {
-        assert_eq!(squeeze(&html_text("<p>Total: &nbsp; 5</p>"), Kind::Html), "Total: 5");
-        assert_eq!(squeeze(&html_text("Name:&nbsp;&nbsp;&nbsp;Alice"), Kind::Html), "Name: Alice");
-    }
-
-    #[test]
     fn a_comment_sign_in_a_code_span_does_not_hide_the_next_fence() {
         let md = "Use `<!--` to open a comment:\n\n```html\n<!-- note -->\n<p>x</p>\n```\n";
         assert_eq!(drop_comments(md), md);
@@ -1104,6 +1107,12 @@ mod tests {
     fn closing_tags_with_a_space_and_breaks_in_pre_keep_their_line_breaks() {
         assert_eq!(html_text("<div>a</div >b<div>c</div\n>d"), "a\nb c\nd");
         assert_eq!(html_text("<pre>a<br />b</pre>"), "a\nb");
+    }
+
+    #[test]
+    fn nbsp_runs_are_spacing_not_table_gaps() {
+        assert_eq!(squeeze(&html_text("<p>Total: &nbsp; 5</p>"), Kind::Html), "Total: 5");
+        assert_eq!(squeeze(&html_text("Name:&nbsp;&nbsp;&nbsp;Alice"), Kind::Html), "Name: Alice");
     }
 
     #[test]
