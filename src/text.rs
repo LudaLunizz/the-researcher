@@ -14,17 +14,21 @@ use serde_json::{Map, Value, json};
 use crate::util::{self, chars, py_rstrip, py_splitlines, py_strip};
 
 /// Bump when `html_text`, `drop_comments`, `free_store_name`, `convert` or `squeeze` changes: every stored copy is made again.
-pub(crate) const TEXT_VERSION: i64 = 7;
+pub(crate) const TEXT_VERSION: i64 = 8;
 
 fn re(p: &str) -> Regex {
     util::regex(p)
 }
 
-// Comments and `<script>`/`<style>`/`<svg>` in one left-to-right pass, so a `<!--` inside a script
+// Comments and `<script>`/`<style>`/`<svg>`/`<template>` in one left-to-right pass, so a `<!--` inside a script
 // is script text, not a comment. `<!-->` and `<!--->` are complete (empty) comments; an unclosed
 // comment runs to the end, like in a browser; an element without its closing tag stays.
-static HIDDEN: LazyLock<Regex> =
-    LazyLock::new(|| re(r"(?is)<!--(?:>|->|.*?(?:-->|\z))|<script\b.*?</script>|<style\b.*?</style>|<svg\b.*?</svg>"));
+// `<svg-icon>` is another element, and `</script >` (space before the `>`) closes a script.
+static HIDDEN: LazyLock<Regex> = LazyLock::new(|| {
+    re(
+        r"(?is)<!--(?:>|->|.*?(?:-->|\z))|<script(?:[\s/>]|\z).*?</script\s*>|<style(?:[\s/>]|\z).*?</style\s*>|<svg(?:[\s/>]|\z).*?</svg\s*>|<template(?:[\s/>]|\z).*?</template\s*>",
+    )
+});
 // Markdown: closed comments, and an unclosed one only when it starts a line (CommonMark HTML
 // block); a `<!--` inside inline code must not swallow the rest of the file.
 static MD_COMMENT: LazyLock<Regex> = LazyLock::new(|| re(r"(?ms)<!--(?:>|->|.*?-->)|^<!--.*"));
@@ -42,6 +46,7 @@ static OPENERS: LazyLock<Regex> = LazyLock::new(|| re(&format!(r"(?i)<(p|tr|dd|d
 static SOFT_AFTER_BREAK: LazyLock<Regex> = LazyLock::new(|| re(r"\n[ \t]*\x{e003}|\x{e003}[ \t]*\n"));
 static PRE: LazyLock<Regex> = LazyLock::new(|| re(r"(?is)(<pre\b[^>]*>)(.*?)(</pre>|\z)"));
 static CELL: LazyLock<Regex> = LazyLock::new(|| re(&format!(r"(?i)<(td|th)\b{ATTRS}>")));
+static ITEM_SOFT: LazyLock<Regex> = LazyLock::new(|| re(r"(\x{e003}- | \| )[ \t]*\x{e003}"));
 static ITEM: LazyLock<Regex> = LazyLock::new(|| re(&format!(r"(?i)<li\b{ATTRS}>")));
 // the plain form second: a tag with an unbalanced quote still ends at its first `>`
 static TAG: LazyLock<Regex> = LazyLock::new(|| re(&format!(r"<[A-Za-z/!?]{ATTRS}>|<[A-Za-z/!?][^>]*>")));
@@ -214,6 +219,9 @@ fn html_marked(raw: &str) -> String {
     let t = CELL.replace_all(&t, " | ");
     let t = ITEM.replace_all(&t, "\u{e003}- ");
     let t = TAG.replace_all(&t, " ");
+    // `<li><p>text`, `<td><p>x`: the paragraph's soft break must not part the bullet or the
+    // cell bar from its own text
+    let t = ITEM_SOFT.replace_all(&t, "$1");
     let t = SOFT_AFTER_BREAK.replace_all(&t, "\n");
     let t = t.replace(SOFT, "\n");
     let t = htmlize::unescape(t.as_str());
@@ -353,8 +361,10 @@ pub(crate) fn squeeze(text: &str, kind: Kind) -> String {
             blank = true;
             continue;
         }
-        if kind != Kind::Plain && out.last() == Some(&ln) {
-            continue; // an exact repeat of the line above (Markdown/text keep theirs: code repeats)
+        if kind == Kind::Pdf && out.last() == Some(&ln) {
+            // an exact repeat of the line above; only in a PDF, where it is layout. Markdown,
+            // text and HTML keep theirs: a code line in `<pre>`, two equal list items or rows
+            continue;
         }
         out.push(ln);
         blank = false;
@@ -970,7 +980,8 @@ mod tests {
 
     #[test]
     fn exact_repeat_lines_collapse() {
-        assert_eq!(squeeze("same\nsame\nother", Kind::Html), "same\nother");
+        assert_eq!(squeeze("same\nsame\nother", Kind::Pdf), "same\nother");
+        assert_eq!(squeeze("same\nsame\nother", Kind::Html), "same\nsame\nother"); // a code line twice
         assert_eq!(squeeze("x += 1\nx += 1", Kind::Plain), "x += 1\nx += 1"); // code keeps its repeats
     }
 
@@ -1027,6 +1038,39 @@ mod tests {
         let t = html_text("<h1>T</h1><ul><li>a</li><li>b &amp; c</li></ul><style>p{}</style>");
         assert_eq!(t, "T\n- a\n- b & c");
         assert_eq!(html_text("<p>if x < 3 and y > 2 then</p>"), "if x < 3 and y > 2 then"); // not a tag
+    }
+
+    #[test]
+    fn hidden_elements_end_at_their_own_close_tag() {
+        // a space or newline before the `>` still closes it
+        assert_eq!(
+            html_text("<script>var a=1;</script\n><p>Important</p><script>b()</script><p>End</p>"),
+            "Important\nEnd"
+        );
+        assert_eq!(html_text("<style>p{}</style ><p>Shown</p>"), "Shown");
+        // `<svg-icon>` is a custom element, not an `<svg>`
+        assert_eq!(
+            html_text(
+                "<svg-icon name=\"warn\"></svg-icon><p>Never run this as root.</p><svg><path d=\"M0\"/></svg><p>End</p>"
+            ),
+            "Never run this as root.\nEnd"
+        );
+        assert_eq!(html_text("<p>x</p><template><p>hidden</p></template>"), "x");
+    }
+
+    #[test]
+    fn a_paragraph_in_a_list_item_or_cell_stays_on_its_line() {
+        assert_eq!(html_text("<ul><li><p>Item one</p></li><li><p>Item two</p></li></ul>"), "- Item one\n\n- Item two");
+        // the cell bar stays with its text (the `</p>` still ends the line)
+        assert_eq!(html_text("<table><tr><td><p>x</p></td><td>y</td></tr></table>"), "| x\n| y");
+    }
+
+    #[test]
+    fn html_keeps_repeated_lines() {
+        let html = "<pre>\nprint(\"retry\")\nprint(\"retry\")\n</pre><ul><li>Same</li><li>Same</li></ul>";
+        let t = pre_spaces(&squeeze(&html_marked(html), Kind::Html));
+        assert_eq!(t.matches("print(\"retry\")").count(), 2, "{t}");
+        assert_eq!(t.matches("- Same").count(), 2, "{t}");
     }
 
     #[test]
