@@ -2827,3 +2827,14 @@ fn setup_that_can_not_save_fails() {
     assert!(out.contains("could not save the defaults"), "{out}");
     assert_eq!(code, 6, "{out}");
 }
+
+#[test]
+fn init_stores_a_relative_folder_as_a_full_path() {
+    let e = Env::new();
+    fs::remove_file(&e.cfg).unwrap();
+    let o = e.cmd().current_dir(&e.tmp).arg("--config").arg(&e.cfg).args(["--init", "research"]).output().unwrap();
+    assert_eq!(o.status.code(), Some(0), "{}", String::from_utf8_lossy(&o.stdout));
+    let cfg: toml::Table = read(&e.cfg).parse().unwrap();
+    let lib = PathBuf::from(cfg["library"].as_str().unwrap());
+    assert!(lib.is_absolute() && lib.ends_with("research"), "{lib:?}");
+}
