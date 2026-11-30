@@ -1383,6 +1383,19 @@ fn load_profile(args: &Args, name: &str, cfg_path: &Path, state_path: &Path) -> 
     code
 }
 
+/// `RESEARCHER_LIBRARY`, when set. A value that is not UTF-8 is an error, not "not set": read as
+/// unset, the config's library would load instead without a word.
+fn env_library() -> Result<Option<String>, ConfigError> {
+    match std::env::var("RESEARCHER_LIBRARY") {
+        Ok(s) => Ok(Some(s).filter(|s| !s.is_empty())),
+        Err(std::env::VarError::NotPresent) => Ok(None),
+        Err(std::env::VarError::NotUnicode(_)) => Err(ConfigError(
+            "RESEARCHER_LIBRARY is not valid UTF-8; give the folder with --library or as `library` in the config"
+                .to_string(),
+        )),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::exit_code;
@@ -1395,18 +1408,5 @@ mod tests {
         assert_eq!(exit_code(0xC000_0005_u32 as i32), ExitCode::from(1));
         assert_eq!(exit_code(-1), ExitCode::from(1));
         assert_eq!(exit_code(256), ExitCode::from(1));
-    }
-}
-
-/// `RESEARCHER_LIBRARY`, when set. A value that is not UTF-8 is an error, not "not set": read as
-/// unset, the config's library would load instead without a word.
-fn env_library() -> Result<Option<String>, ConfigError> {
-    match std::env::var("RESEARCHER_LIBRARY") {
-        Ok(s) => Ok(Some(s).filter(|s| !s.is_empty())),
-        Err(std::env::VarError::NotPresent) => Ok(None),
-        Err(std::env::VarError::NotUnicode(_)) => Err(ConfigError(
-            "RESEARCHER_LIBRARY is not valid UTF-8; give the folder with --library or as `library` in the config"
-                .to_string(),
-        )),
     }
 }
