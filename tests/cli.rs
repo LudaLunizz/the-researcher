@@ -471,6 +471,22 @@ fn a_cut_log_starts_counting_again() {
 }
 
 #[test]
+fn a_deleted_log_goes_on_after_the_last_record_sent() {
+    let e = Env::new();
+    // 3 records were sent, then usage.jsonl was deleted by hand
+    write(&e.data.join("researcher/usage-sent"), "3\n");
+    for _ in 0..3 {
+        assert_eq!(e.run(&["--no-popup", "rust"]).0, 0);
+    }
+    assert_eq!(e.records().len(), 3);
+    // all three new loads wait, numbered after the sent ones (were seq 1-3: taken for sent)
+    let (_, out) = e.run(&["--usage-send", "--dry-run"]);
+    assert!(out.starts_with("DRY RUN: 3 records"), "{out}");
+    let body: Value = serde_json::from_str(&out[out.find('{').unwrap()..]).unwrap();
+    assert_eq!(seqs(&body), [4, 5, 6]);
+}
+
+#[test]
 fn a_big_log_is_rotated_and_seq_keeps_counting() {
     let e = Env::new();
     e.log_lines(12_500); // about 2.1 MB (169 bytes a line)
