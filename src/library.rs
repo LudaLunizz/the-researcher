@@ -185,9 +185,9 @@ pub(crate) fn scan(library: &Path, exclude: &[String]) -> BTreeMap<String, PathB
                 files.push((name, path));
             }
         }
-        let index = DOC_EXTS.iter().find_map(|e| files.iter().find(|(n, _)| *n == format!("index{e}")));
+        let index = DOC_EXTS.iter().find_map(|e| files.iter().find(|(n, _)| n.to_lowercase() == format!("index{e}")));
         if let Some((index, path)) = index.filter(|_| !rel.is_empty()) {
-            let ext = util::split_ext(index).1.to_string();
+            let ext = util::split_ext(index).1.to_lowercase();
             offer(rel.clone(), path.clone(), &ext);
             continue; // a folder with an index file is one document
         }
