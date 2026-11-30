@@ -2800,3 +2800,30 @@ fn out_folder_that_is_not_utf8_is_used_as_it_is() {
     assert!(fs::read_dir(&out).unwrap().count() > 0, "the asked folder holds the copies");
     assert!(!e.tmp.join("t\u{FFFD}").exists());
 }
+
+#[test]
+fn a_profile_preset_with_only_gone_files_is_not_loaded() {
+    let (s, _) = profile_env();
+    write(
+        &s.e.conf_dir.join("profiles.json"),
+        r#"{"app": {"presets": {"old": {"code": ["src/old.rs"], "chats": [], "research": ["gone-doc"]}}}}"#,
+    );
+    let (code, out) = s.e.run(&["--profile", "app", "old", "--start", "code"]);
+    assert_eq!(code, 6, "{out}");
+    assert!(out.contains("MISSING  code src/old.rs") && out.contains("NOT LOADED"), "{out}");
+    let (code, out) = s.e.run(&["--profile", "app", "old", "--start", "research"]);
+    assert_eq!(code, 6, "{out}");
+    assert!(out.contains("MISSING  gone-doc"), "{out}");
+}
+
+#[cfg(unix)]
+#[test]
+fn setup_that_can_not_save_fails() {
+    use std::os::unix::fs::PermissionsExt;
+    let e = Env::new();
+    fs::set_permissions(&e.conf_dir, fs::Permissions::from_mode(0o500)).unwrap();
+    let (code, out) = e.run_with(&["--setup", "rust"], &[("RESEARCHER_NO_POPUP", "1")]);
+    fs::set_permissions(&e.conf_dir, fs::Permissions::from_mode(0o700)).unwrap();
+    assert!(out.contains("could not save the defaults"), "{out}");
+    assert_eq!(code, 6, "{out}");
+}
