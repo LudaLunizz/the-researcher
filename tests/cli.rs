@@ -2770,3 +2770,33 @@ fn retitle_lock_that_can_not_be_made_is_no_busy() {
     assert!(out.contains("FAILED: the retitle lock"), "{out}");
     assert!(!out.contains("BUSY"), "{out}");
 }
+
+#[cfg(unix)]
+#[test]
+fn a_library_variable_that_is_not_utf8_is_a_config_error() {
+    use std::os::unix::ffi::OsStrExt;
+    let e = Env::new();
+    let o = e
+        .cmd()
+        .env("RESEARCHER_LIBRARY", std::ffi::OsStr::from_bytes(b"/tmp/other\xff"))
+        .arg("--config")
+        .arg(&e.cfg)
+        .arg("--list")
+        .output()
+        .unwrap();
+    let out = String::from_utf8_lossy(&o.stdout);
+    assert_eq!(o.status.code(), Some(6), "{out}");
+    assert!(out.contains("RESEARCHER_LIBRARY is not valid UTF-8"), "{out}");
+}
+
+#[cfg(unix)]
+#[test]
+fn out_folder_that_is_not_utf8_is_used_as_it_is() {
+    use std::os::unix::ffi::OsStrExt;
+    let e = Env::new();
+    let out = e.tmp.join(std::ffi::OsStr::from_bytes(b"t\xff"));
+    let o = e.cmd().arg("--config").arg(&e.cfg).arg("--out").arg(&out).args(["--no-popup", "rust"]).output().unwrap();
+    assert_eq!(o.status.code(), Some(0), "{}", String::from_utf8_lossy(&o.stdout));
+    assert!(fs::read_dir(&out).unwrap().count() > 0, "the asked folder holds the copies");
+    assert!(!e.tmp.join("t\u{FFFD}").exists());
+}
