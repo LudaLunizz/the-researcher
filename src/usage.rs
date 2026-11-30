@@ -395,8 +395,8 @@ pub(crate) fn read() -> Vec<Value> {
     if !text.is_empty() && !text.ends_with('\n') {
         text.push('\n');
     }
-    let Ok(now) = fs::read_to_string(usage_file()) else { return Vec::new() };
-    text.push_str(&now);
+    // the log may be gone while the rotated one is there: that one still counts
+    text.push_str(&fs::read_to_string(usage_file()).unwrap_or_default());
     text.lines().filter_map(|l| serde_json::from_str::<Value>(l).ok()).filter(known_version).collect()
 }
 
