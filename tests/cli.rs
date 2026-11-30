@@ -2642,3 +2642,20 @@ fn a_chat_whose_transcript_was_deleted_is_not_listed_or_resumed() {
     assert_eq!(code, 8, "{out}");
     assert!(out.contains("is gone"), "{out}");
 }
+
+// ---------------------------------------------------------------- text review fixes (30 Nov 2026)
+
+#[test]
+fn prune_keeps_every_copy_when_the_library_is_empty() {
+    let e = Env::new();
+    e.run(&["--sync"]);
+    assert!(e.out.join("web - seo.txt").exists());
+    // an unmounted drive's mount point: the folder is there, with nothing in it
+    for entry in fs::read_dir(&e.lib).unwrap().flatten() {
+        let p = entry.path();
+        if p.is_dir() { fs::remove_dir_all(&p).unwrap() } else { fs::remove_file(&p).unwrap() }
+    }
+    let (_, out) = e.run(&["--sync", "--prune"]);
+    assert!(!out.contains("pruned 2") && !out.contains("pruned 5"), "{out}");
+    assert!(e.out.join("web - seo.txt").exists(), "{out}");
+}
