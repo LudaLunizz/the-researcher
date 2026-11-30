@@ -2696,3 +2696,15 @@ fn usage_counts_the_rotated_log_when_the_current_one_is_gone() {
     write(&e.data.join("researcher/usage.jsonl.1"), "{\"v\": 1, \"docs\": 1, \"day\": \"2026-11-16\"}\n");
     assert!(e.run(&["--usage"]).1.contains("1 loads on 1 days"));
 }
+
+#[test]
+fn an_index_file_in_capitals_still_stands_for_its_folder() {
+    let e = Env::new();
+    write(&e.lib.join("handbook/index.HTML"), "<h1>Handbook</h1><p>all of it</p>");
+    write(&e.lib.join("handbook/chapter.md"), "# Chapter");
+    let (code, out) = e.run(&["--sync"]);
+    assert_eq!(code, 0, "{out}");
+    let txts = e.out_txts();
+    assert!(txts.contains(&"handbook.txt".to_string()), "{txts:?}");
+    assert!(!txts.iter().any(|t| t.starts_with("handbook - ")), "{txts:?}");
+}
