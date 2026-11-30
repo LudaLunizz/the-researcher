@@ -78,11 +78,15 @@ export function recordError(rec, now = Date.now(), withSeq = false) {
     sum += rec.fmt[k];
   }
   if (sum !== rec.docs) return "fmt does not add up to docs";
+  // characters come from documents: a load of nothing has none to count
+  if (rec.docs === 0 && (rec.raw > 0 || rec.chars > 0)) return "characters without documents";
   if (rec.v >= 2) {
     if (!isObject(rec.fmt_chars) || !sameKeys(rec.fmt_chars, [...kinds].sort())) return "bad fmt_chars";
     let chars = 0;
     for (const k of kinds) {
       if (!isInt(rec.fmt_chars[k], SIZE_MAX)) return "bad fmt_chars count";
+      // the conversion saving is counted per format, so its characters need documents of it
+      if (rec.fmt_chars[k] > 0 && rec.fmt[k] === 0) return `fmt_chars ${k} without ${k} documents`;
       chars += rec.fmt_chars[k];
     }
     if (chars !== rec.chars) return "fmt_chars does not add up to chars";
@@ -97,6 +101,11 @@ export function recordError(rec, now = Date.now(), withSeq = false) {
     if (chars !== rec.chars) return "vs_chars does not add up to chars";
     // a chat is read as it is: it is never counted against a file format
     if (rec.vs_chars.chat !== rec.fmt_chars.chat) return "vs_chars chat differs from fmt_chars";
+    // only PDF and HTML are ever counted against (`[usage] before`): Markdown and text characters
+    // there come from Markdown and text documents themselves
+    for (const k of ["md", "txt"]) {
+      if (rec.vs_chars[k] > rec.fmt_chars[k]) return `vs_chars ${k} more than fmt_chars ${k}`;
+    }
   }
   return null;
 }
