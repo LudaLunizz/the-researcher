@@ -701,7 +701,7 @@ fn research_finish(
     names_path: &Path,
     ui_path: &Path,
 ) -> i32 {
-    let Research { cfg, paths, mut conf, names, sets, mut texts, alldocs, missing, secs, role, .. } = r;
+    let Research { cfg, paths, mut conf, names, sets, mut texts, alldocs, mut missing, secs, role, .. } = r;
     let setup = mode.is_setup();
     let secondary = role.is_secondary();
     let unsaved: Vec<&str> = names
@@ -755,15 +755,25 @@ fn research_finish(
             saved_any = true;
         }
     }
+    let mut save_failed = false;
     if saved_any && let Err(e) = library::save_choices(state_path, &conf) {
         println!("could not save the defaults to {}: {e}", state_path.display());
+        save_failed = true;
     }
     if setup {
         println!("setup only: nothing loaded");
-        return 0;
+        // saving is all --setup is for: a failed save must not look like it worked
+        return if save_failed { 6 } else { 0 };
     }
 
     let chosen: BTreeSet<&String> = picks.iter().flat_map(|(_, t, _)| t.iter()).collect();
+    // a saved pick (a profile preset) can name a document that is gone: say so, or the load
+    // would end with nothing and exit 0
+    for d in &chosen {
+        if !paths.contains_key(*d) && !alldocs.contains(*d) {
+            missing.push(format!("MISSING  {d} (not in the library any more)"));
+        }
+    }
     let shown = secs.iter().flat_map(|s| s.main.iter().chain(&s.other)).cloned();
     let docs: Vec<String> = library::dedupe(alldocs.iter().cloned().chain(shown))
         .into_iter()
@@ -979,10 +989,16 @@ fn code_finish(files: &BTreeMap<String, code::File>, ticked: &BTreeSet<String>) 
         n += 1;
     }
     let gone: Vec<&String> = ticked.iter().filter(|id| !files.contains_key(*id)).collect();
+    let any_gone = !gone.is_empty();
     for id in gone {
         println!("MISSING  code {id} (not under the profile root any more)");
     }
     println!("total: {n} files, {bytes} bytes");
+    if n == 0 && any_gone {
+        // as for research: 0 would tell a caller something was loaded
+        println!("NOT LOADED: none of the ticked code files is there any more");
+        return 6;
+    }
     0
 }
 
