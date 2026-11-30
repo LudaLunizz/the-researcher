@@ -2722,3 +2722,38 @@ fn retitle_stops_on_a_bad_exclude() {
     assert!(out.contains("CONFIG ERROR"), "{out}");
     assert!(e.lib.join("drafts/some_draft_notes.md").exists(), "nothing renamed: {out}");
 }
+
+#[test]
+fn retitle_leaves_a_folder_with_an_index_in_any_case() {
+    let e = Env::new();
+    write(&e.lib.join("notes/Index.HTML"), "<title>Big Report</title><a href=\"chapter_one.html\">1</a>");
+    write(&e.lib.join("notes/chapter_one.html"), "<title>Chapter One of the Report</title><p>a</p>");
+    e.append_cfg("[retitle]\nfolders = [\"notes\"]\nmin_age = 0\n");
+    let (code, out) = e.run(&["--retitle"]);
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(names_in(&e.lib.join("notes")), ["Index.HTML", "chapter_one.html"], "{out}");
+}
+
+#[test]
+fn retitle_does_not_bring_in_its_own_archive_again() {
+    let e = Env::new();
+    let out_dir = e.tmp.join("out");
+    write(&out_dir.join("a/report.html"), "<html><title>Wireguard setup notes</title><body>one</body>");
+    let tp = |p: &Path| toml_path(p);
+    // the glob reaches the archive folder as well
+    e.append_cfg(&format!(
+        "[retitle]\nmin_age = 0\n[[retitle.inbox]]\nfiles = {}\nto = \"Research\"\narchive = {}\n",
+        tp(&out_dir.join("*/*.html")),
+        tp(&out_dir.join("done")),
+    ));
+    let (code, out) = e.run(&["--retitle"]);
+    assert_eq!(code, 0, "{out}");
+    assert!(out_dir.join("done/report.html").exists(), "{out}");
+    for _ in 0..2 {
+        let (code, out) = e.run(&["--retitle"]);
+        assert_eq!(code, 0, "{out}");
+        assert!(!out.contains("IMPORTED"), "{out}");
+    }
+    assert_eq!(names_in(&e.lib.join("Research")).len(), 1);
+    assert_eq!(names_in(&out_dir.join("done")), ["report.html"]);
+}
