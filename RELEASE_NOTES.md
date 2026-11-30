@@ -1,25 +1,17 @@
-Seventeen fixes from a review round. (#202 to #211, #213 to #219)
+Twenty fixes from a review round. (#223, #224)
 
-- **`--retitle` and a closed pipe.** `researcher --retitle | head` no longer leaves a stale lock or skips the `after` command.
-- **Retitle never hides a document.** A new name is not given to a document when another document type already holds it (`Alpha Study 2026.txt` is not hidden by a new `Alpha Study 2026.html`). A title that is only a round number or punctuation is reported as `UNCLEAR` instead of naming the file by its date. A cross-drive archive move keeps symlinks.
-- **`--mark` and `--rename` say so.** Extra words without quotes (`--mark fix login bug`) are refused with exit 2 instead of being dropped.
-- **A load that read nothing is not a success.** If every document asked for is missing or unreadable it prints `NOT LOADED` and exits 6. A PDF or web page with no text in it (a scan, only pictures) is `UNREADABLE ... no text found`, not loaded as 0 characters.
-- **Deleted chats.** Chats whose transcript Claude Code deleted are no longer listed, and `--resume` says the transcript is gone (exit 8).
-- **The filter finds words in any order.** "redirects login" finds "Why does the login page flash before it redirects?".
-- **Markdown.** A `<!--` shown in a code span no longer hides the next code block, and a very long file is read in one pass (a 5 MB file took 32 s).
-- **HTML.** A `>` inside an attribute no longer leaks text, `</div >` and `<br />` inside `<pre>` keep their line breaks. The text copies are made again once (version 7).
-- **`--sync --prune` on an empty library** (an unmounted drive) no longer deletes every text copy.
-- **A read error is tried again.** A file that could not be read once (no permission at that moment) is no longer remembered as broken.
-- **`--usage`** counts the rotated log when the current one is gone, and an `index.HTML` in capitals stands for its folder like `index.html`.
-- **Docs and tools.** `measure-tokens.sh` works on big PDFs, the manual's `sha256sum` step works with the Windows files in the list, and the file and output tables are complete.
+- **`--retitle`.** A badly written `exclude` setting stops the run with a config error instead of meaning "exclude nothing". The Markdown title is found behind a byte order mark and is never taken from a `# comment` in a code block. A folder with `Index.HTML` in any letter case stays one document. Files already in an inbox's own archive are not brought in again on every run. A lock file that cannot be made is `FAILED` (exit 1), not `BUSY`. A date after a year range in a file name (`2020-2021_review_2026-03`) is found.
+- **Command line.** A `RESEARCHER_LIBRARY` or `--out` path that is not UTF-8 is used as given or reported, not swapped for another folder. `--setup` exits 6 when it cannot save. A profile preset whose research documents or code files are all gone prints `NOT LOADED` and exits 6. `--init` stores a relative folder as a full path.
+- **Earlier chats.** Prompts typed while Claude was busy are in the loaded chat. Chats that start with a slash command and its arguments (`/goal ...`) are listed, and the arguments are kept. `[Request interrupted by user]` is no longer a chat's name.
+- **HTML text.** `</script >` closes a script, `<svg-icon>` is not an `<svg>`, `<template>` is hidden, a list bullet stays with its text, and repeated lines (code in `<pre>`, equal list items) are kept; only PDFs drop them. The text copies are made again once (version 8).
 
-Install (Linux): download `researcher-v0.7.28-x86_64-linux`, check it against `SHA256SUMS.txt`, and put it on your PATH as `researcher`:
+Install (Linux): download `researcher-v0.7.29-x86_64-linux`, check it against `SHA256SUMS.txt`, and put it on your PATH as `researcher`:
 
 ```bash
 sha256sum -c --ignore-missing SHA256SUMS.txt
-install -m 755 researcher-v0.7.28-x86_64-linux ~/.local/bin/researcher
+install -m 755 researcher-v0.7.29-x86_64-linux ~/.local/bin/researcher
 ```
 
-Install (Windows): download `researcher-v0.7.28-x86_64-windows.exe` and `install.ps1`, then run `.\install.ps1` in PowerShell.
+Install (Windows): download `researcher-v0.7.29-x86_64-windows.exe` and `install.ps1`, then run `.\install.ps1` in PowerShell.
 
 Or build it yourself with `cargo install --locked --path .`. Then install the skills as described in the README.
