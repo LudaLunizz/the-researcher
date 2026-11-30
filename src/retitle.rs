@@ -300,7 +300,11 @@ fn find_title(path: &Path) -> Found {
     } else if ext == ".md"
         && let Ok(raw) = fs::read(path).map(|b| text::decode(&b, false))
     {
-        title = raw.lines().find_map(|l| l.strip_prefix("# ")).map(clean_space).unwrap_or_default();
+        let lines: Vec<&str> = raw.lines().collect();
+        title = md_h1(lines.iter().copied())
+            .and_then(|i| lines[i].trim_start_matches('\u{FEFF}').strip_prefix("# "))
+            .map(clean_space)
+            .unwrap_or_default();
     }
     let opening = text::convert(path).map(|(_, t)| t).unwrap_or_default();
     if title.is_empty() && (ext == ".txt" || ext == ".pdf") {
@@ -1148,19 +1152,39 @@ fn set_html_title(raw: &str, title: &str) -> String {
 }
 
 fn set_md_title(raw: &str, title: &str) -> String {
-    let mut done = false;
-    let lines: Vec<String> = raw
-        .split('\n')
-        .map(|l| {
-            if !done && l.starts_with("# ") {
-                done = true;
-                format!("# {title}")
-            } else {
-                l.to_string()
-            }
-        })
-        .collect();
+    let mut lines: Vec<String> = raw.split('\n').map(str::to_string).collect();
+    if let Some(i) = md_h1(lines.iter().map(String::as_str)) {
+        // a byte order mark in front of the heading stays where it was
+        let bom = if lines[i].starts_with('\u{FEFF}') { "\u{FEFF}" } else { "" };
+        lines[i] = format!("{bom}# {title}");
+    }
     lines.join("\n")
+}
+
+/// The first `# ` heading line of Markdown text: not a `# comment` inside a code fence, and
+/// found behind a byte order mark too.
+fn md_h1<'a>(lines: impl Iterator<Item = &'a str>) -> Option<usize> {
+    let mut fence: Option<(char, usize)> = None;
+    for (i, l) in lines.enumerate() {
+        let l = l.trim_start_matches('\u{FEFF}');
+        let t = l.trim_start();
+        let lead = t.chars().next().filter(|c| *c == '`' || *c == '~');
+        if let Some(c) = lead {
+            let n = t.chars().take_while(|x| *x == c).count();
+            if n >= 3 {
+                match fence {
+                    None => fence = Some((c, n)),
+                    Some((fc, fnn)) if fc == c && n >= fnn && t.trim_end().chars().all(|x| x == c) => fence = None,
+                    Some(_) => {}
+                }
+                continue;
+            }
+        }
+        if fence.is_none() && l.starts_with("# ") {
+            return Some(i);
+        }
+    }
+    None
 }
 
 /// Move a file or folder; across drives (where a rename can not) copy it, then remove the
@@ -1545,6 +1569,14 @@ mod tests {
         );
         assert_eq!(out, "<title>A &amp; B 2026</title><h1 class=a>A &amp; B 2026</h1><h1>keep</h1>");
         assert_eq!(set_md_title("intro\n# Old\n# Two", "New"), "intro\n# New\n# Two");
+        // behind a byte order mark: that heading, not the next one
+        assert_eq!(set_md_title("\u{FEFF}# Old\nx\n# Results", "New"), "\u{FEFF}# New\nx\n# Results");
+        // a `# comment` in a code fence is not the heading
+        assert_eq!(
+            set_md_title("intro\n```bash\n# install deps\n```\n# Old", "New"),
+            "intro\n```bash\n# install deps\n```\n# New"
+        );
+        assert_eq!(set_md_title("```\n# only code\n```", "New"), "```\n# only code\n```");
     }
 
     #[test]
