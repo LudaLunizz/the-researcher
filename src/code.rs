@@ -23,7 +23,10 @@ pub(crate) struct File {
 
 /// Text files under `root` whose path (relative, `/`-separated) matches one of `globs`, by
 /// relative path. Hidden files and folders, symlinks, binaries and files over 1 MB are left out.
+/// A hidden or build folder (`.github`, `src/build`) is still walked when a glob spells out its
+/// path before the first wildcard (`.github/workflows/*.yml`, `src/build/**`).
 pub(crate) fn scan(root: &Path, globs: &[String]) -> BTreeMap<String, File> {
+    let fixed: Vec<&str> = globs.iter().map(|g| fixed_start(g)).collect();
     let globs: Vec<Glob> = globs.iter().map(|g| Glob::new(g)).collect();
     let mut out = BTreeMap::new();
     let mut stack = vec![(root.to_path_buf(), String::new())];
@@ -32,18 +35,19 @@ pub(crate) fn scan(root: &Path, globs: &[String]) -> BTreeMap<String, File> {
         for e in entries.flatten() {
             let name = e.file_name().to_string_lossy().into_owned();
             let Ok(ft) = e.file_type() else { continue };
-            if name.starts_with('.') || ft.is_symlink() {
+            if ft.is_symlink() {
                 continue;
             }
             let path = e.path();
             let id = if rel.is_empty() { name.clone() } else { format!("{rel}/{name}") };
             if ft.is_dir() {
-                if !SKIP_DIRS.contains(&name.as_str()) {
+                let left_out = name.starts_with('.') || SKIP_DIRS.contains(&name.as_str());
+                if !left_out || spelled_out(&fixed, &id) {
                     stack.push((path, id));
                 }
                 continue;
             }
-            if !ft.is_file() {
+            if name.starts_with('.') || !ft.is_file() {
                 continue; // a pipe or socket would block the read in is_text
             }
             let Ok(meta) = e.metadata() else { continue };
@@ -54,6 +58,17 @@ pub(crate) fn scan(root: &Path, globs: &[String]) -> BTreeMap<String, File> {
         }
     }
     out
+}
+
+/// The part of a glob before its first wildcard: `src/build/**` → `src/build/`.
+fn fixed_start(glob: &str) -> &str {
+    &glob[..glob.find(['*', '?', '[']).unwrap_or(glob.len())]
+}
+
+/// True when one of the globs' fixed starts runs through the folder `id`, so the user asked
+/// for what is in it by name.
+fn spelled_out(fixed: &[&str], id: &str) -> bool {
+    fixed.iter().any(|f| f.strip_prefix(id).is_some_and(|rest| rest.starts_with('/')))
 }
 
 /// No NUL byte in the first 8 KB.
@@ -88,5 +103,29 @@ mod tests {
         let src: Vec<String> = scan(root, &["src/*".into()]).into_keys().collect();
         assert_eq!(src, ["src/gui/popup.rs", "src/main.rs"]); // `*` crosses folders
         assert_eq!(scan(root, &["src/gui/*".into()]).len(), 1);
+    }
+
+    #[test]
+    fn a_left_out_folder_is_walked_when_a_glob_names_it() {
+        let tmp = tempfile::tempdir().unwrap();
+        let d = tmp.path().to_path_buf();
+        for p in ["src/main.rs", "src/build/mod.rs", "target/debug/x.rs", ".github/workflows/ci.yml", ".env"] {
+            let f = d.join(p);
+            fs::create_dir_all(f.parent().unwrap()).unwrap();
+            fs::write(f, "x").unwrap();
+        }
+        let keys = |globs: &[&str]| -> Vec<String> {
+            scan(&d, &globs.iter().map(|g| (*g).to_string()).collect::<Vec<_>>()).into_keys().collect()
+        };
+        // left out by name when nothing names them
+        assert_eq!(keys(&["*"]), ["src/main.rs"]);
+        assert_eq!(keys(&["**/*.rs"]), ["src/main.rs"]);
+        // walked when a glob spells out the folder before its first wildcard
+        assert_eq!(keys(&["src/*.rs", "src/build/*.rs"]), ["src/build/mod.rs", "src/main.rs"]);
+        assert_eq!(keys(&[".github/workflows/*.yml"]), [".github/workflows/ci.yml"]);
+        assert_eq!(keys(&["src/build/mod.rs"]), ["src/build/mod.rs"]); // no wildcard at all
+        // a name that only starts the same is not the folder; hidden files stay out
+        assert_eq!(keys(&["src/buildx/*"]), Vec::<String>::new());
+        assert_eq!(keys(&[".env", ".*"]), Vec::<String>::new());
     }
 }

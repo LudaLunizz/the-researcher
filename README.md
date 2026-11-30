@@ -368,7 +368,7 @@ code = ["src/*", "*.toml"]    # globs over paths inside root; `*` crosses folder
 
 `researcher --profile myapp` opens one window with **Code | Chats | Research** and a row of preset buttons. Code is ready at once; Chats and Research load when you click their tab or a preset that needs them. Clicking a preset ticks its files, chats and documents (you can still change the ticks); tick **Save these ticks as the profile preset**, give it a name and press Load to keep them (an existing name is replaced). Presets live in `profiles.json` next to the config. `researcher --profile myapp gui` opens with the preset `gui` ticked, `--no-popup` loads it without a window, `--profile myapp --list` shows the presets.
 
-Source files are printed as `CODE <path in the project>` followed by their size and full path; Claude reads them from disk, so there is no text copy, and code is not counted in the usage log. Hidden files and folders, `target`, `node_modules`, `__pycache__`, `dist`, `build`, `venv`, symlinks, binaries and files over 1 MB are left out. A profile saves no set defaults or chat presets of its own.
+Source files are printed as `CODE <path in the project>` followed by their size and full path; Claude reads them from disk, so there is no text copy, and code is not counted in the usage log. Hidden files and folders, `target`, `node_modules`, `__pycache__`, `dist`, `build`, `venv`, symlinks, binaries and files over 1 MB are left out. A hidden or build folder is still read when a `code` glob spells out its path before the first wildcard: `src/build/*.rs`, `.github/workflows/*.yml`. A profile saves no set defaults or chat presets of its own.
 
 ## Safety
 
