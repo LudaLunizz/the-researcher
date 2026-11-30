@@ -328,11 +328,13 @@ fn when(path: &Path, title: &str, meta_time: Option<SystemTime>) -> (i16, i8) {
     let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
     let folder = path.parent().and_then(Path::file_name).map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
     for text in [stem.as_str(), folder.as_str(), title] {
-        if let Some(c) = YMD.captures(text)
-            && let (Ok(y), Ok(m)) = (c[1].parse::<i16>(), c[2].parse::<i8>())
-            && (1..=12).contains(&m)
-        {
-            return (y, m);
+        // every match, not the first only: in `covid_2020-2021_review_2026-03` `2020-20` is no date
+        for c in YMD.captures_iter(text) {
+            if let (Ok(y), Ok(m)) = (c[1].parse::<i16>(), c[2].parse::<i8>())
+                && (1..=12).contains(&m)
+            {
+                return (y, m);
+            }
         }
     }
     let secs = meta_time
@@ -578,9 +580,10 @@ fn log_line(rec: &Value) {
 struct Lock(PathBuf);
 
 impl Lock {
-    fn take() -> Option<Lock> {
+    /// `Ok(None)` = another run holds it; `Err` = the lock file could not be made at all.
+    fn take() -> std::io::Result<Option<Lock>> {
         let path = util::join(&usage::data_home(), "retitle.lock");
-        let _ = util::make_parent(&path);
+        util::make_parent(&path)?;
         let stale = |p: &Path| {
             fs::metadata(p)
                 .ok()
@@ -598,11 +601,15 @@ impl Lock {
                     let _ = fs::remove_file(&aside);
                 } else {
                     let _ = fs::rename(&aside, &path);
-                    return None;
+                    return Ok(None);
                 }
             }
         }
-        fs::OpenOptions::new().write(true).create_new(true).open(&path).ok().map(|_| Lock(path))
+        match fs::OpenOptions::new().write(true).create_new(true).open(&path) {
+            Ok(_) => Ok(Some(Lock(path))),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Ok(None),
+            Err(e) => Err(std::io::Error::new(e.kind(), format!("{}: {e}", path.display()))),
+        }
     }
 
     /// A run still busy says so, so a long run is not taken for a dead one after an hour.
@@ -1412,11 +1419,18 @@ pub(crate) fn main(cfg: &Config, cfg_path: &Path, library: &Path, dry: bool) -> 
     let lock = if dry {
         None
     } else {
-        let Some(l) = Lock::take() else {
-            println!("BUSY: another --retitle is running; nothing done");
-            return 11;
-        };
-        Some(l)
+        match Lock::take() {
+            Ok(Some(l)) => Some(l),
+            Ok(None) => {
+                println!("BUSY: another --retitle is running; nothing done");
+                return 11;
+            }
+            // not BUSY: a timer would retry for ever and the real cause would stay hidden
+            Err(e) => {
+                println!("FAILED: the retitle lock could not be made ({e}); nothing done");
+                return 1;
+            }
+        }
     };
     let ledger = match Ledger::open() {
         Ok(l) => l,
@@ -1505,6 +1519,11 @@ mod tests {
     fn s() -> Settings {
         let cfg: Config = "[retitle]\nstrip = [\"^Deep research:\\\\s*\"]\n".parse().unwrap_or_default();
         settings(&cfg).ok().flatten().unwrap_or_else(|| unreachable!())
+    }
+
+    #[test]
+    fn a_date_is_found_behind_a_year_range() {
+        assert_eq!(when(Path::new("/x/covid_2020-2021_review_2026-03-14.md"), "", None), (2026, 3));
     }
 
     #[test]
