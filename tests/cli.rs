@@ -2708,3 +2708,17 @@ fn an_index_file_in_capitals_still_stands_for_its_folder() {
     assert!(txts.contains(&"handbook.txt".to_string()), "{txts:?}");
     assert!(!txts.iter().any(|t| t.starts_with("handbook - ")), "{txts:?}");
 }
+
+#[test]
+fn retitle_stops_on_a_bad_exclude() {
+    let e = Env::new();
+    write(&e.lib.join("drafts/some_draft_notes.md"), "# Private Draft Notes Here");
+    e.append_cfg("[retitle]\nfolders = [\"drafts\"]\nmin_age = 0\n");
+    let cfg = read(&e.cfg);
+    // a top-level key must come before any table: put the bad exclude first
+    fs::write(&e.cfg, format!("exclude = \"drafts/*\"\n{cfg}")).unwrap();
+    let (code, out) = e.run(&["--retitle"]);
+    assert_eq!(code, 6, "{out}");
+    assert!(out.contains("CONFIG ERROR"), "{out}");
+    assert!(e.lib.join("drafts/some_draft_notes.md").exists(), "nothing renamed: {out}");
+}

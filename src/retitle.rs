@@ -1371,6 +1371,15 @@ pub(crate) fn main(cfg: &Config, cfg_path: &Path, library: &Path, dry: bool) -> 
             return 6;
         }
     };
+    // a bad `exclude` must stop the run: read as "nothing excluded" it would rename the very
+    // documents the user keeps out of the library
+    let exclude: Vec<Glob> = match library::str_list(cfg.get("exclude"), "exclude") {
+        Ok(v) => v.iter().map(|p| Glob::new(p)).collect(),
+        Err(e) => {
+            println!("CONFIG ERROR: {e}");
+            return 6;
+        }
+    };
     let lock = if dry {
         None
     } else {
@@ -1380,8 +1389,6 @@ pub(crate) fn main(cfg: &Config, cfg_path: &Path, library: &Path, dry: bool) -> 
         };
         Some(l)
     };
-    let exclude: Vec<Glob> =
-        library::str_list(cfg.get("exclude"), "exclude").unwrap_or_default().iter().map(|p| Glob::new(p)).collect();
     let ledger = match Ledger::open() {
         Ok(l) => l,
         Err(e) => {
