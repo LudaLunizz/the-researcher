@@ -444,7 +444,13 @@ fn retitle(args: &Args, cfg_path: &Path) -> i32 {
             return 6;
         }
     };
-    let env_lib = std::env::var("RESEARCHER_LIBRARY").ok().filter(|s| !s.is_empty());
+    let env_lib = match env_library() {
+        Ok(l) => l,
+        Err(e) => {
+            println!("CONFIG ERROR: {e}");
+            return 6;
+        }
+    };
     let lib = match args.library.clone().filter(|s| !s.is_empty()).or(env_lib) {
         Some(l) => Some(l),
         None => match library::cfg_str(&cfg, "library") {
@@ -494,7 +500,7 @@ fn research_prep(args: &Args, cfg_path: &Path, state_path: &Path, role: Role) ->
         util::Exit(6)
     };
     let cfg = library::load_config(cfg_path).map_err(cfg_err)?;
-    let env_lib = std::env::var("RESEARCHER_LIBRARY").ok().filter(|s| !s.is_empty());
+    let env_lib = env_library().map_err(cfg_err)?;
     let lib_setting = args.library.clone().filter(|s| !s.is_empty()).or(env_lib);
     let lib_setting = match lib_setting {
         Some(l) => Some(l),
@@ -526,7 +532,12 @@ fn research_prep(args: &Args, cfg_path: &Path, state_path: &Path, role: Role) ->
     // the second tab keeps its text copy where it always is; --out is for the first tab
     let out = if secondary { None } else { args.out.clone() };
     let store = match out {
-        Some(o) => util::user_path(&o.to_string_lossy()),
+        // `~` expanded on a name that is text; any other name is used as it is, so a folder whose
+        // name is not UTF-8 is not swapped for one with U+FFFD in it
+        Some(o) => match o.to_str() {
+            Some(t) => util::user_path(t),
+            None => util::abspath(&o),
+        },
         None => library::cfg_str(&cfg, "text_dir")
             .map_err(cfg_err)?
             .filter(|s| !s.is_empty())
@@ -1111,7 +1122,7 @@ fn load_profile(args: &Args, name: &str, cfg_path: &Path, state_path: &Path) -> 
     };
     let sessions_on = sessions::settings(&cfg).is_some();
     let has_library = args.library.is_some()
-        || std::env::var("RESEARCHER_LIBRARY").is_ok_and(|l| !l.is_empty())
+        || std::env::var_os("RESEARCHER_LIBRARY").is_some_and(|l| !l.is_empty())
         || library::cfg_str(&cfg, "library").ok().flatten().is_some_and(|l| !l.is_empty());
 
     // tabs in bar order: Code | Chats | Research; picks come back the same way
@@ -1360,5 +1371,18 @@ mod tests {
         assert_eq!(exit_code(0xC000_0005_u32 as i32), ExitCode::from(1));
         assert_eq!(exit_code(-1), ExitCode::from(1));
         assert_eq!(exit_code(256), ExitCode::from(1));
+    }
+}
+
+/// `RESEARCHER_LIBRARY`, when set. A value that is not UTF-8 is an error, not "not set": read as
+/// unset, the config's library would load instead without a word.
+fn env_library() -> Result<Option<String>, ConfigError> {
+    match std::env::var("RESEARCHER_LIBRARY") {
+        Ok(s) => Ok(Some(s).filter(|s| !s.is_empty())),
+        Err(std::env::VarError::NotPresent) => Ok(None),
+        Err(std::env::VarError::NotUnicode(_)) => Err(ConfigError(
+            "RESEARCHER_LIBRARY is not valid UTF-8; give the folder with --library or as `library` in the config"
+                .to_string(),
+        )),
     }
 }
