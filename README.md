@@ -215,7 +215,7 @@ By hand: check the file with `Get-FileHash researcher-*-x86_64-windows.exe` agai
 Good to know:
 - The `.exe` is not code-signed yet, so Windows SmartScreen may warn the first time ("More info", "Run anyway"). The checksum is how you know it is the released file.
 - It needs nothing else: no Visual C++ Redistributable, no poppler (PDFs use the built-in reader unless `pdftotext` is on your PATH), no Python.
-- Earlier chats (`/load-context`, `[sessions]`) are read from `%USERPROFILE%\.claude\projects`, like on Linux. `--resume` prints `cd 'FOLDER'; claude --resume ID`, which works in PowerShell and Git Bash. opencode installed with npm (`opencode.cmd`) is found on the PATH.
+- Earlier chats (`/load-context`, `[sessions]`) are read from `%USERPROFILE%\.claude\projects`, like on Linux. `--resume` prints `cd 'FOLDER'; claude --resume ID` for PowerShell (quotes in the folder name, straight or curly, are doubled); Git Bash runs it too when the folder name has no quotes. opencode installed with npm (`opencode.cmd`) is found on the PATH.
 - Build it yourself: `cargo build --locked --release` with the MSVC toolchain (Visual Studio Build Tools).
 
 ### In opencode
