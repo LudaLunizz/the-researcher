@@ -364,15 +364,28 @@ pub(crate) fn shell_quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', "'\"'\"'"))
 }
 
+/// `s` as a PowerShell single-quoted string. PowerShell takes the curly quotes ‘ ’ ‚ ‛ for single
+/// quotes too, so a folder named `Sam’s notes` would end the string early: each quote of any of
+/// these kinds is doubled, which PowerShell reads back as that one character.
+pub(crate) fn ps_quote(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() + 2);
+    out.push('\'');
+    for c in s.chars() {
+        if matches!(c, '\'' | '\u{2018}' | '\u{2019}' | '\u{201a}' | '\u{201b}') {
+            out.push(c);
+        }
+        out.push(c);
+    }
+    out.push('\'');
+    out
+}
+
 /// The line that goes to a folder and runs a command there: `cd DIR && CMD` for a Unix shell;
-/// on Windows `cd 'DIR'; CMD`, which works in PowerShell (5.1 has no `&&`) and in Git Bash.
+/// on Windows `cd 'DIR'; CMD` for PowerShell (5.1 has no `&&`), which Git Bash also runs as long
+/// as the folder name has no quotes.
 pub(crate) fn cd_then(dir: &Path, cmd: &str) -> String {
     let dir = dir.to_string_lossy();
-    if cfg!(windows) {
-        format!("cd '{}'; {cmd}", dir.replace('\'', "''"))
-    } else {
-        format!("cd {} && {cmd}", shell_quote(&dir))
-    }
+    if cfg!(windows) { format!("cd {}; {cmd}", ps_quote(&dir)) } else { format!("cd {} && {cmd}", shell_quote(&dir)) }
 }
 
 /// The program to start for `cmd`. On Windows a bare name is looked up on PATH with the PATHEXT
@@ -445,6 +458,16 @@ mod tests {
         } else {
             assert_eq!(cd_then(Path::new("/my dir"), "claude"), "cd '/my dir' && claude");
         }
+    }
+
+    #[test]
+    fn ps_quote_doubles_every_kind_of_single_quote() {
+        assert_eq!(ps_quote(r"C:\plain"), r"'C:\plain'");
+        assert_eq!(ps_quote("it's"), "'it''s'");
+        // PowerShell ends a '...' string at ‘ ’ ‚ ‛ too
+        assert_eq!(ps_quote("Sam\u{2019}s notes"), "'Sam\u{2019}\u{2019}s notes'");
+        assert_eq!(ps_quote("\u{2018}a\u{201a}b\u{201b}"), "'\u{2018}\u{2018}a\u{201a}\u{201a}b\u{201b}\u{201b}'");
+        assert_eq!(ps_quote("say \"hi\" $x"), "'say \"hi\" $x'"); // nothing else is special in '...'
     }
 
     #[test]
