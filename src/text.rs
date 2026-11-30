@@ -768,7 +768,11 @@ impl Texts {
                 Ok(rt) => rt,
                 Err(e) => {
                     let why = e.to_string();
-                    self.remember_failure(d, &why, &st);
+                    // a read that failed (no permission now, a file another program holds) may
+                    // work next time: only what the converters said about the file is remembered
+                    if !matches!(e, ConvertError::Io(_)) {
+                        self.remember_failure(d, &why, &st);
+                    }
                     self.errors.insert(d.to_string(), why);
                     return false;
                 }
