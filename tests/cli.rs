@@ -2679,3 +2679,13 @@ fn a_read_that_failed_once_is_tried_again() {
     assert_eq!(code, 0, "{out}");
     assert!(out.contains("total: 1 docs"), "{out}");
 }
+
+#[test]
+fn a_page_with_no_text_is_unreadable_not_loaded_empty() {
+    let e = Env::new();
+    write(&e.lib.join("rust/pictures.html"), "<html><body><img src=\"a.png\"></body></html>");
+    e.append_cfg("[sets.pics]\ndocs = [\"rust/pictures\"]\n");
+    let (code, out) = e.run(&["--no-popup", "pics"]);
+    assert_eq!(code, 6, "{out}");
+    assert!(out.contains("UNREADABLE") && out.contains("no text found"), "{out}");
+}
