@@ -2854,3 +2854,45 @@ fn init_stores_a_relative_folder_as_a_full_path() {
     let lib = PathBuf::from(cfg["library"].as_str().unwrap());
     assert!(lib.is_absolute() && lib.ends_with("research"), "{lib:?}");
 }
+
+#[cfg(unix)]
+#[test]
+fn retitle_brings_in_two_inbox_files_whose_names_are_not_utf8() {
+    use std::os::unix::ffi::OsStrExt;
+    let e = Env::new();
+    let inbox = e.tmp.join("in");
+    fs::create_dir_all(&inbox).unwrap();
+    // windows-1252 names that differ only in the bad byte
+    fs::write(
+        inbox.join(std::ffi::OsStr::from_bytes(b"caf\xe8.html")),
+        "<html><title>Alpha study of the notes</title><body>one</body>",
+    )
+    .unwrap();
+    fs::write(
+        inbox.join(std::ffi::OsStr::from_bytes(b"caf\xe9.html")),
+        "<html><title>Bravo study of the notes</title><body>two</body>",
+    )
+    .unwrap();
+    e.append_cfg(&format!(
+        "[retitle]\nmin_age = 0\n[[retitle.inbox]]\nfiles = {}\nto = \"Research\"\narchive = {}\n",
+        toml_path(&inbox.join("*.html")),
+        toml_path(&e.tmp.join("arch")),
+    ));
+    let (code, out) = e.run(&["--retitle"]);
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(names_in(&e.lib.join("Research")).len(), 2, "{out}");
+    let (_, out) = e.run(&["--retitle"]);
+    assert!(!out.contains("IMPORTED"), "{out}");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_named_pipe_called_index_does_not_hang_the_library_scan() {
+    let e = Env::new();
+    let pipe = e.lib.join("pipes/index.html");
+    fs::create_dir_all(pipe.parent().unwrap()).unwrap();
+    assert!(Command::new("mkfifo").arg(&pipe).status().unwrap().success());
+    write(&e.lib.join("pipes/notes.md"), "# real notes");
+    let (code, out) = e.run(&["--list"]);
+    assert_eq!(code, 0, "{out}");
+}
