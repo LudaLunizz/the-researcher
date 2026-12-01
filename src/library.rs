@@ -185,7 +185,12 @@ pub(crate) fn scan(library: &Path, exclude: &[String]) -> BTreeMap<String, PathB
                 files.push((name, path));
             }
         }
-        let index = DOC_EXTS.iter().find_map(|e| files.iter().find(|(n, _)| n.to_lowercase() == format!("index{e}")));
+        // a regular file: a named pipe called index.html would hang the read
+        let index = DOC_EXTS.iter().find_map(|e| {
+            files
+                .iter()
+                .find(|(n, p)| n.to_lowercase() == format!("index{e}") && fs::metadata(p).is_ok_and(|m| m.is_file()))
+        });
         if let Some((index, path)) = index.filter(|_| !rel.is_empty()) {
             let ext = util::split_ext(index).1.to_lowercase();
             offer(rel.clone(), path.clone(), &ext);

@@ -496,6 +496,38 @@ struct Ledger {
     data: serde_json::Map<String, Value>,
 }
 
+/// The ledger's key of a file: its path. A name that is not UTF-8 is kept exactly (a NUL in front,
+/// bad bytes as `%XX`, `%` as `%25`), so two names that differ only there stay two files; a
+/// lossy key made both the same and the second was never brought in.
+fn ledger_key(p: &Path) -> String {
+    if let Some(s) = p.to_str() {
+        return s.to_string();
+    }
+    #[cfg(unix)]
+    {
+        use std::fmt::Write;
+        use std::os::unix::ffi::OsStrExt;
+        let mut out = String::from("\0");
+        for chunk in p.as_os_str().as_bytes().utf8_chunks() {
+            for c in chunk.valid().chars() {
+                if c == '%' {
+                    out.push_str("%25");
+                } else {
+                    out.push(c);
+                }
+            }
+            for b in chunk.invalid() {
+                let _ = write!(out, "%{b:02X}");
+            }
+        }
+        out
+    }
+    #[cfg(not(unix))]
+    {
+        p.to_string_lossy().into_owned()
+    }
+}
+
 impl Ledger {
     fn open() -> Result<Ledger, String> {
         let path = util::join(&usage::data_home(), "retitle.json");
@@ -525,13 +557,13 @@ impl Ledger {
     }
 
     fn done(&self, src: &Path) -> bool {
-        self.data.get("done").and_then(|d| d.get(src.to_string_lossy().as_ref())).is_some()
+        self.data.get("done").and_then(|d| d.get(ledger_key(src).as_str())).is_some()
     }
 
     fn unclear(&self, src: &Path) -> bool {
         self.data
             .get("done")
-            .and_then(|d| d.get(src.to_string_lossy().as_ref()))
+            .and_then(|d| d.get(ledger_key(src).as_str()))
             .and_then(|r| r.get("to"))
             .and_then(Value::as_str)
             == Some(UNCLEAR_MARK)
@@ -539,15 +571,18 @@ impl Ledger {
 
     fn mark_done(&mut self, src: &Path, to: &str) {
         let rec = json!({"to": to, "when": jiff::Timestamp::now().to_string()});
-        self.section("done").insert(src.to_string_lossy().into_owned(), rec);
+        self.section("done").insert(ledger_key(src), rec);
     }
 
     /// An inbox file moved to the archive is gone from its path: a new file there later is new.
     fn forget_under(&mut self, unit: &Path) {
-        let key = unit.to_string_lossy().into_owned();
+        let key = ledger_key(unit);
+        let key = key.strip_prefix('\0').unwrap_or(&key).to_string();
         let sep = std::path::MAIN_SEPARATOR;
         self.section("done").retain(|k, _| {
-            k != &key && !k.strip_prefix(&key).is_some_and(|r| r.starts_with(sep) || r.starts_with('/'))
+            // a non-UTF-8 key carries a NUL in front: the path part compares like any other
+            let k = k.strip_prefix('\0').unwrap_or(k);
+            k != key && !k.strip_prefix(&key).is_some_and(|r| r.starts_with(sep) || r.starts_with('/'))
         });
     }
 
@@ -1008,8 +1043,7 @@ impl Run<'_> {
             files.push(util::tilde(&pdf));
         }
         self.rep.lines.push(line);
-        let rec =
-            json!({"when": jiff::Timestamp::now().to_string(), "kind": "import", "from": src, "to": files, "id": id});
+        let rec = json!({"when": jiff::Timestamp::now().to_string(), "kind": "import", "from": src.to_string_lossy(), "to": files, "id": id});
         log_line(&rec);
         self.rep.changes.push(rec);
         Ok(Some(id))
@@ -1029,7 +1063,7 @@ impl Run<'_> {
             Ok(()) => {
                 self.ledger.forget_under(unit);
                 self.save_ledger();
-                let rec = json!({"when": jiff::Timestamp::now().to_string(), "kind": "archive", "from": unit, "to": dest, "id": id});
+                let rec = json!({"when": jiff::Timestamp::now().to_string(), "kind": "archive", "from": unit.to_string_lossy(), "to": dest.to_string_lossy(), "id": id});
                 log_line(&rec);
                 self.rep.changes.push(rec);
             }
