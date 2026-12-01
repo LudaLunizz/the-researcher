@@ -57,17 +57,26 @@ pub(super) fn oc_run(cmd: &str, args: &[&str]) -> Result<Vec<u8>, OpencodeError>
         .stderr(Stdio::null())
         .spawn()
         .map_err(|source| OpencodeError::Start { cmd: cmd.to_string(), source })?;
-    // read the output on its own thread, so a full pipe never blocks the wait below
-    // (and hand it over by channel: a helper opencode left running keeps the pipe open after
-    // opencode itself is gone, and waiting for the end of the pipe would wait for that helper)
+    // read the output on its own thread, so a full pipe never blocks the wait below. It fills a
+    // shared buffer and says when the pipe is at its end: a helper opencode left running keeps
+    // the pipe open after opencode itself is gone, and waiting for that end would wait for it
     let mut stdout = child.stdout.take();
+    let buf = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
     let (tx, rx) = std::sync::mpsc::channel();
+    let shared = std::sync::Arc::clone(&buf);
     std::thread::spawn(move || {
-        let mut buf = Vec::new();
+        let mut chunk = [0u8; 8192];
         if let Some(o) = stdout.as_mut() {
-            let _ = std::io::Read::read_to_end(o, &mut buf);
+            while let Ok(n) = std::io::Read::read(o, &mut chunk) {
+                if n == 0 {
+                    break;
+                }
+                if let Ok(mut b) = shared.lock() {
+                    b.extend_from_slice(&chunk[..n]);
+                }
+            }
         }
-        let _ = tx.send(buf);
+        let _ = tx.send(());
     });
     let (start, limit) = (Instant::now(), oc_timeout());
     let status = loop {
@@ -86,18 +95,20 @@ pub(super) fn oc_run(cmd: &str, args: &[&str]) -> Result<Vec<u8>, OpencodeError>
             Err(_) => break None,
         }
     };
-    // what is left of the time limit (at least a moment: the output may still be on its way)
-    let rest = limit.saturating_sub(start.elapsed()).max(Duration::from_secs(1));
-    let Ok(out) = rx.recv_timeout(rest) else {
-        kill_group(&mut child);
-        return Err(OpencodeError::Timeout { cmd: cmd.to_string(), args: args.join(" "), secs: limit.as_secs() });
-    };
-    if status.is_some_and(|s| s.success()) {
-        Ok(out)
-    } else {
-        Err(OpencodeError::Failed { cmd: cmd.to_string(), args: args.join(" ") })
+    if !status.is_some_and(|s| s.success()) {
+        return Err(OpencodeError::Failed { cmd: cmd.to_string(), args: args.join(" ") });
     }
+    // opencode is gone, so all it wrote is in the pipe: a moment for the reader to catch up. A
+    // helper still holding the pipe is stopped, and what was read is the answer, not a timeout.
+    if rx.recv_timeout(OUTPUT_GRACE).is_err() {
+        kill_group(&mut child);
+    }
+    let out = buf.lock().map(|mut b| std::mem::take(&mut *b)).unwrap_or_default();
+    Ok(out)
 }
+
+/// How long the output of an opencode that has exited is waited for.
+const OUTPUT_GRACE: Duration = Duration::from_secs(2);
 
 /// Stop a child and, on Unix, everything in its process group (it was started as the leader).
 fn kill_group(child: &mut std::process::Child) {

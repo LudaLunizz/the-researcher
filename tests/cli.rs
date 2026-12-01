@@ -2011,6 +2011,21 @@ fn a_helper_opencode_leaves_running_does_not_hold_the_load() {
 
 #[cfg(unix)]
 #[test]
+fn an_opencode_that_answered_is_not_a_timeout_because_a_helper_holds_the_pipe() {
+    let (s, fake) = opencode_env(true, [3600, 7200]);
+    fake_opencode(
+        &fake,
+        "( sleep 30 ) &\ncase \"$1\" in\n  session) cat \"$d/list.json\" ;;\n  export) cat \"$d/export-$2.json\" ;;\nesac\n",
+    );
+    // a long limit: the answer is used after a moment, not after the whole limit
+    let t = Instant::now();
+    let (_, out) = s.e.run_with(&["--sessions"], &[("RESEARCHER_OPENCODE_TIMEOUT", "25")]);
+    assert!(t.elapsed() < Duration::from_secs(12), "took {:?}: {out}", t.elapsed());
+    assert!(out.contains(OC1) && !out.contains("PARTIAL"), "{out}");
+}
+
+#[cfg(unix)]
+#[test]
 fn hung_exports_stop_the_rest_and_say_so() {
     let (s, fake) = opencode_env(true, [3600, 7200]);
     let t = now_ms();
