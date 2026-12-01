@@ -118,7 +118,7 @@ fn clean_marks(prose: &str) -> String {
     prose.chars().filter(|c| *c != SPAN_OPEN && *c != SPAN_SHUT).collect()
 }
 
-/// Where the `<!--` at `at` ends, by CommonMark's rules: a comment that starts its line (an HTML
+/// Where the `<!--` at `at` ends, by `CommonMark`'s rules: a comment that starts its line (an HTML
 /// block) runs to its `-->`, over blank lines, or to the end; one inside a paragraph ends with
 /// its paragraph, so without a `-->` before the next blank line it is plain text.
 enum Comment {
@@ -415,14 +415,7 @@ pub(crate) fn squeeze(text: &str, kind: Kind) -> String {
     let mut fenced: Option<(char, usize)> = None;
     for ln in text.split('\n') {
         let mut ln = py_rstrip(ln).to_string();
-        if kind != Kind::Plain {
-            // layout whitespace means nothing here; markdown/text may use it
-            let s = WIDE_GAP.replace_all(py_strip(&ln), " | ").into_owned();
-            ln = SPACE_RUN.replace_all(&s, " ").into_owned();
-            if RULE.is_match(&ln) {
-                ln.clear();
-            }
-        } else {
+        if kind == Kind::Plain {
             // a `-----` line inside a fenced code block is code (a docstring underline), and a
             // `~~~~~` fence line is a fence, not a rule
             let fence_line = fence(&ln);
@@ -439,6 +432,13 @@ pub(crate) fn squeeze(text: &str, kind: Kind) -> String {
                 (None, None) => false,
             };
             if !in_code && plain_rule(py_strip(&ln)) {
+                ln.clear();
+            }
+        } else {
+            // layout whitespace means nothing here; markdown/text may use it
+            let s = WIDE_GAP.replace_all(py_strip(&ln), " | ").into_owned();
+            ln = SPACE_RUN.replace_all(&s, " ").into_owned();
+            if RULE.is_match(&ln) {
                 ln.clear();
             }
         }
