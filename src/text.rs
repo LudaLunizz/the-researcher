@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 //! Document → plain text, the token squeeze, and the persistent text copy of the library.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -14,7 +14,7 @@ use serde_json::{Map, Value, json};
 use crate::util::{self, chars, py_rstrip, py_splitlines, py_strip};
 
 /// Bump when `html_text`, `drop_comments`, `free_store_name`, `convert` or `squeeze` changes: every stored copy is made again.
-pub(crate) const TEXT_VERSION: i64 = 8;
+pub(crate) const TEXT_VERSION: i64 = 9;
 
 fn re(p: &str) -> Regex {
     util::regex(p)
@@ -29,9 +29,6 @@ static HIDDEN: LazyLock<Regex> = LazyLock::new(|| {
         r"(?is)<!--(?:>|->|.*?(?:-->|\z))|<script(?:[\s/>]|\z).*?</script\s*>|<style(?:[\s/>]|\z).*?</style\s*>|<svg(?:[\s/>]|\z).*?</svg\s*>|<template(?:[\s/>]|\z).*?</template\s*>",
     )
 });
-// Markdown: closed comments, and an unclosed one only when it starts a line (CommonMark HTML
-// block); a `<!--` inside inline code must not swallow the rest of the file.
-static MD_COMMENT: LazyLock<Regex> = LazyLock::new(|| re(r"(?ms)<!--(?:>|->|.*?-->)|^<!--.*"));
 // closing block tags, and the opening ones whose end tag HTML lets you leave out (`<li>a<li>b`)
 // A `>` inside a quoted attribute value (`onclick="a>b"`, `alt="1 > 0"`) does not end the tag.
 // `PRE_SPACE` is allowed in `<br />`: the spaces of a `<pre>` block are set aside before this runs.
@@ -121,11 +118,68 @@ fn clean_marks(prose: &str) -> String {
     prose.chars().filter(|c| *c != SPAN_OPEN && *c != SPAN_SHUT).collect()
 }
 
+/// Where the `<!--` at `at` ends, by CommonMark's rules: a comment that starts its line (an HTML
+/// block) runs to its `-->`, over blank lines, or to the end; one inside a paragraph ends with
+/// its paragraph, so without a `-->` before the next blank line it is plain text.
+enum Comment {
+    /// The comment ends here (the index after its `-->`).
+    Closed(usize),
+    /// Unclosed, and it starts its line: it runs to the end of the text.
+    Open,
+    /// Unclosed inside a paragraph: not a comment.
+    Text,
+}
+
+fn comment_at(raw: &[u8], at: usize) -> Comment {
+    let body = at + 4;
+    // `<!-->` and `<!--->` are complete (empty) comments
+    if raw[body..].starts_with(b">") {
+        return Comment::Closed(body + 1);
+    }
+    if raw[body..].starts_with(b"->") {
+        return Comment::Closed(body + 2);
+    }
+    let line_start = at == 0 || raw[at - 1] == b'\n';
+    let mut j = body;
+    while j < raw.len() {
+        if raw[j..].starts_with(b"-->") {
+            return Comment::Closed(j + 3);
+        }
+        if !line_start && raw[j..].starts_with(b"\n\n") {
+            return Comment::Text;
+        }
+        j += 1;
+    }
+    if line_start { Comment::Open } else { Comment::Text }
+}
+
 /// The comment pass over Markdown prose, with its code spans set aside first.
 fn prose_comments(prose: &str) -> String {
     let prose = clean_marks(prose);
     let (masked, spans, _) = mask_spans(&prose);
-    let mut done = MD_COMMENT.replace_all(&masked, " ").into_owned();
+    let raw = masked.as_bytes();
+    let mut done = String::with_capacity(masked.len());
+    let (mut i, mut last) = (0, 0);
+    while i < raw.len() {
+        if raw[i..].starts_with(b"<!--") {
+            match comment_at(raw, i) {
+                Comment::Closed(end) => {
+                    done.push_str(&masked[last..i]);
+                    done.push(' ');
+                    (i, last) = (end, end);
+                }
+                Comment::Open => {
+                    done.push_str(&masked[last..i]);
+                    done.push(' ');
+                    (i, last) = (raw.len(), raw.len());
+                }
+                Comment::Text => i += 4,
+            }
+        } else {
+            i += 1;
+        }
+    }
+    done.push_str(&masked[last..]);
     for (k, s) in spans.iter().enumerate() {
         done = done.replacen(&format!("{SPAN_OPEN}{k}{SPAN_SHUT}"), s, 1);
     }
@@ -133,7 +187,7 @@ fn prose_comments(prose: &str) -> String {
 }
 
 /// `prose` with each code span replaced by a numbered mark; the spans, and whether the prose
-/// ends inside an unclosed `<!--`.
+/// ends inside an unclosed `<!--` that starts a line.
 fn mask_spans(prose: &str) -> (String, Vec<&str>, bool) {
     let raw = prose.as_bytes();
     let ticks = |at: usize| raw[at..].iter().take_while(|x| **x == b'`').count();
@@ -141,16 +195,15 @@ fn mask_spans(prose: &str) -> (String, Vec<&str>, bool) {
     let mut masked = String::with_capacity(prose.len());
     let (mut i, mut last, mut in_comment) = (0, 0, false);
     while i < raw.len() {
-        if in_comment {
-            if raw[i..].starts_with(b"-->") {
-                in_comment = false;
-                i += 3;
-            } else {
-                i += 1;
+        if raw[i..].starts_with(b"<!--") {
+            match comment_at(raw, i) {
+                Comment::Closed(end) => i = end,
+                Comment::Open => {
+                    in_comment = true;
+                    break;
+                }
+                Comment::Text => i += 4,
             }
-        } else if raw[i..].starts_with(b"<!--") {
-            in_comment = true;
-            i += 4;
         } else if raw[i] == b'`' {
             let n = ticks(i);
             // the closer: a run of exactly as many backticks, before the paragraph ends
@@ -209,8 +262,15 @@ fn html_marked(raw: &str) -> String {
     // before the tag step: a `>` inside a comment must not end it early
     let t = HIDDEN.replace_all(&raw, " ");
     let t = PRE.replace_all(&t, |c: &regex::Captures| {
-        let body =
-            c[2].replace('\t', "    ").replace(' ', &PRE_SPACE.to_string()).replace("&nbsp;", &PRE_SPACE.to_string());
+        // a tab or a no-break space written as an entity is indentation too
+        let mut body = c[2].to_string();
+        for tab in ["&#9;", "&#x9;", "&#X9;", "&Tab;"] {
+            body = body.replace(tab, "    ");
+        }
+        let mut body = body.replace('\t', "    ").replace(' ', &PRE_SPACE.to_string());
+        for nbsp in ["&nbsp;", "&#160;", "&#xa0;", "&#xA0;", "&#XA0;", "&#Xa0;"] {
+            body = body.replace(nbsp, &PRE_SPACE.to_string());
+        }
         format!("{}{body}{}", &c[1], &c[3])
     });
     let t: String = t.chars().filter(|c| *c != SOFT).collect();
@@ -289,6 +349,8 @@ fn drop_page_furniture(pages: Vec<Vec<&str>>) -> Vec<Vec<&str>> {
         }
     }
     let run: Vec<i64> = offsets.into_iter().filter(|(_, c)| *c >= need).map(|(o, _)| o).collect();
+    // a repeated table header row is kept the first time: only its repeats are furniture
+    let mut shown: HashSet<String> = HashSet::new();
     pages
         .into_iter()
         .zip(cands)
@@ -299,11 +361,19 @@ fn drop_page_furniture(pages: Vec<Vec<&str>>) -> Vec<Vec<&str>> {
                 .enumerate()
                 .filter(|(i, ln)| {
                     let k = py_strip(ln);
-                    let numbered = number(k).is_some_and(|n| run.contains(&(n - p as i64)));
-                    let furniture = cand.contains(i)
-                        && !k.is_empty()
-                        && (numbered || seen.get(&furniture_key(k)).copied().unwrap_or(0) >= need);
-                    !furniture
+                    if !cand.contains(i) || k.is_empty() {
+                        return true;
+                    }
+                    if number(k).is_some_and(|n| run.contains(&(n - p as i64))) {
+                        return false;
+                    }
+                    let key = furniture_key(k);
+                    if seen.get(&key).copied().unwrap_or(0) < need {
+                        return true;
+                    }
+                    // a header row (columns apart by wide gaps) is content the first time; a
+                    // running title or "Page 3" line goes every time
+                    WIDE_GAP.is_match(k) && !PAGE_WORD.is_match(k) && shown.insert(key)
                 })
                 .map(|(_, ln)| ln)
                 .collect()
@@ -342,6 +412,7 @@ pub(crate) fn squeeze(text: &str, kind: Kind) -> String {
     };
     let mut out: Vec<String> = Vec::new();
     let mut blank = true;
+    let mut fenced: Option<(char, usize)> = None;
     for ln in text.split('\n') {
         let mut ln = py_rstrip(ln).to_string();
         if kind != Kind::Plain {
@@ -351,8 +422,25 @@ pub(crate) fn squeeze(text: &str, kind: Kind) -> String {
             if RULE.is_match(&ln) {
                 ln.clear();
             }
-        } else if plain_rule(py_strip(&ln)) {
-            ln.clear();
+        } else {
+            // a `-----` line inside a fenced code block is code (a docstring underline), and a
+            // `~~~~~` fence line is a fence, not a rule
+            let fence_line = fence(&ln);
+            let in_code = match (fenced, fence_line) {
+                (Some((c, n)), Some((fc, len))) if fc == c && len >= n && py_strip(&ln).chars().all(|x| x == c) => {
+                    fenced = None;
+                    true
+                }
+                (Some(_), _) => true,
+                (None, Some(f)) => {
+                    fenced = Some(f);
+                    true
+                }
+                (None, None) => false,
+            };
+            if !in_code && plain_rule(py_strip(&ln)) {
+                ln.clear();
+            }
         }
         if py_strip(&ln).is_empty() {
             if !blank {
@@ -1071,6 +1159,45 @@ mod tests {
         let t = pre_spaces(&squeeze(&html_marked(html), Kind::Html));
         assert_eq!(t.matches("print(\"retry\")").count(), 2, "{t}");
         assert_eq!(t.matches("- Same").count(), 2, "{t}");
+    }
+
+    #[test]
+    fn an_inline_comment_ends_with_its_paragraph() {
+        // CommonMark: not closed before the blank line = plain text, the fence is a fence
+        assert_eq!(
+            drop_comments("Write <!-- here\n\n```\ncode\n```\nAfter\n<!-- c -->\nEnd\n"),
+            "Write <!-- here\n\n```\ncode\n```\nAfter\n \nEnd\n"
+        );
+        assert_eq!(
+            drop_comments("Inline <!-- mention\n```html\n<!-- example\n```\nRest of doc\n"),
+            "Inline <!-- mention\n```html\n<!-- example\n```\nRest of doc\n"
+        );
+        // one that starts its line is an HTML block: it runs over blank lines to its end
+        assert_eq!(drop_comments("a\n<!-- note\n\nstill hidden -->\nb\n"), "a\n \nb\n");
+        // a comment over two lines of one paragraph is a comment
+        assert_eq!(drop_comments("x <!-- two\nlines --> y"), "x   y");
+    }
+
+    #[test]
+    fn a_pdf_keeps_the_first_copy_of_a_repeated_table_header() {
+        let pages: Vec<String> =
+            (1..=5).map(|i| format!("Name   Value   Unit\nrow{i}   {i}   kg\nmore {i}\n")).collect();
+        let out = squeeze(&pages.join("\x0c"), Kind::Pdf);
+        assert_eq!(out.matches("Name | Value | Unit").count(), 1, "{out}");
+        assert!(out.starts_with("Name | Value | Unit"), "{out}");
+    }
+
+    #[test]
+    fn spaces_and_tabs_written_as_entities_in_pre_are_indentation() {
+        let t = html_text("<pre>a\n&#160;&#160;b\n&#9;c</pre>");
+        assert_eq!(t, "a\n  b\n    c");
+    }
+
+    #[test]
+    fn a_rule_inside_fenced_code_is_code() {
+        let raw = "```\nTitle\n-----\n```\n~~~~~\ncode\n~~~~~\n";
+        assert_eq!(squeeze(raw, Kind::Plain), raw.trim());
+        assert_eq!(squeeze("x\n-----\ny", Kind::Plain), "x\n\ny");
     }
 
     #[test]
