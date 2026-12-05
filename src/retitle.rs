@@ -226,7 +226,7 @@ fn inside_library(dir: &str, what: &str) -> Result<String, library::ConfigError>
 fn inbox_of(v: &toml::Value) -> Result<Inbox, library::ConfigError> {
     let toml::Value::Table(t) = v else { return Err(err("[[retitle.inbox]] must be a table")) };
     let files = get_str(t, "files")?.ok_or_else(|| err("[[retitle.inbox]] needs `files`"))?;
-    let import = get_bool(t, "import", true)?;
+    let import = get_bool(t, "import", /* default = */ true)?;
     let archive = get_str(t, "archive")?.map(|a| util::user_path(&a));
     if !import && archive.is_none() {
         return Err(err(format!("[[retitle.inbox]] {files}: `import = false` needs an `archive` folder")));
@@ -236,7 +236,7 @@ fn inbox_of(v: &toml::Value) -> Result<Inbox, library::ConfigError> {
         files,
         to,
         archive,
-        archive_folder: get_bool(t, "archive_folder", false)?,
+        archive_folder: get_bool(t, "archive_folder", /* default = */ false)?,
         import,
         render: get_str(t, "render")?,
     })
@@ -291,14 +291,14 @@ fn find_title(path: &Path) -> Found {
     let mut title = String::new();
     if ext == ".html" || ext == ".htm" {
         // read as the text copies are (BOM, <meta charset>, windows-1252), not UTF-8 only
-        if let Ok(raw) = fs::read(path).map(|b| text::decode(&b, true)) {
+        if let Ok(raw) = fs::read(path).map(|b| text::decode(&b, /* html = */ true)) {
             let t = TITLE_RE.captures(&raw).map(|c| html_inner(&c[1])).unwrap_or_default();
             let h = H1_RE.captures(&raw).map(|c| html_inner(&c[2])).unwrap_or_default();
             // the longer of the two: a <title> is sometimes cut short, an <h1> sometimes a logo
             title = if h.chars().count() > t.chars().count() { h } else { t };
         }
     } else if ext == ".md"
-        && let Ok(raw) = fs::read(path).map(|b| text::decode(&b, false))
+        && let Ok(raw) = fs::read(path).map(|b| text::decode(&b, /* html = */ false))
     {
         let lines: Vec<&str> = raw.lines().collect();
         title = md_h1(lines.iter().copied())
@@ -1615,13 +1615,12 @@ mod tests {
 
     #[test]
     fn a_folder_moves_whole_by_copy() {
-        let d = std::env::temp_dir().join(format!("rs-copy-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&d);
+        let tmp = tempfile::tempdir().unwrap();
+        let d = tmp.path();
         fs::create_dir_all(d.join("a/sub")).unwrap();
         fs::write(d.join("a/sub/f.txt"), "x").unwrap();
         copy_all(&d.join("a"), &d.join("b")).unwrap();
         assert_eq!(fs::read_to_string(d.join("b/sub/f.txt")).unwrap(), "x");
-        let _ = fs::remove_dir_all(&d);
     }
 
     #[test]

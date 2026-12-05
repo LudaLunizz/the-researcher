@@ -19,7 +19,7 @@ use self::listing::{Edit, Row, SectionState, View, chip_shows, draw_rows, rows, 
 use self::tabs::{Slot, TabState};
 pub(crate) use self::types::{Loader, Look, Outcome, Pick, ProfileUi, Sizes, Tab, TabPick, TabSlot, valid_preset};
 pub(crate) use self::window::{POPUP_TIMEOUT, PopupError, deadline_secs, remaining};
-use self::window::{Shot, have_display, run, shot_taken};
+use self::window::{Shot, hand_back, have_display, run, shot_taken};
 
 #[cfg(test)]
 mod tab_tests {

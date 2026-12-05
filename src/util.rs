@@ -13,12 +13,12 @@ pub(crate) fn py_space(c: char) -> bool {
     c.is_whitespace() || ('\u{1c}'..='\u{1f}').contains(&c)
 }
 
-/// `str.strip()`.
+/// Trim both ends by Python's whitespace set (`py_space`), which Rust's `trim` does not match.
 pub(crate) fn py_strip(s: &str) -> &str {
     s.trim_matches(py_space)
 }
 
-/// `str.rstrip()`.
+/// Trim the end by Python's whitespace set (`py_space`), which Rust's `trim_end` does not match.
 pub(crate) fn py_rstrip(s: &str) -> &str {
     s.trim_end_matches(py_space)
 }
