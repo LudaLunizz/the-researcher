@@ -33,6 +33,7 @@ fn oc_timeout() -> Duration {
     std::env::var("RESEARCHER_OPENCODE_TIMEOUT")
         .ok()
         .and_then(|v| v.parse::<u64>().ok())
+        // lint-allow(result-to-default): a timeout that is not a number keeps the default of 60 seconds
         .map_or(Duration::from_secs(60), Duration::from_secs)
 }
 /// `opencode session list` gives only the 100 newest chats unless told otherwise.
@@ -318,7 +319,7 @@ fn prune_deleted(reg: &mut Map<String, Value>, list: &[Value], cache: &Path) {
     for sid in gone {
         let copy = cache.join(format!("{sid}.jsonl"));
         if map.get(&sid).and_then(|r| r.get("file")).and_then(Value::as_str).map(Path::new) == Some(copy.as_path()) {
-            let _ = fs::remove_file(&copy);
+            util::remove_noted(&copy);
         }
         map.remove(&sid);
     }

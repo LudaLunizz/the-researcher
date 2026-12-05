@@ -551,6 +551,7 @@ fn pdf_raw(path: &Path) -> Result<Vec<u8>, ConvertError> {
             Err(Capped::Failed(why)) => return Err(ConvertError::Pdftotext(why)),
         }
     }
+    // lint-allow(flattened-error): the error type is a message shown to the user as one line
     let exe = std::env::current_exe().map_err(|e| ConvertError::Builtin(e.to_string()))?;
     let mut cmd = Command::new(exe);
     cmd.arg("--pdf-text").arg(path);
@@ -578,6 +579,7 @@ fn run_capped(mut cmd: Command) -> Result<Vec<u8>, Capped> {
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         cmd.creation_flags(CREATE_NO_WINDOW); // no console window flashes up for each PDF
     }
+    // lint-allow(flattened-error): the error type is a message shown to the user as one line
     let mut child = cmd.spawn().map_err(|e| {
         if e.kind() == std::io::ErrorKind::NotFound { Capped::Missing } else { Capped::Failed(e.to_string()) }
     })?;
@@ -601,6 +603,7 @@ fn run_capped(mut cmd: Command) -> Result<Vec<u8>, Capped> {
         let mut buf = Vec::new();
         let _ = (&mut stderr).take(64 << 10).read_to_end(&mut buf);
         // the rest is read and thrown away: a reader that warns a lot must not die on a full pipe
+        // lint-allow(drop-call-result): the rest of stderr is read only to keep the pipe from filling; its content is not wanted
         let _ = std::io::copy(&mut stderr, &mut std::io::sink());
         buf
     });
@@ -756,6 +759,7 @@ impl Texts {
                 Value::Object(m) => Some(m),
                 _ => None,
             })
+            // lint-allow(result-to-default): an index that is not an object starts empty and is rebuilt on demand
             .unwrap_or_default();
         Texts {
             paths: paths.clone(),
@@ -773,6 +777,7 @@ impl Texts {
     fn fresh_record(&self, d: &str) -> Option<&Map<String, Value>> {
         let rec = self.index.get(d)?.as_object()?;
         let src = &self.paths[d];
+        // lint-allow(swallowed-error): a source that cannot be stat'ed has no fresh record, so it is converted again
         let st = fs::metadata(src).ok()?;
         let fresh = rec.get("v").and_then(Value::as_i64) == Some(TEXT_VERSION)
             && rec.get("src").and_then(Value::as_str) == Some(&*src.to_string_lossy())
@@ -789,6 +794,7 @@ impl Texts {
         }
         let src = &self.paths[d];
         let file = rec.get("file")?.as_str()?;
+        // lint-allow(swallowed-error): a stored text that cannot be read is converted again
         let body = fs::read_to_string(util::join(&self.store, file)).ok()?;
         let (head, text) = body.split_once("\n\n")?;
         if head != format!("SOURCE: {}", src.display()) {
@@ -825,7 +831,7 @@ impl Texts {
                 id != d && r.get("file").and_then(Value::as_str).is_some_and(|f| f.to_lowercase() == lower)
             });
             if !shared {
-                let _ = fs::remove_file(util::join(&self.store, &old));
+                util::remove_noted(util::join(&self.store, &old));
             }
         }
         self.index.insert(
@@ -958,7 +964,7 @@ impl Texts {
             .collect();
         for (d, file) in &gone {
             if safe_file(file) {
-                let _ = fs::remove_file(util::join(&self.store, file));
+                util::remove_noted(util::join(&self.store, file));
             }
             self.index.remove(d);
             self.cache.remove(d);

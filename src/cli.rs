@@ -181,6 +181,7 @@ fn first_use(cfg_path: &Path) -> i32 {
                 return 6;
             }
             println!("LIBRARY SET: {} (saved as `library` in {shown})", dir.display());
+            // lint-allow(drop-call-result): stdout is flushed before the child starts; a closed stdout has nowhere to report
             let _ = std::io::stdout().flush();
             let me = std::env::current_exe();
             let status = me.and_then(|exe| {
@@ -557,6 +558,7 @@ fn research_prep(args: &Args, cfg_path: &Path, state_path: &Path, role: Role) ->
     // still seen through a symlinked library
     let real = |p: &Path| {
         p.ancestors()
+            // lint-allow(swallowed-error): a library folder that cannot be resolved is just not a match for this path
             .find_map(|a| std::fs::canonicalize(a).ok().map(|r| r.join(p.strip_prefix(a).unwrap_or(p))))
             .unwrap_or_else(|| p.to_path_buf())
     };
@@ -690,6 +692,7 @@ fn research_tab(r: &mut Research, names_path: &Path, mode: Mode) -> popup::Tab {
             if r.texts.has(d) {
                 sizes.insert(d.clone(), r.texts.len(d));
             }
+            // lint-allow(swallowed-error): a source that cannot be stat'ed shows no modified time in the window
             if let Some(m) = r.paths.get(d).and_then(|p| std::fs::metadata(p).ok()) {
                 look.times.insert(d.clone(), util::mtime_secs(&m) as i64);
             }
@@ -908,6 +911,7 @@ fn load_both(args: &Args, cfg_path: &Path, state_path: &Path) -> i32 {
                     cfg_path: &cp,
                     ui_path: &ui,
                 };
+                // lint-allow(swallowed-error): a tab that fails to load is left out of the window; the load itself reports its error
                 let c = sessions::prep(&cfg, &a, Role::Secondary).ok()?;
                 let tab = sessions::tab(&c, &ui, Mode::Load);
                 *got.lock().ok()? = Some(c);
@@ -921,6 +925,7 @@ fn load_both(args: &Args, cfg_path: &Path, state_path: &Path) -> i32 {
             let got = Arc::clone(&later_research);
             let (a, cp, sp, np) = (args.clone(), cfg_path.to_path_buf(), state_path.to_path_buf(), names_path.clone());
             let load = move || {
+                // lint-allow(swallowed-error): a tab that fails to load is left out of the window; the load itself reports its error
                 let mut r = research_prep(&a, &cp, &sp, Role::Secondary).ok()?;
                 let tab = research_tab(&mut r, &np, Mode::Load);
                 *got.lock().ok()? = Some(r);
@@ -1049,6 +1054,7 @@ fn profile_research(args: &Args, cfg_path: &Path, state_path: &Path) -> Option<R
     a.sets = vec!["all".into()];
     (a.setup, a.list, a.sync, a.no_popup, a.out) = (false, false, false, true, None); // never the first-use window
     // as the command's own side, so `all` is the set (no first-use window: no_popup is on)
+    // lint-allow(swallowed-error): the command's own side that fails to prepare is left out of the window
     let mut r = research_prep(&a, cfg_path, state_path, Role::Primary).ok()?;
     for s in &mut r.secs {
         s.ticked.clear();
@@ -1148,6 +1154,7 @@ fn load_profile(args: &Args, name: &str, cfg_path: &Path, state_path: &Path) -> 
     let sessions_on = sessions::settings(&cfg).is_some();
     let has_library = args.library.is_some()
         || std::env::var_os("RESEARCHER_LIBRARY").is_some_and(|l| !l.is_empty())
+        // lint-allow(swallowed-error): an unreadable config counts as no library here; the load that follows reports it
         || library::cfg_str(&cfg, "library").ok().flatten().is_some_and(|l| !l.is_empty());
 
     // tabs in bar order: Code | Chats | Research; picks come back the same way
@@ -1209,6 +1216,7 @@ fn load_profile(args: &Args, name: &str, cfg_path: &Path, state_path: &Path) -> 
                     cfg_path: &cp,
                     ui_path: &ui,
                 };
+                // lint-allow(swallowed-error): a tab that fails to load is left out of the window; the load itself reports its error
                 let mut c = sessions::prep(&cfg, &a, Role::Secondary).ok()?;
                 for s in &mut c.secs {
                     s.ticked.clear();

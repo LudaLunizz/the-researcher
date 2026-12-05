@@ -47,6 +47,7 @@ fn save(path: &Path, marks: &BTreeMap<String, Mark>) -> std::io::Result<()> {
 /// When the lock file can not be made, `f` runs anyway (as before: one write still lands whole).
 fn locked<T>(path: &Path, f: impl FnOnce() -> T) -> T {
     let lock_path = util::with_suffix(path, ".lock");
+    // lint-allow(drop-call-result): the lock is best effort; without the folder the open below fails and the mark goes unlocked
     let _ = util::make_parent(&lock_path);
     let file = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(&lock_path);
     let held = file.as_ref().is_ok_and(|f| f.lock().is_ok());

@@ -95,6 +95,7 @@ fn sent_mark() -> usize {
 
 /// The number in a one-number state file; 0 when there is none.
 fn read_count(path: &Path) -> usize {
+    // lint-allow(result-to-default): a count file that is missing or not a number counts as zero
     fs::read_to_string(path).ok().and_then(|s| util::py_strip(&s).parse::<usize>().ok()).unwrap_or(0)
 }
 
@@ -188,6 +189,7 @@ pub(crate) fn send_due(cfg: &toml::Table) -> bool {
     if every(cfg) == Every::Change {
         return true;
     }
+    // lint-allow(swallowed-error): a missing or broken send time means a send is due
     let last = fs::read_to_string(last_send_file()).ok().and_then(|s| util::py_strip(&s).parse::<u64>().ok());
     match last {
         Some(t) => {
@@ -266,6 +268,7 @@ fn install_id() -> std::io::Result<String> {
         }
     }
     let mut bytes = [0u8; 8];
+    // lint-allow(flattened-error): the error type is a message shown to the user as one line
     getrandom::fill(&mut bytes).map_err(|e| std::io::Error::other(e.to_string()))?;
     let val = bytes.iter().fold(String::new(), |mut acc, b| {
         let _ = write!(acc, "{b:02x}");
@@ -276,7 +279,7 @@ fn install_id() -> std::io::Result<String> {
     let tmp = util::with_suffix(&path, &format!(".{}.tmp", std::process::id()));
     fs::write(&tmp, format!("{val}\n"))?;
     let made = fs::hard_link(&tmp, &path);
-    let _ = fs::remove_file(&tmp);
+    util::remove_noted(&tmp);
     match made {
         Ok(()) => Ok(val),
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => match fs::read_to_string(&path) {
@@ -370,6 +373,7 @@ fn tally(
         c.0 += 1;
         c.1 += n;
         *vs.entry(counted_as(&paths[d], before)).or_default() += n;
+        // lint-allow(result-to-default): a source that cannot be stat'ed counts zero bytes in the usage record
         src_bytes += fs::metadata(&paths[d]).map_or(0, |m| m.len());
     }
     (counts, vs, src_bytes)
@@ -412,6 +416,7 @@ fn continue_after_sent() {
     let sent = sent_mark();
     if sent > base() {
         // best effort: without it the new records are still logged, only numbered from 1
+        // lint-allow(drop-call-result): the number is best effort: without it new records are still logged, only numbered from 1
         let _ = util::write_atomic(&base_file(), format!("{sent}\n").as_bytes());
     }
 }
@@ -432,11 +437,13 @@ pub(crate) fn log(rec: &Value) {
 /// Records from the log (and the one rotated log before it); lines that are not this schema are
 /// skipped.
 pub(crate) fn read() -> Vec<Value> {
+    // lint-allow(result-to-default): a missing old log means there are no older records
     let mut text = fs::read_to_string(old_log_file()).unwrap_or_default();
     if !text.is_empty() && !text.ends_with('\n') {
         text.push('\n');
     }
     // the log may be gone while the rotated one is there: that one still counts
+    // lint-allow(result-to-default): a missing log means there are no records yet
     text.push_str(&fs::read_to_string(usage_file()).unwrap_or_default());
     text.lines().filter_map(|l| serde_json::from_str::<Value>(l).ok()).filter(known_version).collect()
 }
@@ -552,6 +559,7 @@ pub(crate) fn pending() -> Vec<Value> {
     }
     let mut out = Vec::new();
     for (i, line) in lines.iter().enumerate().skip(done) {
+        // lint-allow(swallowed-error): a line that is not a record is skipped, as the doc comment says
         let Ok(mut rec) = serde_json::from_str::<Value>(line) else { continue };
         if known_version(&rec) {
             rec["seq"] = json!(base + i + 1);
@@ -626,6 +634,7 @@ pub(crate) fn send(url: &str, recs: &[Value]) -> Result<Sent, SendError> {
             let body = payload(&left.iter().map(|v| (*v).clone()).collect::<Vec<_>>()).to_string();
             let (status, text) = post(url, &body)
                 .map_err(|e| SendError { done: std::mem::take(&mut done), cause: SendFailure::Network(e) })?;
+            // lint-allow(result-to-default): a reply that is not JSON counts as refused, handled by the status check below
             let reply: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
             if status == 200 && reply.get("ok") == Some(&Value::Bool(true)) {
                 done.taken += left.len();
@@ -676,6 +685,7 @@ pub(crate) fn send(url: &str, recs: &[Value]) -> Result<Sent, SendError> {
 /// Start `researcher --usage-send` on its own and return at once: a load never waits on the
 /// network, and the sender outlives the load (its own process group on Unix).
 pub(crate) fn send_in_background(cfg_path: &Path) {
+    // lint-allow(swallowed-error): without its own path the sender cannot start; the next load tries again
     let Ok(exe) = std::env::current_exe() else { return };
     let mut cmd = std::process::Command::new(exe);
     cmd.args(["--usage-send", "--config"])

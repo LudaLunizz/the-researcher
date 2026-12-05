@@ -31,9 +31,11 @@ pub(crate) fn scan(root: &Path, globs: &[String]) -> BTreeMap<String, File> {
     let mut out = BTreeMap::new();
     let mut stack = vec![(root.to_path_buf(), String::new())];
     while let Some((dir, rel)) = stack.pop() {
+        // lint-allow(swallowed-error): a folder that cannot be listed is skipped, the others are still scanned
         let Ok(entries) = fs::read_dir(&dir) else { continue };
         for e in entries.flatten() {
             let name = e.file_name().to_string_lossy().into_owned();
+            // lint-allow(swallowed-error): an entry whose type cannot be read is skipped, the others are still scanned
             let Ok(ft) = e.file_type() else { continue };
             if ft.is_symlink() {
                 continue;
@@ -50,6 +52,7 @@ pub(crate) fn scan(root: &Path, globs: &[String]) -> BTreeMap<String, File> {
             if name.starts_with('.') || !ft.is_file() {
                 continue; // a pipe or socket would block the read in is_text
             }
+            // lint-allow(swallowed-error): an entry whose size cannot be read is skipped, the others are still scanned
             let Ok(meta) = e.metadata() else { continue };
             if meta.len() > MAX_BYTES || !globs.iter().any(|g| g.matches(&id)) || !is_text(&path) {
                 continue;

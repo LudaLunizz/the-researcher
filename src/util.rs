@@ -192,14 +192,16 @@ pub(crate) fn split_ext(name: &str) -> (&str, &str) {
 /// The I/O error from writing the temporary file or renaming it over `path`.
 pub(crate) fn write_atomic(path: &Path, data: &[u8]) -> io::Result<()> {
     // a symlinked file (dotfiles) stays a link: write where it points, and keep its permissions
+    // lint-allow(swallowed-error): a path that cannot be resolved is written as given
     let path = &fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    // lint-allow(swallowed-error): a file that cannot be stat'ed has no permissions to keep
     let perms = fs::metadata(path).ok().map(|m| m.permissions());
     let tmp = with_suffix(path, &format!(".{}.tmp", std::process::id()));
     {
         let mut f = fs::File::create(&tmp)?;
         if let Err(e) = f.write_all(data) {
             drop(f);
-            let _ = fs::remove_file(&tmp);
+            remove_noted(&tmp);
             return Err(e);
         }
         if let Some(p) = perms
@@ -209,16 +211,28 @@ pub(crate) fn write_atomic(path: &Path, data: &[u8]) -> io::Result<()> {
             // already has; anywhere else a failed chmod must not leave a private file open
             if !f.metadata().is_ok_and(|m| m.permissions() == p) {
                 drop(f);
-                let _ = fs::remove_file(&tmp);
+                remove_noted(&tmp);
                 return Err(e);
             }
         }
         // on disk before the rename, so a crash can not leave an empty file behind (XFS, exFAT)
+        // lint-allow(drop-call-result): a file system that cannot sync still gets the rename; the data is written either way
         let _ = f.sync_all();
     }
     fs::rename(&tmp, path).inspect_err(|_| {
-        let _ = fs::remove_file(&tmp);
+        remove_noted(&tmp);
     })
+}
+
+/// Remove a file that is only a leftover (a lock, a half-written copy): one that is already gone
+/// is fine, any other failure is said on stderr, since a file that stays behind is stale state.
+pub(crate) fn remove_noted(path: impl AsRef<Path>) {
+    let path = path.as_ref();
+    if let Err(e) = fs::remove_file(path)
+        && e.kind() != io::ErrorKind::NotFound
+    {
+        eprintln!("NOTE: {} could not be removed: {e}", path.display());
+    }
 }
 
 /// `path` with `suffix` appended to its last component (`a/b.json` + `.bad` = `a/b.json.bad`).
@@ -265,6 +279,7 @@ pub(crate) fn close_own_dir(path: &Path) {
             && m.is_dir()
             && m.permissions().mode() & 0o077 != 0
         {
+            // lint-allow(drop-call-result): a folder owned by someone else refuses the chmod and stays as it is
             let _ = fs::set_permissions(path, fs::Permissions::from_mode(0o700));
         }
     }
@@ -276,6 +291,7 @@ pub(crate) fn close_own_dir(path: &Path) {
 /// library that points out of it is not read.
 pub(crate) fn inside(path: &Path, root: &Path) -> bool {
     // the root too: a library reached through a link (macOS `/tmp`) would hold nothing otherwise
+    // lint-allow(swallowed-error): a root that cannot be resolved is compared as given
     let root = fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
     fs::canonicalize(path).is_ok_and(|p| p.starts_with(&root))
 }

@@ -165,6 +165,7 @@ fn get_bool(t: &toml::Table, key: &str, default: bool) -> Result<bool, library::
 }
 
 fn regex_of(pat: &str, key: &str) -> Result<Regex, library::ConfigError> {
+    // lint-allow(flattened-error): the error type is a message shown to the user as one line
     Regex::new(pat).map_err(|e| err(format!("[retitle] `{key}`: {e}")))
 }
 
@@ -248,6 +249,7 @@ fn llm_of(t: &toml::Table) -> Result<Llm, library::ConfigError> {
         (_, Some(k)) if !k.trim().is_empty() => Some(k.trim().to_string()),
         (Some(f), _) => {
             let p = util::user_path(&f);
+            // lint-allow(flattened-error): the error type is a message shown to the user as one line
             let k = fs::read_to_string(&p).map_err(|e| err(format!("[retitle.llm] key_file {}: {e}", p.display())))?;
             Some(k.trim().to_string())
         }
@@ -306,6 +308,7 @@ fn find_title(path: &Path) -> Found {
             .map(clean_space)
             .unwrap_or_default();
     }
+    // lint-allow(result-to-default): a file that cannot be converted has no opening text to match against
     let opening = text::convert(path).map(|(_, t)| t).unwrap_or_default();
     if title.is_empty() && (ext == ".txt" || ext == ".pdf") {
         title = opening.lines().map(clean_space).find(|l| l.chars().count() >= 3).unwrap_or_default();
@@ -426,12 +429,15 @@ fn shorten_by_llm(llm: &Llm, title: &str, opening: &str, max: usize) -> Result<S
     if let Some(k) = &llm.key {
         req = req.header("authorization", &format!("Bearer {k}"));
     }
+    // lint-allow(flattened-error): the error type is a message shown to the user as one line
     let mut resp = req.send(body.to_string()).map_err(|e| e.to_string())?;
     let status = resp.status().as_u16();
+    // lint-allow(flattened-error): the error type is a message shown to the user as one line
     let text = resp.body_mut().read_to_string().map_err(|e| format!("answer could not be read: {e}"))?;
     if status != 200 {
         return Err(format!("HTTP {status}"));
     }
+    // lint-allow(flattened-error): the error type is a message shown to the user as one line
     let v: Value = serde_json::from_str(&text).map_err(|e| format!("answer is not JSON: {e}"))?;
     let said = v
         .pointer("/choices/0/message/content")
@@ -621,6 +627,7 @@ impl Lock {
         util::make_parent(&path)?;
         let stale = |p: &Path| {
             fs::metadata(p)
+                // lint-allow(swallowed-error): a lock file that cannot be examined counts as not stale, so it is kept
                 .ok()
                 .and_then(|m| m.modified().ok())
                 .and_then(|t| t.elapsed().ok())
@@ -633,8 +640,9 @@ impl Lock {
             let aside = util::with_suffix(&path, &format!(".stale-{}", std::process::id()));
             if fs::rename(&path, &aside).is_ok() {
                 if stale(&aside) {
-                    let _ = fs::remove_file(&aside);
+                    util::remove_noted(&aside);
                 } else {
+                    // lint-allow(drop-call-result): putting the lock back is best effort; the next run finds it missing and makes a new one
                     let _ = fs::rename(&aside, &path);
                     return Ok(None);
                 }
@@ -657,7 +665,7 @@ impl Lock {
 
 impl Drop for Lock {
     fn drop(&mut self) {
-        let _ = fs::remove_file(&self.0);
+        util::remove_noted(&self.0);
     }
 }
 
@@ -701,6 +709,7 @@ fn fs_glob(pattern: &str) -> Vec<PathBuf> {
                 }
                 continue;
             }
+            // lint-allow(swallowed-error): a folder that cannot be listed is skipped, the others are still scanned
             let Ok(rd) = fs::read_dir(dir) else { continue };
             for e in rd.flatten() {
                 let name = e.file_name().to_string_lossy().into_owned();
@@ -724,11 +733,13 @@ fn fs_glob(pattern: &str) -> Vec<PathBuf> {
 
 /// The newest change time of `path`, and of the files right inside it when it is a folder.
 fn newest_change(path: &Path) -> Option<SystemTime> {
+    // lint-allow(swallowed-error): a path without a modified time has no date of its own
     let own = fs::metadata(path).and_then(|m| m.modified()).ok();
     if !path.is_dir() {
         return own;
     }
     let inner = fs::read_dir(path)
+        // lint-allow(swallowed-error): a folder that cannot be listed adds no dates, its own date stays
         .ok()
         .into_iter()
         .flat_map(std::iter::Iterator::flatten)
@@ -978,6 +989,7 @@ impl Run<'_> {
         if title.is_empty() {
             return Ok(None);
         }
+        // lint-allow(swallowed-error): a file without a modified time is dated by its name or title, else today
         let (year, month) = when(src, &found.title, fs::metadata(src).and_then(|m| m.modified()).ok());
         let stem = render_name(self.s, &title, year, month, round);
         let dest_dir = if ib.to.is_empty() { self.lib.clone() } else { util::join(&self.lib, &ib.to) };
@@ -997,22 +1009,26 @@ impl Run<'_> {
             self.rep.lines.push(line);
             return Ok(Some(id));
         }
+        // lint-allow(flattened-error): the error type is a message shown to the user as one line
         fs::create_dir_all(&dest_dir).map_err(|e| format!("{}: {e}", dest_dir.display()))?;
         let data = if is_html {
             // a file that is not UTF-8 is copied as it is: rewriting its title would mangle its
             // other letters (the new name is in the file name all the same)
+            // lint-allow(flattened-error): the error type is a message shown to the user as one line
             let raw = fs::read(src).map_err(|e| e.to_string())?;
             match String::from_utf8(raw) {
                 Ok(t) => set_html_title(&t, &stem).into_bytes(),
                 Err(e) => e.into_bytes(),
             }
         } else if ext == ".md" {
+            // lint-allow(flattened-error): the error type is a message shown to the user as one line
             let raw = fs::read(src).map_err(|e| e.to_string())?;
             match String::from_utf8(raw) {
                 Ok(t) => set_md_title(&t, &stem).into_bytes(),
                 Err(e) => e.into_bytes(),
             }
         } else {
+            // lint-allow(flattened-error): the error type is a message shown to the user as one line
             fs::read(src).map_err(|e| e.to_string())?
         };
         // create_new: never over a file that appeared meanwhile
@@ -1022,7 +1038,9 @@ impl Run<'_> {
                 .write(true)
                 .create_new(true)
                 .open(&dest)
+                // lint-allow(flattened-error): the error type is a message shown to the user as one line
                 .map_err(|e| format!("{}: {e}", dest.display()))?;
+            // lint-allow(flattened-error): the error type is a message shown to the user as one line
             f.write_all(&data).map_err(|e| e.to_string())?;
         }
         let mut files = vec![util::tilde(&dest)];
@@ -1036,8 +1054,8 @@ impl Run<'_> {
             if let Some(e) = err {
                 // take the copy back out, so the file stays new in the inbox and the next run
                 // tries again (before, it counted as brought in and the PDF never came)
-                let _ = fs::remove_file(&dest);
-                let _ = fs::remove_file(&pdf);
+                util::remove_noted(&dest);
+                util::remove_noted(&pdf);
                 return Err(format!("{e} (not brought in; tried again next run)"));
             }
             files.push(util::tilde(&pdf));
@@ -1135,6 +1153,7 @@ impl Run<'_> {
                     .push(format!("UNCLEAR: {id} (nothing is left of its title to name it by; left as it is)"));
                 continue;
             }
+            // lint-allow(swallowed-error): a file without a modified time is dated by its name or title, else today
             let (year, month) = when(&main, &found.title, fs::metadata(&main).and_then(|m| m.modified()).ok());
             let new_stem = render_name(self.s, &title, year, month, round);
             // `T 2026 (2)` already is `T 2026` made free: renaming it again would only swap it
@@ -1286,6 +1305,7 @@ fn run_render(cmd: &str, html: &Path, pdf: &Path) -> Result<(), String> {
     // its own process group, so a render that hangs is stopped with everything it started
     #[cfg(unix)]
     std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
+    // lint-allow(flattened-error): the error type is a message shown to the user as one line
     let mut child = cmd.spawn().map_err(|e| e.to_string())?;
     let mut stderr = child.stderr.take();
     let err = std::thread::spawn(move || {
@@ -1293,6 +1313,7 @@ fn run_render(cmd: &str, html: &Path, pdf: &Path) -> Result<(), String> {
         let mut buf = Vec::new();
         if let Some(e) = stderr.as_mut() {
             let _ = e.take(64 << 10).read_to_end(&mut buf);
+            // lint-allow(drop-call-result): the rest of stderr is read only to keep the pipe from filling; its content is not wanted
             let _ = std::io::copy(e, &mut std::io::sink());
         }
         buf
@@ -1350,6 +1371,7 @@ fn rename_in_state(cfg_dir: &Path, ids: &BTreeMap<String, String>) -> Vec<String
     let mut notes = Vec::new();
     for file in ["choices.json", "names.json", "profiles.json"] {
         let path = util::join(cfg_dir, file);
+        // lint-allow(swallowed-error): a state file that is missing or unreadable has no ids to rename
         let Ok(bytes) = fs::read(&path) else { continue };
         let Ok(mut v) = serde_json::from_slice::<Value>(&bytes) else {
             notes.push(format!("NOTE: {} not read, renames not put in it", path.display()));

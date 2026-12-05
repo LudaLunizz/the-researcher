@@ -36,6 +36,7 @@ pub(crate) fn settings(cfg: &Config) -> Option<Settings> {
     let idle_minutes = match sec.get("idle_minutes") {
         Some(toml::Value::Integer(i)) => *i as f64,
         Some(toml::Value::Float(f)) => *f,
+        // lint-allow(result-to-default): an idle time that is not a number keeps the default of 10 minutes
         Some(toml::Value::String(s)) => s.trim().parse().unwrap_or(10.0),
         _ => 10.0,
     };
