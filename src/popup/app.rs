@@ -3,7 +3,7 @@
 
 use super::{
     Edit, Outcome, Pick, PopupError, ProfileUi, Row, Shot, Slot, TabPick, TabSlot, TabState, View, chip_shows,
-    draw_rows, have_display, host_name, host_short, remaining, run, shot_taken, topic_shows, valid_preset,
+    draw_rows, hand_back, have_display, host_name, host_short, remaining, run, shot_taken, topic_shows, valid_preset,
 };
 use crate::bands::Chip;
 use crate::kinds::{Grouping, Mode};
@@ -35,13 +35,7 @@ pub(super) struct App {
 
 impl App {
     pub(super) fn finish(&mut self, ctx: &egui::Context, value: Outcome) {
-        let mut slot = self.result.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        if slot.is_none() {
-            *slot = Some(value);
-        }
-        drop(slot);
-        self.closing = true;
-        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        hand_back(&self.result, &mut self.closing, ctx, value);
     }
 
     pub(super) fn done(&mut self, ctx: &egui::Context) {

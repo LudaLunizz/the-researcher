@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 //! The first-use window that asks where the research folder is.
 
-use super::{PopupError, Shot, remaining, run, shot_taken};
+use super::{PopupError, Shot, hand_back, remaining, run, shot_taken};
 use crate::util;
 use eframe::egui::{self, Color32, RichText};
 use std::path::{Path, PathBuf};
@@ -27,13 +27,7 @@ pub(super) struct FolderApp {
 
 impl FolderApp {
     pub(super) fn finish(&mut self, ctx: &egui::Context, value: FirstUse) {
-        let mut slot = self.result.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        if slot.is_none() {
-            *slot = Some(value);
-        }
-        drop(slot);
-        self.closing = true;
-        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        hand_back(&self.result, &mut self.closing, ctx, value);
     }
 
     pub(super) fn confirm(&mut self, ctx: &egui::Context) {

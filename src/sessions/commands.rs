@@ -175,7 +175,7 @@ pub(crate) fn main(action: &Action, cfg: &Config, cfg_path: &Path, reg_path: &Pa
             Action::Unmark { id } => {
                 save_registry_noted(reg_path, &reg);
                 // a mark can always be taken off, also of an opencode chat while those are off
-                let (sid, open) = chat_to_mark(&reg, id.as_deref(), true)?;
+                let (sid, open) = chat_to_mark(&reg, id.as_deref(), /* opencode = */ true)?;
                 let what = match sessions(&reg).get(&sid) {
                     Some(rec) => chat_label(&sid, rec),
                     None if open => format!("this chat ({sid})"),
@@ -270,8 +270,8 @@ mod tests {
 
     #[test]
     fn a_fresh_file_of_another_load_stays_an_old_one_goes() {
-        let d = std::env::temp_dir().join(format!("rs-out-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&d);
+        let tmp = tempfile::tempdir().unwrap();
+        let d = tmp.path().join("out");
         let doc = |n: &str| (n.to_string(), "src".to_string(), "text".to_string());
         let a = write_outputs(&d, &[doc("sessions - a")]).unwrap();
         let b = write_outputs(&d, &[doc("sessions - b")]).unwrap();
@@ -281,6 +281,5 @@ mod tests {
         write_outputs(&d, &[doc("sessions - c")]).unwrap();
         assert!(!a[0].exists(), "an old file of an earlier load is removed");
         assert!(b[0].is_file());
-        let _ = fs::remove_dir_all(&d);
     }
 }

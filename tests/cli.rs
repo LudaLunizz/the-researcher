@@ -4,8 +4,6 @@
 //! Every run sets `RESEARCHER_NO_POPUP=1` (tests must never open a window) and points all XDG
 //! folders into a temporary directory (the usage log must never reach a real home).
 
-#![allow(clippy::unwrap_used, clippy::expect_used, reason = "test code: a failed unwrap is a failed test")]
-
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -21,16 +19,19 @@ const SID1: &str = "11111111-1111-4111-8111-111111111111";
 const SID2: &str = "22222222-2222-4222-8222-222222222222";
 const SID3: &str = "33333333-3333-4333-8333-333333333333";
 
+#[expect(clippy::unwrap_used, reason = "test helper: a failed unwrap is a failed test")]
 fn write(path: &Path, text: &str) {
     fs::create_dir_all(path.parent().unwrap()).unwrap();
     fs::write(path, text).unwrap();
 }
 
+#[expect(clippy::unwrap_used, reason = "test helper: a failed unwrap is a failed test")]
 fn read(path: &Path) -> String {
     fs::read_to_string(path).unwrap()
 }
 
 /// A filesystem path encoded as a TOML basic string (escapes Windows backslashes).
+#[expect(clippy::unwrap_used, reason = "test helper: a failed unwrap is a failed test")]
 fn toml_path(path: &Path) -> String {
     serde_json::to_string(&path.display().to_string()).unwrap()
 }
@@ -46,11 +47,16 @@ struct Env {
 
 impl Drop for Env {
     fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.tmp);
+        if let Err(e) = fs::remove_dir_all(&self.tmp)
+            && e.kind() != std::io::ErrorKind::NotFound
+        {
+            eprintln!("cannot remove {}: {e}", self.tmp.display());
+        }
     }
 }
 
 impl Env {
+    #[expect(clippy::unwrap_used, reason = "test helper: a failed unwrap is a failed test")]
     fn new() -> Env {
         static N: AtomicUsize = AtomicUsize::new(0);
         let nanos = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap().as_nanos();
@@ -100,6 +106,7 @@ impl Env {
     }
 
     /// `run` with extra environment variables.
+    #[expect(clippy::unwrap_used, reason = "test helper: a failed unwrap is a failed test")]
     fn run_with(&self, args: &[&str], env: &[(&str, &str)]) -> (i32, String) {
         let mut c = self.cmd();
         c.envs(env.iter().copied());
@@ -111,10 +118,12 @@ impl Env {
         self.data.join("researcher/usage.jsonl")
     }
 
+    #[expect(clippy::unwrap_used, reason = "test helper: a failed unwrap is a failed test")]
     fn records(&self) -> Vec<Value> {
         read(&self.usage_file()).lines().map(|l| serde_json::from_str(l).unwrap()).collect()
     }
 
+    #[expect(clippy::unwrap_used, reason = "test helper: a failed unwrap is a failed test")]
     fn out_txts(&self) -> Vec<String> {
         let mut v: Vec<String> = fs::read_dir(&self.out)
             .unwrap()
@@ -248,6 +257,7 @@ fn bad_usage_lines_skipped() {
 
 /// A one-off local receiver: answers each request with the next (status, body) and hands the
 /// request bodies back. Tests never reach the real receiver.
+#[expect(clippy::unwrap_used, reason = "test helper: a failed unwrap is a failed test")]
 fn receiver(replies: Vec<(u16, &'static str)>) -> (String, std::sync::mpsc::Receiver<Value>) {
     use std::io::{BufRead, BufReader, Read, Write};
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -296,6 +306,7 @@ impl Env {
     }
 }
 
+#[expect(clippy::unwrap_used, reason = "test helper: a failed unwrap is a failed test")]
 fn seqs(body: &Value) -> Vec<u64> {
     body["loads"].as_array().unwrap().iter().map(|r| r["seq"].as_u64().unwrap()).collect()
 }
@@ -850,6 +861,7 @@ fn text_copies_persist_and_foreign_files_kept() {
     assert_eq!(read(&keep), "mine");
 }
 
+#[expect(clippy::unwrap_used, reason = "test helper: a failed unwrap is a failed test")]
 fn snapshot(dir: &Path) -> Vec<(PathBuf, String, SystemTime)> {
     let mut out = Vec::new();
     let mut stack = vec![dir.to_path_buf()];
@@ -1044,7 +1056,8 @@ fn choices_that_cannot_be_read_are_kept_aside() {
     write(&p, r#"{"mine": {"selected": []}}"#);
     fs::set_permissions(&p, fs::Permissions::from_mode(0o000)).unwrap();
     if fs::read(&p).is_ok() {
-        return; // root reads anything
+        // lint-allow(test-cannot-fail): root reads a mode 000 file, so the premise cannot be set up there
+        return;
     }
     assert_eq!(e.run(&["--no-popup", "--setup", "rust"]).0, 0);
     let bad = e.conf_dir.join("choices.json.bad");
@@ -1155,6 +1168,7 @@ fn example_config_parses() {
 
 // ---------------------------------------------------------------- sessions
 
+#[expect(clippy::unwrap_used, reason = "test helper: a failed unwrap is a failed test")]
 fn jl(path: &Path, entries: &[Value], age_secs: u64) {
     let body: Vec<String> = entries.iter().map(Value::to_string).collect();
     write(path, &(body.join("\n") + "\nnot json\n"));
@@ -1365,6 +1379,7 @@ fn save_preset(path: &Path, name: &str, selected: &[&str]) {
     write(path, &serde_json::json!({name: {"selected": selected, "known": []}}).to_string());
 }
 
+#[expect(clippy::unwrap_used, reason = "test helper: a failed unwrap is a failed test")]
 fn known(path: &Path, name: &str) -> Vec<String> {
     let v: Value = serde_json::from_str(&read(path)).unwrap();
     v[name]["known"].as_array().unwrap().iter().map(|x| x.as_str().unwrap().to_string()).collect()
@@ -1900,6 +1915,7 @@ const OC1: &str = "ses_AbC123xyz";
 const OC2: &str = "ses_Def456uvw";
 
 #[cfg(unix)]
+#[expect(clippy::unwrap_used, reason = "test helper: a failed unwrap is a failed test")]
 fn now_ms() -> u64 {
     SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap().as_millis() as u64
 }
@@ -1907,6 +1923,7 @@ fn now_ms() -> u64 {
 /// The sessions setup (no Claude chats) with a fake `opencode` program that answers
 /// `session list` and `export ID` from files and logs every call. `updated` = ages in seconds.
 #[cfg(unix)]
+#[expect(clippy::unwrap_used, reason = "test helper: a failed unwrap is a failed test")]
 fn opencode_env(on: bool, ages: [u64; 2]) -> (Sess, PathBuf) {
     use std::os::unix::fs::PermissionsExt;
     let s = sessions_env();
@@ -1988,6 +2005,7 @@ fn opencode_chats_go_out_of_sight_when_switched_off() {
 }
 
 #[cfg(unix)]
+#[expect(clippy::unwrap_used, reason = "test helper: a failed unwrap is a failed test")]
 fn fake_opencode(fake: &Path, body: &str) {
     use std::os::unix::fs::PermissionsExt;
     let script = fake.join("opencode");
@@ -2196,6 +2214,7 @@ fn own_folders_are_for_this_user_only() {
 
 // ---------------------------------------------------------------- --retitle
 
+#[expect(clippy::unwrap_used, reason = "test helper: a failed unwrap is a failed test")]
 fn names_in(dir: &Path) -> Vec<String> {
     let mut v: Vec<String> =
         fs::read_dir(dir).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
@@ -2701,6 +2720,7 @@ fn a_read_that_failed_once_is_tried_again() {
     e.append_cfg("[sets.locked]\ndocs = [\"rust/locked\"]\n");
     fs::set_permissions(&f, fs::Permissions::from_mode(0o000)).unwrap();
     if fs::read(&f).is_ok() {
+        // lint-allow(test-cannot-fail): root reads a mode 000 file, so the premise cannot be set up there
         return; // running as root: the file can be read anyway
     }
     let (_, out) = e.run(&["--no-popup", "locked"]);

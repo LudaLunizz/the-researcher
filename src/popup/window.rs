@@ -4,7 +4,7 @@
 use eframe::egui::{self};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, LazyLock};
+use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// Seconds for the whole load; the skill runs the program with a 600 s Bash timeout.
@@ -73,6 +73,17 @@ pub(crate) fn deadline_secs() -> u64 {
 pub(crate) fn remaining() -> Duration {
     let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
     Duration::from_secs(DEADLINE.saturating_sub(now))
+}
+
+/// Put the window's answer in `slot` (the first answer stays) and ask the window to close.
+pub(super) fn hand_back<T>(slot: &Mutex<Option<T>>, closing: &mut bool, ctx: &egui::Context, value: T) {
+    let mut slot = slot.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if slot.is_none() {
+        *slot = Some(value);
+    }
+    drop(slot);
+    *closing = true;
+    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
 }
 
 pub(super) fn run(title: &str, size: [f32; 2], app: Box<dyn eframe::App>) -> Result<(), PopupError> {
