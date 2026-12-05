@@ -159,6 +159,7 @@ pub(super) fn project_bases(st: &Settings) -> Vec<PathBuf> {
     let mut out = vec![st.projects_dir.clone()];
     for x in &st.extra_dirs {
         out.push(x.clone());
+        // lint-allow(swallowed-error): a folder that cannot be listed is skipped, the others are still scanned
         let Ok(rd) = fs::read_dir(x) else { continue };
         let mut subs: Vec<String> = rd.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
         subs.sort();
@@ -200,11 +201,13 @@ pub(super) fn scan_sessions(
     let mut added = 0;
     let mut seen = std::collections::HashSet::new();
     for base in project_bases(st) {
+        // lint-allow(swallowed-error): a folder that cannot be listed is skipped, the others are still scanned
         let Ok(rd) = fs::read_dir(&base) else { continue };
         let mut projects: Vec<String> = rd.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
         projects.sort();
         for proj in projects {
             let pdir = base.join(&proj);
+            // lint-allow(swallowed-error): a folder that cannot be listed is skipped, the others are still scanned
             let Ok(rd) = fs::read_dir(&pdir) else { continue };
             let mut files: Vec<String> = rd.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
             files.sort();
@@ -214,6 +217,7 @@ pub(super) fn scan_sessions(
                     continue; // the first copy wins: projects_dir before extra_dirs
                 }
                 let path = pdir.join(&f);
+                // lint-allow(swallowed-error): a transcript that cannot be stat'ed is skipped, the others are still listed
                 let Ok(meta) = fs::metadata(&path) else { continue };
                 let mtime = util::mtime_secs(&meta);
                 if now - mtime < idle_secs {

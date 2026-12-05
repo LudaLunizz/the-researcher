@@ -189,6 +189,7 @@ pub(super) fn usage_of_chats(
     if loaded.is_empty() || !crate::usage::enabled(cfg) {
         return None;
     }
+    // lint-allow(swallowed-error): a usage record that cannot be made means no note, a load never fails for it
     let rec = crate::usage::chat_record(loaded, lib).ok()?;
     crate::usage::finish(cfg, cfg_path, &rec)
 }
@@ -468,6 +469,7 @@ pub(crate) fn finish(c: Chats, cfg: &Config, a: &ContextArgs, picks: Option<popu
     for ((label, (_, file, text)), path) in labels.iter().zip(&docs).zip(&written) {
         let n = chars(text);
         total += n;
+        // lint-allow(result-to-default): a chat file that cannot be stat'ed counts zero bytes in the usage record
         loaded.push((n, fs::metadata(file).map_or(0, |m| m.len())));
         println!("CHAT {label}");
         println!("{n:>7} chars  {}", path.display());

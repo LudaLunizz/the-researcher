@@ -39,7 +39,9 @@ pub(crate) fn load_config(path: &Path) -> Result<Config, ConfigError> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Config::new()),
         Err(e) => return Err(ConfigError(format!("{}: {e}", path.display()))),
     };
+    // lint-allow(flattened-error): the error type is a message shown to the user as one line
     let text = String::from_utf8(raw).map_err(|e| ConfigError(format!("{}: {e}", path.display())))?;
+    // lint-allow(flattened-error): the error type is a message shown to the user as one line
     text.parse::<Config>().map_err(|e| ConfigError(format!("{}: {}", path.display(), e.to_string().trim_end())))
 }
 
@@ -167,9 +169,11 @@ pub(crate) fn scan(library: &Path, exclude: &[String]) -> BTreeMap<String, PathB
         }
     };
     // a linked file is read only when it points inside the library (no secret pulled in by a link)
+    // lint-allow(swallowed-error): no resolvable library folder means no link is read, the safe side
     let real_lib = fs::canonicalize(library).ok();
     let mut stack = vec![(library.to_path_buf(), String::new())];
     while let Some((root, rel)) = stack.pop() {
+        // lint-allow(swallowed-error): a folder that cannot be listed is skipped, the others are still scanned
         let Ok(entries) = fs::read_dir(&root) else { continue };
         let (mut dirs, mut files) = (Vec::new(), Vec::new());
         for e in entries.flatten() {

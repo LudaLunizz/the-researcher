@@ -25,6 +25,7 @@ pub(super) fn write_outputs(out_dir: &Path, docs: &[(String, String, String)]) -
     let old: Vec<String> = fs::read_to_string(&manifest)
         .ok()
         .and_then(|t| serde_json::from_str::<Vec<String>>(&t).ok())
+        // lint-allow(result-to-default): a missing or broken manifest means no earlier files to clean up
         .unwrap_or_default();
     let written: Vec<String> = docs.iter().map(|(d, _, _)| crate::text::store_name(d)).collect();
     // A file of an earlier load that is still fresh may be read right now by another session
@@ -37,13 +38,14 @@ pub(super) fn write_outputs(out_dir: &Path, docs: &[(String, String, String)]) -
         let path = out_dir.join(&f);
         let fresh = fs::metadata(&path)
             .and_then(|m| m.modified())
+            // lint-allow(swallowed-error): a file without an age counts as not fresh
             .ok()
             .and_then(|t| t.elapsed().ok())
             .is_some_and(|age| age < KEEP_FRESH);
         if fresh {
             listed.push(f);
         } else {
-            let _ = fs::remove_file(path);
+            util::remove_noted(path);
         }
     }
     // The manifest comes first: it lists the files about to be written, so a crash half way
@@ -143,6 +145,7 @@ pub(crate) fn main(action: &Action, cfg: &Config, cfg_path: &Path, reg_path: &Pa
                     chat_catalog(&reg, &[], st.opencode).iter().map(|s| &sessions(&reg)[s]),
                     &last_of(&rec),
                 );
+                // lint-allow(result-to-default): a chat file that cannot be stat'ed counts zero bytes in the usage note
                 let bytes = fs::metadata(&file).map_or(0, |m| m.len());
                 if let Some(note) = usage_of_chats(cfg, cfg_path, &[(n, bytes)], lib) {
                     println!("{note}");
