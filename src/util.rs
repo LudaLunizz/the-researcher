@@ -202,8 +202,16 @@ pub(crate) fn write_atomic(path: &Path, data: &[u8]) -> io::Result<()> {
             let _ = fs::remove_file(&tmp);
             return Err(e);
         }
-        if let Some(p) = perms {
-            let _ = f.set_permissions(p);
+        if let Some(p) = perms
+            && let Err(e) = f.set_permissions(p.clone())
+        {
+            // a file system that can not chmod (exFAT) keeps one fixed mode, which the new file
+            // already has; anywhere else a failed chmod must not leave a private file open
+            if !f.metadata().is_ok_and(|m| m.permissions() == p) {
+                drop(f);
+                let _ = fs::remove_file(&tmp);
+                return Err(e);
+            }
         }
         // on disk before the rename, so a crash can not leave an empty file behind (XFS, exFAT)
         let _ = f.sync_all();

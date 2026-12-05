@@ -48,7 +48,7 @@ pub(super) fn write_outputs(out_dir: &Path, docs: &[(String, String, String)]) -
     }
     // The manifest comes first: it lists the files about to be written, so a crash half way
     // leaves names that the next load removes, never files nobody knows about.
-    util::write_atomic(&manifest, serde_json::to_string(&listed).unwrap_or_default().as_bytes())?;
+    util::write_atomic(&manifest, Value::from(listed).to_string().as_bytes())?;
     for ((_, src, text), f) in docs.iter().zip(&written) {
         util::write_atomic(&out_dir.join(f), format!("SOURCE: {src}\n\n{text}\n").as_bytes())?;
     }
@@ -273,12 +273,12 @@ mod tests {
         let d = std::env::temp_dir().join(format!("rs-out-{}", std::process::id()));
         let _ = fs::remove_dir_all(&d);
         let doc = |n: &str| (n.to_string(), "src".to_string(), "text".to_string());
-        let a = write_outputs(&d, &[doc("sessions - a")]).unwrap_or_default();
-        let b = write_outputs(&d, &[doc("sessions - b")]).unwrap_or_default();
+        let a = write_outputs(&d, &[doc("sessions - a")]).unwrap();
+        let b = write_outputs(&d, &[doc("sessions - b")]).unwrap();
         assert!(a[0].is_file() && b[0].is_file(), "a is fresh: another session may be reading it");
         let old = SystemTime::now() - KEEP_FRESH - std::time::Duration::from_secs(60);
-        fs::File::options().write(true).open(&a[0]).and_then(|f| f.set_modified(old)).unwrap_or_default();
-        write_outputs(&d, &[doc("sessions - c")]).unwrap_or_default();
+        fs::File::options().write(true).open(&a[0]).and_then(|f| f.set_modified(old)).unwrap();
+        write_outputs(&d, &[doc("sessions - c")]).unwrap();
         assert!(!a[0].exists(), "an old file of an earlier load is removed");
         assert!(b[0].is_file());
         let _ = fs::remove_dir_all(&d);

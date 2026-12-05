@@ -428,7 +428,7 @@ fn shorten_by_llm(llm: &Llm, title: &str, opening: &str, max: usize) -> Result<S
     }
     let mut resp = req.send(body.to_string()).map_err(|e| e.to_string())?;
     let status = resp.status().as_u16();
-    let text = resp.body_mut().read_to_string().unwrap_or_default();
+    let text = resp.body_mut().read_to_string().map_err(|e| format!("answer could not be read: {e}"))?;
     if status != 200 {
         return Err(format!("HTTP {status}"));
     }
@@ -1514,16 +1514,21 @@ pub(crate) fn main(cfg: &Config, cfg_path: &Path, library: &Path, dry: bool) -> 
         && let Some(cmd) = &s.after
     {
         let list = util::join(&usage::data_home(), "retitle-last.json");
-        let _ = util::write_atomic(&list, util::json_indent1(&Value::Array(rep.changes.clone())).as_bytes());
-        match shell(cmd).env("RESEARCHER_RETITLED", &list).status() {
-            Ok(st) if st.success() => {}
-            Ok(st) => {
-                rep.failed += 1;
-                say(&format!("FAILED: after command exit {}", st.code().unwrap_or(-1)));
-            }
-            Err(e) => {
-                rep.failed += 1;
-                say(&format!("FAILED: after command: {e}"));
+        // no list, no `after`: it would read the list of an earlier run
+        if let Err(e) = util::write_atomic(&list, util::json_indent1(&Value::Array(rep.changes.clone())).as_bytes()) {
+            rep.failed += 1;
+            say(&format!("FAILED: after command not run, the list of changes could not be written: {e}"));
+        } else {
+            match shell(cmd).env("RESEARCHER_RETITLED", &list).status() {
+                Ok(st) if st.success() => {}
+                Ok(st) => {
+                    rep.failed += 1;
+                    say(&format!("FAILED: after command exit {}", st.code().unwrap_or(-1)));
+                }
+                Err(e) => {
+                    rep.failed += 1;
+                    say(&format!("FAILED: after command: {e}"));
+                }
             }
         }
     }
@@ -1551,7 +1556,7 @@ mod tests {
     use super::*;
 
     fn s() -> Settings {
-        let cfg: Config = "[retitle]\nstrip = [\"^Deep research:\\\\s*\"]\n".parse().unwrap_or_default();
+        let cfg: Config = "[retitle]\nstrip = [\"^Deep research:\\\\s*\"]\n".parse().unwrap();
         settings(&cfg).ok().flatten().unwrap_or_else(|| unreachable!())
     }
 
