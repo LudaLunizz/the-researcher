@@ -425,7 +425,7 @@ pub(crate) fn log(rec: &Value) {
         }
         let mut f = fs::OpenOptions::new().create(true).append(true).open(usage_file())?;
         // one write call, so two loads finishing together never split a line
-        f.write_all(format!("{}\n", serde_json::to_string(&util::sorted(rec)).unwrap_or_default()).as_bytes())
+        f.write_all(format!("{}\n", util::sorted(rec)).as_bytes())
     })();
 }
 
@@ -606,7 +606,7 @@ fn post(url: &str, body: &str) -> Result<(u16, String), ureq::Error> {
         .into();
     let mut resp = agent.post(url).header("content-type", "application/json").send(body)?;
     let status = resp.status().as_u16();
-    let text = resp.body_mut().read_to_string().unwrap_or_default();
+    let text = resp.body_mut().read_to_string()?;
     Ok((status, text))
 }
 
@@ -623,8 +623,7 @@ pub(crate) fn send(url: &str, recs: &[Value]) -> Result<Sent, SendError> {
         // (its marker did not move), refused records included, so they still wait in the queue
         let mut refused = 0;
         while !left.is_empty() {
-            let body = serde_json::to_string(&payload(&left.iter().map(|v| (*v).clone()).collect::<Vec<_>>()))
-                .unwrap_or_default();
+            let body = payload(&left.iter().map(|v| (*v).clone()).collect::<Vec<_>>()).to_string();
             let (status, text) = post(url, &body)
                 .map_err(|e| SendError { done: std::mem::take(&mut done), cause: SendFailure::Network(e) })?;
             let reply: Value = serde_json::from_str(&text).unwrap_or(Value::Null);

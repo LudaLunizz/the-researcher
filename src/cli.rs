@@ -1169,7 +1169,10 @@ fn load_profile(args: &Args, name: &str, cfg_path: &Path, state_path: &Path) -> 
             code_pick = Some(set("code"));
         }
         if sessions_on && !lists["chats"].is_empty() {
-            chats = sessions::prep(&cfg, &cargs, Role::Secondary).ok();
+            match sessions::prep(&cfg, &cargs, Role::Secondary) {
+                Ok(c) => chats = Some(c),
+                Err(util::Exit(n)) => println!("NO POPUP: chats of the preset not loaded (exit {n})"),
+            }
             chat_pick = Some(profile_pick(&name, set("chats"), &ui_path, TabKind::Chats));
         }
         if has_library && !lists["research"].is_empty() {
