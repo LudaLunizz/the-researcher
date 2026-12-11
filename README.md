@@ -35,6 +35,7 @@ A PDF costs **2.2 times** what the same content costs as clean text. Raw HTML is
 - **Saved defaults**: next time your last choice is pre-ticked, and documents added since are marked **NEW**.
 - **Custom sets**: name a set you never defined (`/researcher side-project`) and the first call shows your whole library; what you tick becomes that set.
 - **Earlier chats as context**: `/load-context` opens the same window but lists your earlier Claude Code and opencode chats. Tick the ones this session needs, and your past conversations become context — without reading every transcript in full. Chats you will come back to can be set apart with `/mark` and are found again under a **Marked** chip.
+- **Topic check**: `/topic X` lists what is worth researching about X and says for each item whether your library already covers it, partly covers it, or not yet (it reads the list `researcher --catalog` writes).
 - **Project profiles**: source code, chats and research side by side with presets. One click loads "the GUI files, the two chats where we debugged the renderer, and the colour-theory paper".
 - **Formats**: `.html`, `.md`, `.txt`, and `.pdf` (through `pdftotext` when installed, otherwise the built-in reader). Folders with an `index.html` count as one document.
 - **Read-only**: your library is never changed or moved. Claude reads a plain-text copy kept in the researcher's own folder (see [The text copy](#the-text-copy)). The one exception is `--retitle`, off until you add a `[retitle]` section: it gives documents from other tools a name in your own style (see the manual).
@@ -194,6 +195,7 @@ The program is written in Rust (`src/`) and the popup in egui, so nothing else i
    cp -r skills/researcher ~/.claude/skills/        # or: ln -s "$PWD/skills/researcher" ~/.claude/skills/researcher
    cp -r skills/load-context ~/.claude/skills/      # optional: /load-context for earlier chats
    cp -r skills/mark ~/.claude/skills/              # optional: /mark to set a chat apart
+   cp -r skills/topic ~/.claude/skills/             # optional: /topic checks a topic against the library
 
    researcher --init ~/research                     # optional: writes ~/.config/researcher/config.toml
    ```
@@ -208,9 +210,9 @@ Every release has `researcher-<version>-x86_64-windows.exe` and `install.ps1`. D
 powershell -ExecutionPolicy Bypass -File .\install.ps1
 ```
 
-It checks the `.exe` against `SHA256SUMS.txt`, puts it in `%LOCALAPPDATA%\Programs\researcher\researcher.exe`, adds that folder to your user PATH (no admin rights needed), and copies the `researcher`, `load-context` and `mark` skills of the same version into `%USERPROFILE%\.claude\skills` (`-NoSkills` skips that; a skill folder that is a link is left alone). `-Version v0.8.0` installs a given release. Then open a new terminal, start Claude Code and type `/researcher`: on the first load a window asks for your research folder.
+It checks the `.exe` against `SHA256SUMS.txt`, puts it in `%LOCALAPPDATA%\Programs\researcher\researcher.exe`, adds that folder to your user PATH (no admin rights needed), and copies the `researcher`, `load-context`, `mark` and `topic` skills of the same version into `%USERPROFILE%\.claude\skills` (`-NoSkills` skips that; a skill folder that is a link is left alone). `-Version v0.8.0` installs a given release. Then open a new terminal, start Claude Code and type `/researcher`: on the first load a window asks for your research folder.
 
-By hand: check the file with `Get-FileHash researcher-*-x86_64-windows.exe` against its line in `SHA256SUMS.txt`, rename it to `researcher.exe`, put it in any folder on your PATH, and copy `skills\researcher`, `skills\load-context` and `skills\mark` into `%USERPROFILE%\.claude\skills`.
+By hand: check the file with `Get-FileHash researcher-*-x86_64-windows.exe` against its line in `SHA256SUMS.txt`, rename it to `researcher.exe`, put it in any folder on your PATH, and copy `skills\researcher`, `skills\load-context`, `skills\mark` and `skills\topic` into `%USERPROFILE%\.claude\skills`.
 
 Good to know:
 - The `.exe` is not code-signed yet, so Windows SmartScreen may warn the first time ("More info", "Run anyway"). The checksum is how you know it is the released file.

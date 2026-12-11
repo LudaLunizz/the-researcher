@@ -47,6 +47,7 @@ It works in Claude Code and in opencode, and the same program loads earlier chat
    cp -r the-researcher/skills/researcher ~/.claude/skills/
    cp -r the-researcher/skills/load-context ~/.claude/skills/   # optional, for earlier chats
    cp -r the-researcher/skills/mark ~/.claude/skills/           # optional, /mark sets a chat apart
+   cp -r the-researcher/skills/topic ~/.claude/skills/          # optional, /topic checks a topic against the library
    ```
 4. Run `/researcher` once. With no library set yet, a small window asks **Where is your research?** Type a path or press **Choose folder…**. A folder that does not exist yet is made. The answer is saved as `library` in your config, and the normal window opens right after.
 
@@ -322,6 +323,8 @@ researcher --no-popup [SET ...]         use the saved choices, ask nothing
 researcher --list                       sets, sizes, saved defaults
 researcher --sync [--prune]             convert the whole library to the text copy, load nothing;
                                         --prune also removes copies whose source file is gone
+researcher --catalog                    write catalog.md (every document, one path per line) to the
+                                        text folder, load nothing; the /topic skill reads it
 researcher --init [LIBRARY]             write a starter config
 researcher --library PATH               use another library for this run
 researcher --config PATH                use another config file
@@ -363,6 +366,7 @@ The paths are the only thing to read; every status line begins with a capitalise
 | Line | Meaning |
 |---|---|
 | `<chars>  <path>.txt` | A loaded document. Claude reads it in full. |
+| `CATALOG <file> (<n> documents)` | `--catalog`: the list was written to that file. |
 | `DOC "name" (id)` | The display name of the next document (you renamed it). |
 | `CHAT "name" (id)` | A loaded chat, followed by its path. |
 | `SESSION "name" (id)` | `--session-load` or `--resume`: the chat that follows (its size and path, or the line to run). |
