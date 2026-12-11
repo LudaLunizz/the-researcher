@@ -2931,3 +2931,22 @@ fn a_named_pipe_called_index_does_not_hang_the_library_scan() {
     let (code, out) = e.run(&["--list"]);
     assert_eq!(code, 0, "{out}");
 }
+
+// ---------------------------------------------------------------- catalog
+
+#[test]
+fn catalog_lists_every_document_and_loads_nothing() {
+    let e = Env::new();
+    let (code, out) = e.run(&["--catalog"]);
+    assert_eq!(code, 0, "{out}");
+    let file = e.out.join("catalog.md");
+    assert!(out.contains(&format!("CATALOG {} (5 documents)", file.display())), "{out}");
+    let text = read(&file);
+    for line in
+        ["- rust/linux.html", "- rust/memory-a.md", "- rust/memory-b.txt", "- web/seo.md", "- app/roadmap/index.html"]
+    {
+        assert!(text.lines().any(|l| l == line), "{line} missing in\n{text}");
+    }
+    assert!(!text.contains(".hidden") && !text.contains("notes.png"), "{text}");
+    assert!(!e.usage_file().exists());
+}

@@ -98,6 +98,9 @@ struct Args {
     /// make or refresh the plain-text copy of the whole library, load nothing
     #[arg(long, conflicts_with_all = ["context", "profile"])]
     sync: bool,
+    /// write catalog.md (every library document, one path per line) into the text folder, load nothing
+    #[arg(long, conflicts_with_all = ["context", "profile", "sync"])]
+    catalog: bool,
     /// with --sync: also remove the copies of documents whose source file is gone
     #[arg(long, requires = "sync")]
     prune: bool,
@@ -519,7 +522,7 @@ fn research_prep(args: &Args, cfg_path: &Path, state_path: &Path, role: Role) ->
     let no_popup = args.no_popup || std::env::var_os("RESEARCHER_NO_POPUP").is_some_and(|v| !v.is_empty());
     let Some(lib) = lib_setting.map(|l| util::user_path(&l)) else {
         let asked = std::env::var_os("RESEARCHER_FIRST_USE_DONE").is_some();
-        if !(secondary || args.list || args.sync || no_popup || asked) {
+        if !(secondary || args.list || args.sync || args.catalog || no_popup || asked) {
             return Err(util::Exit(first_use(cfg_path)));
         }
         say(format!(
@@ -593,6 +596,27 @@ fn research_prep(args: &Args, cfg_path: &Path, state_path: &Path, role: Role) ->
         if let Some(n) = pruned {
             println!("pruned {n} text copies of documents that are gone from the library");
         }
+        return Err(util::Exit(0));
+    }
+
+    if args.catalog && !secondary {
+        // the path inside the library is the title and the link in one, and keeps the file small
+        let mut text = format!(
+            "# Library catalog\n\nlibrary: {}\n{} documents; each line is a path inside the library.\n\n",
+            lib.display(),
+            paths.len()
+        );
+        for p in paths.values() {
+            text.push_str("- ");
+            text.push_str(&p.strip_prefix(&lib).unwrap_or(p).display().to_string());
+            text.push('\n');
+        }
+        let file = store.join("catalog.md");
+        if let Err(e) = std::fs::create_dir_all(&store).and_then(|()| std::fs::write(&file, text)) {
+            say(format!("UNWRITABLE {}: {e}", file.display()));
+            return Err(util::Exit(1));
+        }
+        println!("CATALOG {} ({} documents)", file.display(), paths.len());
         return Err(util::Exit(0));
     }
 
@@ -847,7 +871,7 @@ fn load_both(args: &Args, cfg_path: &Path, state_path: &Path) -> i32 {
     let no_popup = args.no_popup || std::env::var_os("RESEARCHER_NO_POPUP").is_some_and(|v| !v.is_empty());
     let chats_first = args.start.as_deref().map_or(args.context, |s| s == "chats");
     // --setup, --list and --sync work on one side; without a window there is no tab to click
-    let other_side = !(args.setup || args.list || args.sync || no_popup);
+    let other_side = !(args.setup || args.list || args.sync || args.catalog || no_popup);
     let own_out = if args.context { args.out.clone().unwrap_or_else(cache_home) } else { cache_home() };
     let none: Vec<String> = Vec::new();
     let own_cargs = sessions::ContextArgs {
@@ -1052,7 +1076,7 @@ fn profile_pick(name: &str, ticked: BTreeSet<String>, ui_path: &Path, kind: TabK
 fn profile_research(args: &Args, cfg_path: &Path, state_path: &Path) -> Option<Research> {
     let mut a = args.clone();
     a.sets = vec!["all".into()];
-    (a.setup, a.list, a.sync, a.no_popup, a.out) = (false, false, false, true, None); // never the first-use window
+    (a.setup, a.list, a.sync, a.catalog, a.no_popup, a.out) = (false, false, false, false, true, None); // never the first-use window
     // as the command's own side, so `all` is the set (no first-use window: no_popup is on)
     // lint-allow(swallowed-error): the command's own side that fails to prepare is left out of the window
     let mut r = research_prep(&a, cfg_path, state_path, Role::Primary).ok()?;
