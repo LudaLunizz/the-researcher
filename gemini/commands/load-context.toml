@@ -1,0 +1,6 @@
+description = "Load earlier chats into context, picked in a window (The Researcher)"
+prompt = """
+Activate the `load-context` skill and use it to load earlier chats with this preset: {{args}}
+
+If no preset is named, run it without one.
+"""
