@@ -608,7 +608,10 @@ fn research_prep(args: &Args, cfg_path: &Path, state_path: &Path, role: Role) ->
         );
         for p in paths.values() {
             text.push_str("- ");
-            text.push_str(&p.strip_prefix(&lib).unwrap_or(p).display().to_string());
+            // `/` on every OS, so the lines read the same as on Linux and match the skill's examples
+            let parts: Vec<_> =
+                p.strip_prefix(&lib).unwrap_or(p).components().map(|c| c.as_os_str().to_string_lossy()).collect();
+            text.push_str(&parts.join("/"));
             text.push('\n');
         }
         let file = store.join("catalog.md");
