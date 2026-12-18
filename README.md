@@ -20,7 +20,7 @@ The Researcher turns that into one command:
 
 A window opens with your library, every document with its size in tokens. Tick what this session needs. Press **Load**. Claude reads exactly those, as clean, squeezed text. Nothing you left unticked is read.
 
-Works in [Claude Code](https://claude.com/claude-code), [opencode](https://opencode.ai), Codex, Gemini CLI and Cursor, on Linux and Windows. A single Rust binary: no server, no Python. New here? Start with the [user manual](docs/MANUAL.md).
+Works in [Claude Code](https://claude.com/claude-code), [opencode](https://opencode.ai), Codex, Gemini CLI, Cursor, GitHub Copilot CLI and Windsurf, on Linux and Windows. A single Rust binary: no server, no Python. New here? Start with the [user manual](docs/MANUAL.md).
 
 ## Format is cost
 
@@ -157,9 +157,9 @@ Restart opencode and type `/researcher rust`. opencode also reads `~/.claude/ski
 
 For `/load-context` in opencode, copy `opencode/commands/load-context.md` next to the other command, link `skills/load-context`, and set `opencode = true` under `[sessions]`. A sandboxed opencode needs read access to the program, `~/.config/researcher`, your library and the text copy, plus a display for the window.
 
-### In Codex, Gemini CLI and Cursor
+### In Codex, Gemini CLI, Cursor, Copilot CLI and Windsurf
 
-All three read skills from `~/.agents/skills/`, so one link per skill covers them, with the same program, config and library:
+All five read skills from `~/.agents/skills/`, so one link per skill covers them, with the same program, config and library:
 
 ```bash
 mkdir -p ~/.agents/skills
@@ -171,8 +171,10 @@ On Windows, copy the four `skills\*` folders into `%USERPROFILE%\.agents\skills`
 - **Codex**: pick the skill with `/skills`, or ask in words ("load the rust research"). Codex runs shell commands in a sandbox by default; the window and the writes to `~/.config/researcher` need it to run outside, so approve that when Codex asks.
 - **Gemini CLI**: the skills activate when you ask in words. For `/researcher rust` and `/load-context`, also copy the commands: `mkdir -p ~/.gemini/commands && cp gemini/commands/*.toml ~/.gemini/commands/`, then `/commands reload`.
 - **Cursor**: the skills show up as `/researcher`, `/load-context`, `/mark` and `/topic`. Cursor also reads `~/.claude/skills/`, so the Claude Code install alone is enough there.
+- **GitHub Copilot CLI**: use `/researcher rust` or `/load-context` in a prompt, or ask in words. After linking, run `/skills reload` (or start a new session); `/skills list` shows them. Approve the `researcher` command when Copilot asks to run it.
+- **Windsurf** (now Devin Desktop): use the Devin Local agent, which shows the skills as `/researcher`, `/load-context`, `/mark` and `/topic` and lists them on its Customize page. The legacy Cascade agent does not read this folder. If sandboxing is on, let `researcher` run outside it, as for Codex.
 
-`/load-context` lists Claude Code and opencode chats only; Codex, Gemini and Cursor chats are not read yet. `/mark` works only inside Claude Code (the others do not pass their chat id). The window title says Claude Code unless you set `RESEARCHER_HOST`, for example `RESEARCHER_HOST=Codex`.
+`/load-context` lists Claude Code and opencode chats only; chats from the other agents are not read yet. `/mark` works only inside Claude Code (the others do not pass their chat id). The window title says Claude Code unless you set `RESEARCHER_HOST`, for example `RESEARCHER_HOST=Codex`.
 
 ## Configure
 

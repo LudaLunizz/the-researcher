@@ -30,7 +30,7 @@ You keep research on disk (reports, notes, saved articles). Normally you would t
 
 Nothing is spent while the window is open, and nothing you leave unticked is read. Your own files are never changed or moved (only `--retitle`, which you switch on yourself, renames them).
 
-It works in Claude Code, opencode, Codex, Gemini CLI and Cursor (install steps in the README), and the same program loads earlier chats (`/load-context`) and project source code (`--profile`).
+It works in Claude Code, opencode, Codex, Gemini CLI, Cursor, GitHub Copilot CLI and Windsurf (install steps in the README), and the same program loads earlier chats (`/load-context`) and project source code (`--profile`).
 
 ## 2. Install and first run
 
