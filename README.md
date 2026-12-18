@@ -139,6 +139,20 @@ It checks the `.exe` against `SHA256SUMS.txt`, puts it in `%LOCALAPPDATA%\Progra
 - Nothing else needed: no Visual C++ Redistributable, no poppler, no Python.
 - By hand: check the file with `Get-FileHash` against `SHA256SUMS.txt`, rename it to `researcher.exe`, put it on your PATH, and copy `skills\researcher`, `skills\load-context`, `skills\mark` and `skills\topic` into `%USERPROFILE%\.claude\skills`. Build it yourself with `cargo build --locked --release` (MSVC toolchain).
 
+### Supported agents
+
+| Agent | Skills folder | Start it with | `/load-context` lists its chats | `/mark` |
+|---|---|---|:---:|:---:|
+| [Claude Code](https://claude.com/claude-code) | `~/.claude/skills/` | `/researcher rust` | yes | yes |
+| [opencode](https://opencode.ai) | `~/.config/opencode/skills/` (also reads `~/.claude/skills/` and `~/.agents/skills/`) | `/researcher rust` | yes (`opencode = true`) | no |
+| Codex | `~/.agents/skills/` | `/skills`, or ask in words | no | no |
+| Gemini CLI | `~/.agents/skills/` (+ `gemini/commands/` for the slash form) | `/researcher rust`, or ask in words | no | no |
+| Cursor | `~/.agents/skills/` or `~/.claude/skills/` | `/researcher` | no | no |
+| GitHub Copilot CLI | `~/.agents/skills/` | `/researcher` in a prompt | no | no |
+| Windsurf (Devin Local) | `~/.agents/skills/` | `/researcher` | no | no |
+
+`/researcher` and `/topic` work the same in all of them. On Windows, `~` is `%USERPROFILE%`. The steps per agent are below.
+
 ### In opencode
 
 The same skill works in [opencode](https://opencode.ai), with the same program, config, library and usage log:
