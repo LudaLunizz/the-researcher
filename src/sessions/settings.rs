@@ -25,6 +25,8 @@ pub(crate) struct Settings {
     /// Also list opencode's chats (opt-in, asks the `opencode` program).
     pub(super) opencode: bool,
     pub(super) opencode_cmd: String,
+    /// `--context` starts its output with `LOAD ONLY`, so the skill replies in one line (opt-in).
+    pub(super) load_only: bool,
 }
 
 /// The `[sessions]` settings, or None when sessions are off.
@@ -62,5 +64,6 @@ pub(crate) fn settings(cfg: &Config) -> Option<Settings> {
         }
         _ => "opencode".into(),
     };
-    Some(Settings { idle_minutes, projects_dir: util::user_path(&dir), extra_dirs, opencode, opencode_cmd })
+    let load_only = util::truthy_toml(sec.get("load_only"));
+    Some(Settings { idle_minutes, projects_dir: util::user_path(&dir), extra_dirs, opencode, opencode_cmd, load_only })
 }

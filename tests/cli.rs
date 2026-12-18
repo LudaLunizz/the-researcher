@@ -1395,6 +1395,16 @@ fn context_needs_sessions_on() {
 }
 
 #[test]
+fn context_load_only_is_said_first_when_set() {
+    let (s, _) = context_env();
+    assert!(!s.e.run(&["--context", "noname"]).1.contains("LOAD ONLY"));
+    s.e.append_cfg("load_only = true\n");
+    let (code, out) = s.e.run(&["--context", "noname"]);
+    assert_eq!(code, 5);
+    assert!(out.starts_with("LOAD ONLY"), "{out}");
+}
+
+#[test]
 fn context_new_preset_without_popup_loads_nothing() {
     let (s, _) = context_env();
     let (code, out) = s.e.run(&["--context", "noname"]);
