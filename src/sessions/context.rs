@@ -233,6 +233,9 @@ pub(crate) fn prep(cfg: &Config, a: &ContextArgs, role: Role) -> Result<Chats, u
         }
         return Err(util::Exit(0));
     }
+    if st.load_only {
+        say("LOAD ONLY: reply in one line whether it loaded; no summary, no question".into());
+    }
     let names: Vec<String> = if a.names.is_empty() {
         vec![DEFAULT_PRESET.to_string()]
     } else {

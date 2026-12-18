@@ -186,7 +186,10 @@ enabled = true
 # opencode_cmd = "/path/to/opencode"   # when it is not on PATH
 # idle_minutes = 10                # a session untouched this long counts as closed
 # extra_dirs = ["~/old-chats"]     # folders with chats moved out of ~/.claude/projects
+# load_only = true                # the agent only loads and replies in one line: no summary, no question
 ```
+
+**Load only.** With `load_only = true`, `/load-context` reads only what you ticked and answers "Loaded: N chats." or "Not loaded." with the reason, nothing more: no summary of the chats and no follow-up question. Without it, the agent gives one line per chat with what matters now and asks about the next step.
 
 **Moved chats.** If chats are moved away on `/clear` or to an archive drive, list those folders in `extra_dirs`. Both `<folder>/<project>/<id>.jsonl` and `<folder>/<anything>/projects/<project>/<id>.jsonl` are read. A chat keeps its name and presets after it moves.
 
