@@ -22,4 +22,4 @@ Read the output and answer in one line:
 - `SESSION ERROR: this chat's id is not known here` → only Claude Code passes its chat id; opencode, Codex, Gemini CLI, Cursor, Copilot CLI and Windsurf do not. Tell the user to mark the chat in the `/load-context` window with its **mark** button once the chat is closed, or by id: `researcher --mark="note" --chat ID`.
 - Any other `SESSION ERROR` → show it in one line.
 
-The chats in the `/load-context` window have a **mark** / **marked** button too, so a chat that was never marked can be set apart there later. Marking changes nothing about what is loaded; it only adds the Marked chip.
+The chats in the `/load-context` window have a **mark** / **unmark** button too, so a chat that was never marked can be set apart there later. Marking changes nothing about what is loaded; it only adds the Marked chip.
