@@ -319,7 +319,7 @@ mod tab_tests {
         assert!(h.query_by_label("The sysmon thing").is_some(), "the unticked chat vanished");
     }
 
-    /// The Marked chip shows the set-apart chats whatever their age, a click on mark / marked
+    /// The Marked chip shows the set-apart chats whatever their age, a click on mark / unmark
     /// places or takes the mark off, and the changes come back with the picks.
     #[test]
     fn the_marked_chip_finds_marked_chats_and_marks_come_back() {
@@ -346,7 +346,7 @@ mod tab_tests {
         assert!(h.query_by_label_contains("days of work").is_some(), "its note did not show");
         assert!(h.query_by_label_contains("Some other chat").is_none(), "an unmarked chat showed");
         // take the mark off, then (under All) place one on the other chat and tick it
-        h.get_by_label("marked").click();
+        h.get_by_label("unmark").click();
         h.run_steps(3);
         assert!(h.query_by_label("Marked (0)").is_some());
         h.get_by_label("All (2)").click();

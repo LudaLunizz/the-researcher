@@ -269,7 +269,7 @@ pub(super) fn draw_rows(ui: &mut egui::Ui, rows: &mut [Row], v: &mut View, inden
                     }
                 }
                 if v.kind.is_chats() {
-                    let star = if r.marked { "marked" } else { "mark" };
+                    let star = if r.marked { "unmark" } else { "mark" };
                     let tip = if r.marked {
                         "Take the mark off: this chat goes back among the others"
                     } else {
