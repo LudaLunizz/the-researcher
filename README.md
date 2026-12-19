@@ -305,4 +305,6 @@ The egui window is tested without a display (`egui_kittest` renders the real win
 
 ## License
 
+Copyright © 2026 LudaLunizz.
+
 MIT, see [LICENSE](LICENSE). Your own documents and config are never part of this repository and are not covered by it.
