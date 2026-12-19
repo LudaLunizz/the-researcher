@@ -1,14 +1,14 @@
-The README now ends with a copyright line.
+A marked chat's button in `/load-context` now says **unmark**.
 
-- **README copyright.** The README now says "Copyright © 2026 LudaLunizz." No change in the program itself since v0.7.37.
+- **Unmark is easy to find** (#265). The button on a marked chat used to read "marked", which looked like a status label and hid that a click takes the mark off. It now reads **unmark**: click it and press Load (or **Save marks and names**) to take a chat back out of the Marked chip. `/mark off` and `researcher --unmark --chat ID` work as before.
 
-Install (Linux): download `researcher-v0.7.38-x86_64-linux`, check it against `SHA256SUMS.txt`, and put it on your PATH as `researcher`:
+Install (Linux): download `researcher-v0.7.39-x86_64-linux`, check it against `SHA256SUMS.txt`, and put it on your PATH as `researcher`:
 
 ```bash
 sha256sum -c --ignore-missing SHA256SUMS.txt
-install -m 755 researcher-v0.7.38-x86_64-linux ~/.local/bin/researcher
+install -m 755 researcher-v0.7.39-x86_64-linux ~/.local/bin/researcher
 ```
 
-Install (Windows): download `researcher-v0.7.38-x86_64-windows.exe` and `install.ps1`, then run `.\install.ps1` in PowerShell.
+Install (Windows): download `researcher-v0.7.39-x86_64-windows.exe` and `install.ps1`, then run `.\install.ps1` in PowerShell.
 
-Or build it yourself with `cargo install --locked --path .`. Then install the skills as described in the README. If you use `load_only`, update the skills too (the `/load-context` skill changed).
+Or build it yourself with `cargo install --locked --path .`. Then install the skills as described in the README; the `mark` and `load-context` skills now name the **unmark** button.
