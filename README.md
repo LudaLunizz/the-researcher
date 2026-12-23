@@ -318,3 +318,5 @@ The egui window is tested without a display (`egui_kittest` renders the real win
 Copyright © 2026 LudaLunizz.
 
 MIT, see [LICENSE](LICENSE). Your own documents and config are never part of this repository and are not covered by it.
+
+Contact: hello@ludalunizz.com.
