@@ -78,7 +78,15 @@ A library grows fast. After a few weeks you have dozens of reports and no map. `
 /topic zero-knowledge proofs
 ```
 
-The agent breaks the topic into the questions a good report would answer — what it is, how it works, the trade-offs, the current state — and checks each one against your library by title. Nothing is loaded into context; it reads only the catalog (one line per document). The result is a table:
+First it gives you the field's own words, so your next prompt says exactly what you mean:
+
+| Term | Means | Use it instead of |
+|---|---|---|
+| zk-SNARK | a short proof that is quick to check; needs a trusted setup | "small ZK proof" |
+| zk-STARK | a proof with no trusted setup; larger, post-quantum safe | |
+| prover / verifier | the side that makes the proof / the side that checks it | "sender / receiver" |
+
+Then it breaks the topic into the questions a good report would answer — what it is, how it works, the trade-offs, the current state — written in those terms, and checks each one against your library by title. Nothing is loaded into context; it reads only the catalog (one line per document):
 
 | # | To research | In the library |
 |---|---|---|
