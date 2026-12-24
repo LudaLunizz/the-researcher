@@ -20,6 +20,8 @@ The Researcher turns that into one command:
 
 A window opens with your library, every document with its size in tokens. Tick what this session needs. Press **Load**. Claude reads exactly those, as clean, squeezed text. Nothing you left unticked is read.
 
+<p align="center"><img src="docs/img/demo.gif" width="720" alt="The Researcher popups: research sets, earlier chats and a project profile"></p>
+
 Works in [Claude Code](https://claude.com/claude-code), [opencode](https://opencode.ai), Codex, Gemini CLI, Cursor, GitHub Copilot CLI and Windsurf, on Linux and Windows. A single Rust binary: no server, no Python. New here? Start with the [user manual](docs/MANUAL.md).
 
 ## Format is cost
