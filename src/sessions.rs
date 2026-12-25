@@ -16,12 +16,12 @@ pub(crate) use self::context::{Chats, ContextArgs, finish, prep, tab};
 use self::context::{chat_catalog, chat_label, chat_label_short, chat_to_mark, chats_up_to, last_of, usage_of_chats};
 use self::opencode::scan_opencode;
 use self::registry::{
-    find_session, is_opencode, label, load_registry, local_time, rec_name, register, save_registry,
+    find_session, is_opencode, label, load_registry, local_time, now_secs, rec_name, register, save_registry,
     save_registry_noted, scan_sessions, sessions, sessions_mut, set_name, up_to_date, when,
 };
 use self::settings::{NAME_MAX, SESSION_ID_RE, SESSION_LOAD_MAX};
 pub(crate) use self::settings::{Settings, settings};
-use self::transcript::{clean_name, read_transcript, s, session_info, session_text};
+use self::transcript::{clean_name, read_transcript, s, session_chars, session_info, session_text};
 
 #[cfg(test)]
 mod tests {

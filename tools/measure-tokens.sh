@@ -122,7 +122,7 @@ while IFS=$'\t' read -r id file src; do
   printf '%-44.44s %9d %9d %9s %8s\n' "$id" "$orig_tok" "$text_tok" "$pdf_tok" "$cpt"
   tot_orig=$((tot_orig + orig_tok)); tot_text=$((tot_text + text_tok)); tot_chars=$((tot_chars + chars))
   n=$((n + 1))
-done < <(jq -r 'to_entries | sort_by(.key)[] | [.key, .value.file, .value.src] | @tsv' "$index")
+done < <(jq -r 'to_entries | map(select(.value.failed == null and .value.file != null)) | sort_by(.key)[] | [.key, .value.file, .value.src] | @tsv' "$index")
 
 [ "$n" -gt 0 ] || { echo "nothing to count" >&2; exit 1; }
 echo

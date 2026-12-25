@@ -11,15 +11,10 @@ use crate::marks;
 use crate::popup;
 use crate::usage::CHARS_PER_K;
 use crate::util::{self, chars, py_strip};
-use regex::Regex;
 use serde_json::{Map, Value, json};
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
-use std::sync::LazyLock;
-
-/// A preset name: lowercase letters, digits, `.`, `_`, `-` (like a set name).
-pub(super) static PRESET_RE: LazyLock<Regex> = LazyLock::new(|| util::regex(r"^[a-z0-9][a-z0-9._-]*$"));
 
 /// The preset used when none is named.
 pub(crate) const DEFAULT_PRESET: &str = "default";
@@ -154,6 +149,7 @@ pub(super) fn chat_sections(names: &[String], catalog: &[String], presets: &Choi
                 kind: SetKind::Custom,
                 docs: catalog.to_vec(),
                 ticked: main.iter().cloned().collect(),
+                asked: !main.is_empty(),
                 main,
                 other,
                 new,
@@ -241,7 +237,7 @@ pub(crate) fn prep(cfg: &Config, a: &ContextArgs, role: Role) -> Result<Chats, u
     } else {
         library::dedupe(a.names.iter().map(|n| n.trim().to_lowercase()))
     };
-    let bad: Vec<&str> = names.iter().filter(|n| !PRESET_RE.is_match(n)).map(String::as_str).collect();
+    let bad: Vec<&str> = names.iter().filter(|n| !popup::valid_preset(n)).map(String::as_str).collect();
     if !bad.is_empty() {
         say(format!("bad preset name(s): {} (use lowercase letters, digits, . _ -)", bad.join(", ")));
         return Err(util::Exit(crate::EXIT_NAME));
@@ -251,7 +247,7 @@ pub(crate) fn prep(cfg: &Config, a: &ContextArgs, role: Role) -> Result<Chats, u
     let me = std::env::var("CLAUDE_CODE_SESSION_ID").unwrap_or_default().to_lowercase();
     let mut reg = load_registry(a.reg_path);
     let mut live = None; // inside opencode: the opencode chat that runs this
-    scan_sessions(&mut reg, &st, 0.0, &me, a.reg_path, std::env::var_os("OPENCODE").is_some(), &mut live);
+    scan_sessions(&mut reg, &st, 0.0, &me, a.reg_path, role, &mut live);
     if let Err(e) = save_registry(a.reg_path, &reg) {
         say(format!("could not save the session registry to {}: {e}", a.reg_path.display()));
     }
@@ -342,21 +338,11 @@ pub(super) fn save_presets(
     saved_any
 }
 
-/// Marks or names changed in a tab where no chat was ticked: save those, load nothing. Not in
-/// `--setup`: there an empty tick list is the preset to save.
-fn edits_only(setup: bool, picks: Option<&popup::TabPick>) -> bool {
-    !setup
-        && picks.is_some_and(|t| {
-            (!t.marks.is_empty() || !t.renames.is_empty()) && t.picks.iter().all(|p| p.ticked.is_empty())
-        })
-}
-
 /// Save and load what was picked (`picks` None: no popup, the saved presets). Returns the exit
 /// code.
 pub(crate) fn finish(c: Chats, cfg: &Config, a: &ContextArgs, picks: Option<popup::TabPick>) -> i32 {
     let Chats { mut presets, names, mut reg, catalog, secs, role } = c;
     let secondary = role.is_secondary();
-    let edits_only = edits_only(a.mode.is_setup(), picks.as_ref());
     let unsaved: Vec<&str> = names.iter().filter(|n| !presets.contains_key(*n)).map(String::as_str).collect();
     if picks.is_none() && !unsaved.is_empty() {
         if !secondary {
@@ -404,9 +390,14 @@ pub(crate) fn finish(c: Chats, cfg: &Config, a: &ContextArgs, picks: Option<popu
                 // renamed in the file as it is now: a rename another run saved meanwhile stays
                 let mut fresh = load_registry(a.reg_path);
                 for (sid, name) in &t.renames {
-                    set_name(&mut reg, sid, name);
+                    let done = set_name(&mut reg, sid, name);
                     set_name(&mut fresh, sid, name);
-                    println!("RENAMED {}", chat_label(sid, &sessions(&reg)[sid]));
+                    let what = chat_label(sid, &sessions(&reg)[sid]);
+                    if done {
+                        println!("RENAMED {what}");
+                    } else {
+                        println!("NOT RENAMED {what}: no automatic name (no title or prompt found)");
+                    }
                 }
                 if let Err(e) = save_registry(a.reg_path, &fresh) {
                     println!("could not save the session registry to {}: {e}", a.reg_path.display());
@@ -425,13 +416,13 @@ pub(crate) fn finish(c: Chats, cfg: &Config, a: &ContextArgs, picks: Option<popu
             })
             .collect(),
     };
-    if (secondary || edits_only) && picks.iter().all(|p| p.ticked.is_empty()) {
-        return 0; // the other tab, left alone
+    // nothing ticked (the other tab left alone, only marks or names changed, or a first-use
+    // Remember that was ticked for the user): no preset saved, nothing loaded. Not in `--setup`:
+    // there an empty tick list is the preset to save.
+    if !a.mode.is_setup() && picks.iter().all(|p| p.ticked.is_empty()) {
+        return 0;
     }
 
-    if picks.iter().any(|p| p.remember || a.mode.is_setup()) {
-        presets = library::load_choices(a.presets_path); // a preset another run saved meanwhile stays
-    }
     // a chat whose folder is not there (an unmounted drive) or whose file still is (the running
     // chat) is away, not deleted
     let away = |d: &String| {
@@ -440,9 +431,16 @@ pub(crate) fn finish(c: Chats, cfg: &Config, a: &ContextArgs, picks: Option<popu
             f.is_file() || f.parent().is_some_and(|dir| !dir.is_dir())
         })
     };
-    let saved_any = save_presets(&mut presets, &picks, &catalog, a.mode.is_setup(), &away);
-    if saved_any && let Err(e) = library::save_choices(a.presets_path, &presets) {
-        println!("could not save the presets to {}: {e}", a.presets_path.display());
+    if picks.iter().any(|p| p.remember || a.mode.is_setup()) {
+        // re-read under the lock: a preset another run saved meanwhile stays
+        crate::marks::locked(a.presets_path, || {
+            presets = library::load_choices(a.presets_path);
+            if save_presets(&mut presets, &picks, &catalog, a.mode.is_setup(), &away)
+                && let Err(e) = library::save_choices(a.presets_path, &presets)
+            {
+                println!("could not save the presets to {}: {e}", a.presets_path.display());
+            }
+        });
     }
     if a.mode.is_setup() {
         println!("setup only: nothing loaded");
@@ -456,7 +454,14 @@ pub(crate) fn finish(c: Chats, cfg: &Config, a: &ContextArgs, picks: Option<popu
     for sid in catalog.iter().filter(|d| chosen.contains(d)) {
         let rec = &map[sid];
         let file = rec.get("file").and_then(Value::as_str).unwrap_or("").to_string();
-        let text = session_text(sid, rec, &read_transcript(Path::new(&file)));
+        let entries = match read_transcript(Path::new(&file)) {
+            Ok(e) => e,
+            Err(e) => {
+                println!("UNREADABLE  chat {} ({e})", chat_label(sid, rec));
+                continue;
+            }
+        };
+        let text = session_text(sid, rec, &entries);
         labels.push(chat_label(sid, rec));
         docs.push((format!("sessions/{sid}"), file, text));
     }
@@ -495,17 +500,53 @@ mod tests {
     use super::*;
     use std::collections::BTreeMap;
 
+    /// Nothing ticked in a load (only a mark placed, Remember pre-ticked on first use): no empty
+    /// preset is saved. In `--setup` the empty preset is saved.
     #[test]
-    fn setup_saves_an_empty_preset_even_with_a_mark() {
-        let t = popup::TabPick {
-            picks: Vec::new(),
-            renames: BTreeMap::new(),
-            marks: [("aaaa".to_string(), true)].into(),
-            chip: crate::bands::Chip::All,
-            group: crate::kinds::Grouping::default(),
+    fn nothing_ticked_saves_no_preset_unless_setup() {
+        let tmp = tempfile::tempdir().unwrap();
+        let p = |n: &str| tmp.path().join(n);
+        let (reg, presets, out, cfg_path, ui) =
+            (p("sessions.json"), p("contexts.json"), p("out"), p("config.toml"), p("ui.json"));
+        let run = |mode: Mode| {
+            let chats = Chats {
+                presets: Choices::new(),
+                names: vec![DEFAULT_PRESET.into()],
+                reg: load_registry(&reg),
+                catalog: vec!["aaaa".into()],
+                secs: Vec::new(),
+                role: Role::Primary,
+            };
+            let pick = popup::Pick {
+                name: DEFAULT_PRESET.into(),
+                ticked: BTreeSet::new(),
+                remember: true,
+                save_as: DEFAULT_PRESET.into(),
+                title: None,
+            };
+            let t = popup::TabPick {
+                picks: vec![pick],
+                renames: BTreeMap::new(),
+                marks: [("aaaa".to_string(), true)].into(),
+                chip: crate::bands::Chip::All,
+                group: crate::kinds::Grouping::default(),
+            };
+            let a = ContextArgs {
+                names: &[],
+                mode,
+                list: false,
+                reg_path: &reg,
+                presets_path: &presets,
+                out_dir: &out,
+                cfg_path: &cfg_path,
+                ui_path: &ui,
+            };
+            finish(chats, &Config::new(), &a, Some(t))
         };
-        assert!(edits_only(false, Some(&t)), "a plain load with only a mark loads nothing");
-        assert!(!edits_only(true, Some(&t)), "--setup goes on and saves the (empty) preset");
-        assert!(!edits_only(false, None));
+        assert_eq!(run(Mode::Load), 0);
+        assert!(!presets.exists(), "an empty preset was saved");
+        assert!(!out.exists(), "an empty load was written");
+        assert_eq!(run(Mode::Setup), 0);
+        assert!(library::load_choices(&presets).contains_key(DEFAULT_PRESET));
     }
 }

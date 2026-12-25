@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
 //! opencode chats: running opencode, reading its exports and registering them.
 
-use super::{Settings, read_transcript, register, up_to_date};
+use super::{Settings, is_opencode, now_secs, read_transcript, register, up_to_date};
+use crate::kinds::Role;
 use crate::util::{self, py_strip};
 use regex::Regex;
 use serde_json::{Map, Value, json};
@@ -10,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{LazyLock, Mutex};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 /// opencode session ids: `ses_` and letters/digits (case matters).
 pub(super) static OC_ID_RE: LazyLock<Regex> = LazyLock::new(|| util::regex(r"^ses_[A-Za-z0-9]+$"));
@@ -93,7 +94,10 @@ pub(super) fn oc_run(cmd: &str, args: &[&str]) -> Result<Vec<u8>, OpencodeError>
                     secs: limit.as_secs(),
                 });
             }
-            Err(_) => break None,
+            Err(_) => {
+                kill_group(&mut child);
+                break None;
+            }
         }
     };
     if !status.is_some_and(|s| s.success()) {
@@ -169,14 +173,20 @@ pub(super) fn oc_entries(export: &Value, dir: &str) -> Vec<Value> {
 
 /// Add opencode's chats (top-level ones; sub-agent sessions are not listed by opencode) to the
 /// registry. Each changed chat is exported once and cached as a transcript next to the registry.
+/// The quiet second tab of a window says nothing about chats left out.
 pub(super) fn scan_opencode(
     reg: &mut Map<String, Value>,
     st: &Settings,
     idle_secs: f64,
     reg_path: &Path,
-    in_opencode: bool,
+    role: Role,
     live_out: &mut Option<String>,
 ) -> usize {
+    let say = |m: String| {
+        if !role.is_secondary() {
+            println!("{m}");
+        }
+    };
     // every chat, not only the 100 newest; an opencode without --max-count gets the old call,
     // and then the list may be cut short (`complete` false: nothing is pruned)
     let max = OC_LIST_MAX.to_string();
@@ -191,18 +201,18 @@ pub(super) fn scan_opencode(
     let list = match listed {
         Ok(b) => serde_json::from_slice::<Value>(&b).ok().and_then(|v| v.as_array().cloned()),
         Err(e) => {
-            println!("OPENCODE SKIPPED ({e}): opencode chats left out");
+            say(format!("OPENCODE SKIPPED ({e}): opencode chats left out"));
             return 0;
         }
     };
     let Some(list) = list else {
-        println!("OPENCODE SKIPPED (unreadable session list): opencode chats left out");
+        say("OPENCODE SKIPPED (unreadable session list): opencode chats left out".into());
         return 0;
     };
-    let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64());
+    let now = now_secs();
     let upd = |v: &Value| v.get("updated").and_then(Value::as_f64).unwrap_or(0.0) / 1000.0;
     // inside opencode, the chat that runs this is the newest one, still being written
-    let live = if in_opencode {
+    let live = if std::env::var_os("OPENCODE").is_some() {
         list.iter()
             .filter(|v| now - upd(v) < 600.0)
             .max_by(|a, b| upd(a).total_cmp(&upd(b)))
@@ -230,7 +240,10 @@ pub(super) fn scan_opencode(
         }
         if fs::metadata(&path).is_ok_and(|m| m.is_file() && util::mtime_secs(&m) >= mtime) {
             // exported after its last change (an empty chat never gets a record): read the copy
-            added += register(reg, sid, &path, mtime, "opencode", Some("opencode"), &read_transcript(&path));
+            match read_transcript(&path) {
+                Ok(entries) => added += register(reg, sid, &path, mtime, "opencode", Some("opencode"), &entries),
+                Err(e) => say(format!("NOTE: could not read the copy of opencode chat {sid}: {e}")),
+            }
             continue;
         }
         let dir = v.get("directory").and_then(Value::as_str).unwrap_or("").to_string();
@@ -292,10 +305,10 @@ pub(super) fn scan_opencode(
         } else {
             "opencode export failed or gave no readable chat".to_string()
         };
-        println!(
+        say(format!(
             "OPENCODE PARTIAL ({why}): {left_out} of {} changed opencode chats left out, tried again next time",
             todo.len()
-        );
+        ));
     }
     added
 }
@@ -308,11 +321,7 @@ fn prune_deleted(reg: &mut Map<String, Value>, list: &[Value], cache: &Path) {
         list.iter().filter_map(|v| v.get("id").and_then(Value::as_str)).collect();
     let gone: Vec<String> = super::sessions(reg)
         .iter()
-        .filter(|(sid, rec)| {
-            rec.get("source").and_then(Value::as_str) == Some("opencode")
-                && OC_ID_RE.is_match(sid)
-                && !live.contains(sid.as_str())
-        })
+        .filter(|(sid, rec)| is_opencode(rec) && OC_ID_RE.is_match(sid) && !live.contains(sid.as_str()))
         .map(|(sid, _)| sid.clone())
         .collect();
     let map = super::sessions_mut(reg);

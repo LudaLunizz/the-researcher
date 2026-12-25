@@ -58,7 +58,7 @@ pub(crate) fn usage_file() -> PathBuf {
     util::join(&data_home(), "usage.jsonl")
 }
 
-fn sent_file() -> PathBuf {
+pub(crate) fn sent_file() -> PathBuf {
     util::join(&data_home(), "usage-sent")
 }
 
@@ -229,16 +229,10 @@ fn has_twin(path: &Path, form: &str) -> bool {
 }
 
 /// What a document loaded from `path` is counted against: see `before`.
-fn counted_as(path: &Path, before: Option<&str>) -> &'static str {
+fn counted_as(path: &Path, before: Option<&'static str>) -> &'static str {
     let loaded = format_of(path);
     match before {
-        Some(b) if b != loaded && has_twin(path, b) => {
-            if b == "pdf" {
-                "pdf"
-            } else {
-                "html"
-            }
-        }
+        Some(b) if b != loaded && has_twin(path, b) => b,
         _ => loaded,
     }
 }
@@ -343,12 +337,18 @@ pub(crate) fn record(
     docs: &[String],
     texts: &mut Texts,
     paths: &BTreeMap<String, PathBuf>,
-    before: Option<&str>,
+    before: Option<&'static str>,
 ) -> std::io::Result<Value> {
     let (counts, vs, src_bytes) = tally(docs, texts, paths, before);
-    let lib: Vec<&String> = paths.keys().filter(|d| texts.has(d)).collect();
-    let lib_chars: usize = lib.iter().map(|d| texts.len(d)).sum();
-    build(&counts, Some(&vs), src_bytes, docs.iter().map(|d| texts.raw_chars(d)).sum(), (lib.len(), lib_chars))
+    build(&counts, Some(&vs), src_bytes, docs.iter().map(|d| texts.raw_chars(d)).sum(), lib_size(texts, paths))
+}
+
+/// (documents, characters) of the library, counting only documents whose text is at hand: a load
+/// without the window must not wait while every other document is converted just for this number.
+/// The loaded documents are always among them.
+fn lib_size(texts: &Texts, paths: &BTreeMap<String, PathBuf>) -> (usize, usize) {
+    let lens: Vec<usize> = paths.keys().filter_map(|d| texts.len_if_stored(d)).collect();
+    (lens.len(), lens.iter().sum())
 }
 
 /// (documents, characters) per format.
@@ -362,7 +362,7 @@ fn tally(
     docs: &[String],
     texts: &mut Texts,
     paths: &BTreeMap<String, PathBuf>,
-    before: Option<&str>,
+    before: Option<&'static str>,
 ) -> (PerFormat, BTreeMap<&'static str, usize>, u64) {
     let mut counts = PerFormat::new();
     let mut vs: BTreeMap<&'static str, usize> = BTreeMap::new();
@@ -415,7 +415,6 @@ pub(crate) fn finish(cfg: &toml::Table, cfg_path: &Path, rec: &Value) -> Option<
 fn continue_after_sent() {
     let sent = sent_mark();
     if sent > base() {
-        // best effort: without it the new records are still logged, only numbered from 1
         // lint-allow(drop-call-result): the number is best effort: without it new records are still logged, only numbered from 1
         let _ = util::write_atomic(&base_file(), format!("{sent}\n").as_bytes());
     }
@@ -464,7 +463,7 @@ pub(crate) struct Summary {
     pub tokens_squeezed: f64,
     /// reading text instead of the HTML/PDF originals (records that say their formats only)
     pub tokens_converted: f64,
-    /// how many records say their formats (version 2)
+    /// how many records say their formats (version 2 or later)
     pub loads_with_formats: usize,
     pub tokens_unticked: f64,
 }
@@ -802,6 +801,37 @@ mod tests {
         assert_eq!(counts["md"], (2, chars));
         assert_eq!(vs["md"], chars);
         assert_eq!(bytes, 4); // b.md only
+    }
+
+    #[test]
+    fn saved_per_char_matches_the_worker() {
+        let js = include_str!("../worker/src/index.js");
+        let line = js.lines().find(|l| l.contains("const SAVED_PER_CHAR =")).unwrap();
+        let body = line.split_once('{').unwrap().1.split_once('}').unwrap().0;
+        let worker: Vec<(&str, f64)> = body
+            .split(',')
+            .map(|kv| {
+                let (k, v) = kv.split_once(':').unwrap();
+                (k.trim(), v.trim().parse().unwrap())
+            })
+            .collect();
+        assert_eq!(worker, SAVED_PER_CHAR);
+    }
+
+    #[test]
+    fn the_library_size_converts_nothing() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (lib, store) = (tmp.path().join("lib"), tmp.path().join("store"));
+        fs::create_dir_all(&lib).unwrap();
+        fs::write(lib.join("a.md"), "alpha").unwrap();
+        fs::write(lib.join("b.md"), "beta").unwrap();
+        let paths: BTreeMap<String, PathBuf> =
+            [("a".to_string(), lib.join("a.md")), ("b".to_string(), lib.join("b.md"))].into();
+        let mut texts = Texts::new(&paths, &store);
+        assert!(texts.has("a")); // the one document loaded
+        assert_eq!(lib_size(&texts, &paths), (1, 5));
+        texts.flush();
+        assert_eq!(fs::read_dir(&store).unwrap().count(), 2); // a's copy and the index, no copy of b
     }
 
     #[test]

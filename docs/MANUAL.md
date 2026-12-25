@@ -59,7 +59,7 @@ To try it on made-up documents first: `researcher --library examples/library rus
 
 | You type | What happens |
 |---|---|
-| `/researcher rust` | Window for the set `rust`. Your last choice is pre-ticked. |
+| `/researcher rust` | Window for the set `rust`, with nothing ticked; **Back to saved preset** ticks your last choice. |
 | `/researcher` | Same, for the `default_set` of your config. |
 | `/researcher rust web` | Two sets in one window. A document in both is loaded once. |
 | `/researcher side-project` | A name you never defined is a **custom set**: the first time the window shows your whole library with nothing ticked, and what you tick becomes that set. |
@@ -88,11 +88,11 @@ The window opens on a **Research** tab (or **Chats** for `/load-context`).
 - **Saved choice.** The research window always opens with nothing ticked; **Back to saved preset** ticks your saved choice for the set in one click (and `--no-popup` loads it). `--setup` shows the saved ticks so you can change them. A document added to the library since is marked **NEW** and is never ticked on its own.
 - **Remember.** Keeps the current ticks as the default for this set. It is pre-ticked the first time only, so a one-off pick does not overwrite a good default.
 - **Your library.** The rest of the library, below the set's own documents. It opens unfolded, so all research is in view; fold it with its heading.
-- **All | topics (research).** The research tab always opens on **All**, so the whole library is in view at once. Next to it is one chip per set in `config.toml` (`linux`, `macos`, `bananasplit`, ...), with its count: a chip shows only that set's documents. A set's display name (**rename**) is used as its chip label. When a piece of research was done is not shown here.
+- **All | topics (research).** The research tab always opens on **All**, so the whole library is in view at once. Next to it is one chip per set in `config.toml` (`linux`, `macos`, `rust`, ...), with its count: a chip shows only that set's documents. A set's display name (**rename**) is used as its chip label. When a piece of research was done is not shown here.
 - **Day | Week | Month | All (chats).** The chats tab always opens on **All** with nothing ticked. Chips that show only chats active in the last 24 hours, 7 days or 30 days. A ticked row that a chip hides is still loaded, and stays in view; the line above the buttons says how many.
 - **Group by: time | folder (chats).** Time puts rows under Today, Yesterday, Earlier this week and so on. Folder groups by project folder. Research is always grouped by folder.
 - **Filter box.** Finds by words in the name, the id or the folder.
-- **rename.** Next to a row (or double-click it) gives a document, a set or a chat a display name. Enter keeps it, Esc undoes it. Your files are never touched; names are kept in `names.json`. For a chat, an empty name gives its first prompt back.
+- **rename.** Next to a row (or double-click it) gives a document, a set or a chat a display name. Enter keeps it, Esc undoes it. Esc in a text box (the filter, a name) only leaves the box; Esc anywhere else closes the window and loads nothing. Your files are never touched; names are kept in `names.json`. For a chat, an empty name gives its first prompt back.
 - **Load.** Loads what is ticked, in all tabs. The button says what it will load, for example "Load 3 chats + 5 docs".
 - **Cancel (load nothing).** Always leaves without sending anything.
 
@@ -131,7 +131,7 @@ docs = ["myapp/roadmap"]
 
 ### Renaming documents (`--retitle`)
 
-Research that arrives from another tool often has a name of its own: `2026-11-24-Discord-TOS-on-bot-usage-and-what-to-do/report.html`, `GNOME-Stability-Research.pdf`. `researcher --retitle` gives such documents a name in your own style, for example `Discord Bot Rules 2026`. It is the one command that changes the library, so it is off until you add a `[retitle]` section to the config:
+Research that arrives from another tool often has a name of its own: `2026-03-02-how-async-runtimes-schedule-tasks-compared/report.html`, `Scheduler-Notes-Research.pdf`. `researcher --retitle` gives such documents a name in your own style, for example `Async Runtimes Compared 2026`. It is the one command that changes the library, so it is off until you add a `[retitle]` section to the config:
 
 ```toml
 [retitle]
@@ -145,9 +145,9 @@ min_age = 120                        # seconds a file must be unchanged before i
 
 # Optional: shorten long titles with an OpenAI-compatible endpoint (a local model, a free pool).
 [retitle.llm]
-url = "http://127.0.0.1:3001/v1/chat/completions"
+url = "http://127.0.0.1:8080/v1/chat/completions"
 model = "auto:fast"
-key_file = "~/.config/mypool/key"    # or RESEARCHER_LLM_KEY; sent as a Bearer token
+key_file = "~/.config/llm/key"       # or RESEARCHER_LLM_KEY; sent as a Bearer token
 # send_text = 600                    # characters of opening text sent with the title (0 = the title only)
 # timeout = 60
 
@@ -165,9 +165,9 @@ import = false
 archive = "~/research/originals/pdfs"
 ```
 
-**How a title is made.** The found title is the HTML `<title>` or first `<h1>` (the longer one), the first `# ` line of Markdown, or the first line of a PDF or text file; a one-word heading loses to a file name with more words. Then `strip` is applied and dates and "round N" are taken out. A title of up to three words with capitals ("Julius Caesar") is used as it is. A longer one goes to the endpoint when `[retitle.llm]` is set: it gets the title and the first `send_text` characters, nothing else, and must answer with a short title. Without an endpoint, or when it fails (once per run, then the rules do the rest), rules shorten it: a question opening goes, the title is cut at the first clause and kept to `max_words` words. The same found title always gets the same name, so a second inbox with the same report finds it. A file with no heading, no text and a one-word name (`supp2.pdf`) is reported as `UNCLEAR` and left alone.
+**How a title is made.** The found title is the HTML `<title>` or first `<h1>` (the longer one), the first `# ` line of Markdown, or the first line of a PDF or text file; a one-word heading loses to a file name with more words. Then `strip` is applied and dates and "round N" are taken out. A title of up to three words with capitals ("Julius Caesar") is not sent to the endpoint; only the rules below touch it. A longer one goes to the endpoint when `[retitle.llm]` is set: it gets the title and the first `send_text` characters, nothing else, and must answer with a short title. Without an endpoint, or when it fails (once per run, then the rules do the rest), rules shorten it: a question opening goes, the title is cut at the first clause and kept to `max_words` words. The same found title always gets the same name, so a second inbox with the same report finds it. A file with no heading, no text and a one-word name (`supp2.pdf`) is reported as `UNCLEAR` and left alone.
 
-**What changes.** A renamed document moves with all its files (`x.html` and `x.pdf` together), and its id follows in the `docs` lists of your sets (comments kept), in `choices.json`, `names.json` and `profiles.json`, so nothing turns `MISSING`. Globs in sets are left as written. An inbox copy is a new file in `to`: an HTML copy gets the new name as its `<title>` and first `<h1>`, a Markdown copy as its first `# ` line. A name that is taken gets ` (2)`. Nothing is ever written over. `{year}` and `{month}` come from a date in the file name, else in the name of the folder it sits in (`2026-11-24-topic/report.html`), else in the title, else from the file time. When `render` fails, makes no PDF or takes longer than 10 minutes, the copy is taken back out and the file stays new in the inbox, so the next run tries again. A file that is not UTF-8 is copied as it is (its title is not rewritten; the new name is in the file name).
+**What changes.** A renamed document moves with all its files (`x.html` and `x.pdf` together), and its id follows in the `docs` lists of your sets (comments kept), in `choices.json`, `names.json` and `profiles.json`, so nothing turns `MISSING`. Globs in sets are left as written. An inbox copy is a new file in `to`: an HTML copy gets the new name as its `<title>` and first `<h1>`, a Markdown copy as its first `# ` line. A name that is taken gets ` (2)`. Nothing is ever written over. `{year}` and `{month}` come from a date in the file name, else in the name of the folder it sits in (`2026-11-24-topic/report.html`), else in the title, else from the file time; a year alone (`Research-2024.pdf`) gives the year and the file time the month. When `render` fails, makes no PDF or takes longer than 10 minutes, the copy is taken back out and the file stays new in the inbox, so the next run tries again. A file that is not UTF-8 is copied as it is (its title is not rewritten; the new name is in the file name).
 
 **The `after` hook.** `examples/retitle-after.py` is a ready-made one with two optional jobs, switched on by environment variables (see its header): it repeats renames in a second copy of the library (a backup drive that only copies would otherwise keep the old name next to the new one; when the drive is not there the renames wait for the next run), and it adds each imported paper to an HTML list under "New arrivals" for you to sort by hand. A failing hook makes the run exit 1; the library is already changed by then.
 
@@ -195,7 +195,7 @@ enabled = true
 
 **Use it.** Type `/load-context` (or `researcher --context`). The window opens on **Chats** and lists every chat from every project folder, newest first. Each row shows the first prompt (or the name you gave it, here or with Claude Code's `/rename`), its size in tokens and the day it was last active. Tick chats and press **Load**. The chat you type the command in is never listed.
 
-**Presets.** `/load-context noname` is a preset named `noname`. The first time everything is unticked; tick what belongs there and keep **Remember** ticked. The window always opens on **All** with nothing ticked and every chat in view; **Back to saved preset** ticks the preset's chats in one click, `--context --setup NAME` shows them ticked, and `--no-popup` loads them. A chat started since shows NEW and is never ticked on its own. With no name the preset is `default`. A preset name uses lowercase letters, digits, `.`, `_` and `-`. The name field next to **Remember** renames a preset and moves its ticks.
+**Presets.** `/load-context website` is a preset named `website`. The first time everything is unticked; tick what belongs there and keep **Remember** ticked. The window always opens on **All** with nothing ticked and every chat in view; **Back to saved preset** ticks the preset's chats in one click, `--context --setup NAME` shows them ticked, and `--no-popup` loads them. A chat started since shows NEW and is never ticked on its own. With no name the preset is `default`. A preset name uses lowercase letters, digits, `.`, `_` and `-`. The name field next to **Remember** renames a preset and moves its ticks.
 
 **What is loaded.** Prompts and replies only, no tool calls or their output. A chat longer than 200,000 characters keeps its start and its end. The text goes to `~/.cache/researcher/`. A file of an earlier load stays there for an hour, so another session that is still reading it is not cut off; after that the next load removes it.
 
@@ -294,9 +294,9 @@ All JSON files are written through a temporary file and a rename, so a crash nev
 | `names.json` | Display names: `{"docs": {doc id: name}, "sets": {set name: name}}`. An empty name removes it. |
 | `ui.json` | `{"research" or "chats": {"chip": "day"\|"week"\|"month"\|"all", "group": "time"\|"folder"}}`: the grouping of the chats tab is kept; both tabs always open on All (research by folder). |
 | `marks.json` | `{chat id: {"at": day and time, "note": text}}`: the chats set apart with `--mark` or the window's mark button. |
-| `sessions.json` | `{"version": 1, "sessions": {chat id: {"name", "name_source", "registered", "file", "mtime", "project", "cwd", "started", "last", "first", "chars"}}}`: the registry of earlier chats. `name_source` says whether `name` is the automatic one or one you set. |
+| `sessions.json` | `{"version": 1, "sessions": {chat id: {"name", "name_source", "registered", "file", "mtime", "project", "cwd", "started", "last", "first", "chars"}}, "empty": {chat id: {"file", "mtime"}}}`: the registry of earlier chats; `empty` notes chats without a prompt yet, so they are not read again until they change. `name_source` says whether `name` is the automatic one or one you set. |
 | `text/.index.json` | `{doc id: {"file", "src", "size", "mtime_ns", "raw", "v"}}`: which source each text copy came from, the source's size and modified time, the characters before squeezing, and the converter version `v` (a copy is made again when any of them changes). |
-| `usage.jsonl` | One JSON object per line, one line per load: `v` (record version, now 3), `day`, `id` (install id), `docs`, `fmt` and `fmt_chars` (documents and characters per format `pdf`, `html`, `md`, `txt`, `chat`), `vs_chars` (the same characters counted against the format you read before), `src_bytes`, `raw`, `chars`, `lib_docs`, `lib_chars`, `tk` (characters per 1000 tokens, 2400). Lines that are not this schema are skipped. |
+| `usage.jsonl` | One JSON object per line, one line per load: `v` (record version, now 3), `day`, `id` (install id), `docs`, `fmt` and `fmt_chars` (documents and characters per format `pdf`, `html`, `md`, `txt`, `chat`), `vs_chars` (the same characters counted against the format you read before), `src_bytes`, `raw`, `chars`, `lib_docs` and `lib_chars` (the library documents that already have a text copy, and their characters: a load converts nothing just to count them), `tk` (characters per 1000 tokens, 2400). Lines that are not this schema are skipped. |
 | `usage-id` | The install id: 16 lowercase hex characters. Delete the file to start a new one. |
 | `usage-sent` | The `seq` of the last record sent (one number). |
 | `usage-last-send` | When the last send went through (unix seconds): the once-a-day clock of the background send. |
@@ -327,7 +327,8 @@ researcher --list                       sets, sizes, saved defaults
 researcher --sync [--prune]             convert the whole library to the text copy, load nothing;
                                         --prune also removes copies whose source file is gone
 researcher --catalog                    write catalog.md (every document, one path per line) to the
-                                        text folder, load nothing; the /topic skill reads it
+                                        text folder, load nothing; the /topic skill reads it (a
+                                        catalog.md the researcher did not write is never replaced)
 researcher --init [LIBRARY]             write a starter config
 researcher --library PATH               use another library for this run
 researcher --config PATH                use another config file

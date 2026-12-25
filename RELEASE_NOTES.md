@@ -9,6 +9,6 @@ sha256sum -c --ignore-missing SHA256SUMS.txt
 install -m 755 researcher-v0.7.39-x86_64-linux ~/.local/bin/researcher
 ```
 
-Install (Windows): download `researcher-v0.7.39-x86_64-windows.exe` and `install.ps1`, then run `.\install.ps1` in PowerShell.
+Install (Windows): download `researcher-v0.7.39-x86_64-windows.exe` and `install.ps1`, then run `powershell -ExecutionPolicy Bypass -File .\install.ps1`.
 
 Or build it yourself with `cargo install --locked --path .`. Then install the skills as described in the README; the `mark` and `load-context` skills now name the **unmark** button.
