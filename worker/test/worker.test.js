@@ -6,9 +6,10 @@ import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 
 import worker, { badgeSvg, short } from "../src/index.js";
-import { DAY_LOADS_MAX, MAX_LOADS, parsePayload, recordError, rowHash } from "../src/validate.js";
+import { DAY_LOADS_MAX, MAX_IDS, MAX_LOADS, parsePayload, recordError, rowHash } from "../src/validate.js";
 
 const NOW = Date.UTC(2026, 10, 16, 12);
+Date.now = () => NOW; // the Worker checks days against now: pin it so the fixed test days stay valid
 const record = (over = {}) => ({
   chars: 69652,
   day: "2026-11-16",
@@ -104,6 +105,8 @@ test("anything outside the whitelist is refused", () => {
     record({ tk: 4800 }),
     record({ lib_chars: 2e9 }),
     record({ lib_chars: 300_000_000 }), // a library no one has
+    record({ lib_chars: 60_000_000, lib_docs: 1000 }), // over 50 million
+    record({ lib_chars: 3_000_001, lib_docs: 1 }), // more than a document has
     record({ v: 2 }),
   ];
   for (const rec of bad) assert.notEqual(recordError(rec, NOW), null, JSON.stringify(rec));
@@ -187,6 +190,54 @@ test("a resend of stored records takes no room under the day limit", async () =>
   const res = await (await post(sent(...many(1, 150), ...many(DAY_LOADS_MAX, 1)), env)).json();
   assert.deepEqual([res.ok, res.new, res.capped], [true, 1, 0]);
   assert.equal(env.DB.db.prepare("SELECT COUNT(*) AS n FROM loads").get().n, DAY_LOADS_MAX);
+});
+
+test("characters are bounded by what a real load can be", () => {
+  const big = (docs, chars, raw) =>
+    record({ docs, fmt: { html: docs, md: 0, pdf: 0, txt: 0 }, chars, raw });
+  // a big real load still goes through: one 2.4M-character document, 20M over 7 documents, a
+  // page with 1M characters of markup around little text
+  assert.equal(recordError(big(1, 2_400_000, 4_000_000), NOW), null);
+  assert.equal(recordError(big(7, 20_000_000, 40_000_000), NOW), null);
+  assert.equal(recordError(big(1, 1000, 1_010_000), NOW), null);
+  for (const [rec, why] of [
+    [big(1, 3_000_001, 3_000_001), "more characters than a load has"], // over 3M a document
+    [big(7, 20_000_001, 20_000_001), "more characters than a load has"], // over 20M a load
+    [big(1, 0, 1_000_001), "raw too far above chars"], // the review's example: raw with nothing loaded
+    [big(1, 1000, 1_010_001), "raw too far above chars"],
+  ]) {
+    assert.equal(recordError(rec, NOW), why, JSON.stringify(rec));
+  }
+});
+
+test("days: a year of backlog is taken, older or later days are not", () => {
+  const day = (ms) => new Date(ms).toISOString().slice(0, 10);
+  const now = Date.UTC(2027, 5, 1, 12);
+  assert.equal(recordError(record({ day: day(now - 399 * 86_400_000) }), now), null);
+  assert.equal(recordError(record({ day: day(now - 401 * 86_400_000) }), now), "bad day");
+  assert.equal(recordError(record({ day: day(now + 3 * 86_400_000) }), now), "bad day");
+});
+
+test("one request carries at most MAX_IDS install ids; the records of more are named bad", () => {
+  const ids = Array.from({ length: MAX_IDS + 2 }, (_, i) => record({ id: `${i}`.padStart(16, "a") }));
+  const res = parsePayload(payload(...ids, record({ id: ids[0].id, chars: 1 })), NOW);
+  assert.deepEqual(res.bad, [MAX_IDS, MAX_IDS + 1]); // a known id later on is fine
+  assert.equal(parsePayload(payload(...ids.slice(0, MAX_IDS)), NOW).error, undefined);
+});
+
+test("stats are read once per BADGE_CACHE_SECONDS, not on every GET", async () => {
+  const env = { DB: fakeD1() };
+  let reads = 0;
+  const prepare = env.DB.prepare;
+  env.DB.prepare = (sql) => {
+    if (sql.startsWith("SELECT COUNT(DISTINCT id)")) reads++;
+    return prepare(sql);
+  };
+  await post(payload(), env);
+  for (const p of ["/v1/stats", "/v1/badge/squeezed", "/v1/badge/not-loaded.svg", "/v1/stats"]) {
+    assert.equal((await worker.fetch(new Request("https://x.test" + p), env)).status, 200, p);
+  }
+  assert.equal(reads, 1);
 });
 
 test("wrong method, content type, JSON and size", async () => {

@@ -34,12 +34,18 @@ is not a 16-hex id or a plausible date, any out-of-range number, or a `fmt` that
 not add up to `docs` rejects the **whole** request and stores nothing. Free text
 (titles, paths, names) cannot get in. Limits: 200 records and 256 KB per request; `tk`
 (characters per 1000 tokens) must be exactly 2400, the app's own constant, because the totals
-divide by it; `lib_chars` at most 200 million.
+divide by it. Characters are bounded by what a real load can be: `chars` at most 3 million a
+document and 20 million a load, `raw` at most 10x `chars` plus 1 million a document,
+`lib_chars` at most 3 million a library document and 50 million in all. A day must lie within
+the last 400 days (2 ahead for clocks), and one request may carry at most 4 install ids. A
+record outside these comes back in `bad`, and the app skips it.
 
 The Worker cannot tell a real record from a made-up one, so the totals are **estimates**. To
 keep one forged install id from adding without limit, an install is stored for at most 500
 loads a day; the records over that are dropped without an error (the reply says how many in
-`capped`). The badges are labelled "est." for the same reason.
+`capped`). The badges are labelled "est." for the same reason. The totals behind
+`/v1/stats` and the badges are read at most once per 5 minutes per Worker instance (they
+read every row), so a new load shows within about 5 to 10 minutes.
 
 A record that is sent twice is stored once (primary key = hash of its numbers and, in
 schema 2, its `seq`), so the app can resend its queue safely, while two identical loads on
@@ -91,7 +97,7 @@ npx wrangler deploy                          # prints https://the-researcher-usa
 ```
 
 To keep your account's ids out of git, copy `wrangler.toml` to a file git ignores (for
-example `wrangler.local.toml`, listed in `.git/info/exclude`), put the id there, and add
+example `wrangler.local.toml`, listed in the repo's `.gitignore`), put the id there, and add
 `--config wrangler.local.toml` to every wrangler command. An app that should send to your
 own copy gets `[usage] url = "https://.../v1/usage"` in its config.
 
