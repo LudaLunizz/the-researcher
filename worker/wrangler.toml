@@ -12,7 +12,7 @@ binding = "DB"
 database_name = "researcher-usage"
 database_id = "REPLACE-WITH-THE-ID-wrangler-d1-create-PRINTS"
 
-# Rate limit per client: 30 posts a minute to /v1/usage, counted per Cloudflare location (the
+# Rate limit per client: 10 posts a minute to /v1/usage, counted per Cloudflare location (the
 # IP is only the limiter's key, never stored). Syntax checked against Cloudflare's Rate Limiting
 # binding docs (24 Nov 2026; needs wrangler 4.36+, period is 10 or 60). A client that is
 # refused gets 429 and keeps its queue for the next send.
@@ -21,5 +21,5 @@ name = "RATE"
 namespace_id = "1001"
 
   [ratelimits.simple]
-  limit = 30
+  limit = 10
   period = 60
