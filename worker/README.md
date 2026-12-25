@@ -110,7 +110,7 @@ npx wrangler d1 execute researcher-usage --remote --command \
 
 Delete one install's data on request: `DELETE FROM loads WHERE id = '<their id>'`.
 
-Rate limit: `wrangler.toml` binds Cloudflare's rate limiter as `RATE`, 30 posts a minute per
+Rate limit: `wrangler.toml` binds Cloudflare's rate limiter as `RATE`, 10 posts a minute per
 IP and Cloudflare location (the count is approximate). A refused post gets 429, and the app
 keeps its queue for the next send. Copy the `[[ratelimits]]` block into your own deploy config
 too; without the binding the Worker simply runs without a limit.
