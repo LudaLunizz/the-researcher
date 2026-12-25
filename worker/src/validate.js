@@ -30,16 +30,34 @@ const keysFor = (v, withSeq) =>
   [...LOAD_KEYS, ...(v >= 2 ? ["fmt_chars"] : []), ...(v >= 3 ? ["vs_chars"] : []), ...(withSeq ? ["seq"] : [])].sort();
 const COUNT_MAX = 1_000_000; // documents
 const BYTES_MAX = 10_000_000_000; // source bytes (not in the stats)
-const SIZE_MAX = 1_000_000_000; // characters: they feed the public token numbers
-// The library size (`lib_chars`) feeds "tokens not loaded". A library of 200 million characters
-// is about 400 MB of text, far more than any real collection of reports.
-const LIB_CHARS_MAX = 200_000_000;
+const SIZE_MAX = 1_000_000_000; // characters per format: the checks below bound the sums
+// Characters feed the public token numbers, so they are bounded by what a real load can be. A
+// load goes into the agent's context: 3 million characters a document on average is more than a
+// 1M-token context holds (2.4 characters a token), and 20 million a load is 8 such contexts.
+const CHARS_PER_DOC = 3_000_000;
+const LOAD_CHARS_MAX = 20_000_000;
+// `raw` is the text before the squeeze; the squeeze only drops (markup, layout spaces), measured
+// at about 2x for HTML. 10x the loaded characters plus 1 million a document (a page full of markup
+// around little text) is far above that.
+const RAW_PER_CHAR = 10;
+const RAW_PER_DOC = 1_000_000;
+// The library size (`lib_chars`) feeds "tokens not loaded". 50 million characters is about
+// 100 MB of text, far more than any real collection of reports.
+const LIB_CHARS_MAX = 50_000_000;
 // Characters per 1000 tokens: the app's constant (CHARS_PER_K). The stats divide by it, so the
 // receiver takes this one value only and a sender can not pick its own exchange rate.
 export const TK = 2400;
 export const DAY_LOADS_MAX = 500; // loads one install may add per day
 const DAY_FIRST = Date.UTC(2026, 0, 1);
-const DAY_SLACK = 2 * 86_400_000; // clocks and time zones
+const DAY_MS = 86_400_000;
+const DAY_SLACK = 2 * DAY_MS; // clocks and time zones
+// The sender sends every record not sent yet, so turning sharing on sends the whole log (rotated
+// at about 4,000 loads). 400 days takes a year of it; an older record comes back in `bad` and the
+// sender skips it. Older days would only give a forged install more (id, day) rooms to fill.
+const DAY_PAST = 400 * DAY_MS;
+// A request comes from one install: its id, or two when the id file was deleted between loads.
+// More ids per request would only add made-up installs to the stats.
+export const MAX_IDS = 4;
 
 const isObject = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
 const isInt = (v, max) => Number.isSafeInteger(v) && v >= 0 && v <= max;
@@ -52,7 +70,7 @@ function validDay(s, now) {
   if (typeof s !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(s)) return false;
   const t = Date.parse(`${s}T00:00:00Z`);
   if (Number.isNaN(t) || new Date(t).toISOString().slice(0, 10) !== s) return false;
-  return t >= DAY_FIRST && t <= now + DAY_SLACK;
+  return t >= DAY_FIRST && t >= now - DAY_PAST && t <= now + DAY_SLACK;
 }
 
 /** One record -> error text, or null when it is fine. `withSeq`: request schema 2. */
@@ -68,7 +86,7 @@ export function recordError(rec, now = Date.now(), withSeq = false) {
   for (const k of ["raw", "chars"]) {
     if (!isInt(rec[k], SIZE_MAX)) return `bad ${k}`;
   }
-  if (!isInt(rec.lib_chars, LIB_CHARS_MAX)) return "bad lib_chars";
+  if (!isInt(rec.lib_chars, LIB_CHARS_MAX) || rec.lib_chars > rec.lib_docs * CHARS_PER_DOC) return "bad lib_chars";
   if (rec.tk !== TK) return "bad tk";
   const kinds = rec.v >= 2 ? KINDS_V2 : KINDS_V1;
   if (!isObject(rec.fmt) || !sameKeys(rec.fmt, [...kinds].sort())) return "bad fmt";
@@ -80,6 +98,8 @@ export function recordError(rec, now = Date.now(), withSeq = false) {
   if (sum !== rec.docs) return "fmt does not add up to docs";
   // characters come from documents: a load of nothing has none to count
   if (rec.docs === 0 && (rec.raw > 0 || rec.chars > 0)) return "characters without documents";
+  if (rec.chars > rec.docs * CHARS_PER_DOC || rec.chars > LOAD_CHARS_MAX) return "more characters than a load has";
+  if (rec.raw > rec.chars * RAW_PER_CHAR + rec.docs * RAW_PER_DOC) return "raw too far above chars";
   if (rec.v >= 2) {
     if (!isObject(rec.fmt_chars) || !sameKeys(rec.fmt_chars, [...kinds].sort())) return "bad fmt_chars";
     let chars = 0;
@@ -123,9 +143,14 @@ export function parsePayload(body, now = Date.now()) {
   if (body.loads.length > MAX_LOADS) return { error: `more than ${MAX_LOADS} records` };
   const rows = [];
   const bad = [];
+  const ids = new Set();
   let first = "";
   for (const [i, rec] of body.loads.entries()) {
-    const err = recordError(rec, now, withSeq);
+    let err = recordError(rec, now, withSeq);
+    if (!err && !ids.has(rec.id)) {
+      if (ids.size < MAX_IDS) ids.add(rec.id);
+      else err = `more than ${MAX_IDS} install ids in one request`;
+    }
     if (err) {
       if (!bad.length) first = `record ${i}: ${err}`;
       bad.push(i);

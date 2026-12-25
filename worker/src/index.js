@@ -179,7 +179,23 @@ async function stored(env, hashes) {
   return n + (hashes.length - unique.length);
 }
 
-async function totals(env) {
+// STATS reads every row, and GETs are not rate-limited, so each Worker instance runs it at most
+// once per BADGE_CACHE_SECONDS. Not the Cache API: Cloudflare gives working cache operations to
+// Workers on custom domains only, and this one runs on workers.dev.
+// Keyed on the database, so each test's fresh one starts empty.
+const TOTALS = new WeakMap();
+
+function totals(env, now = Date.now()) {
+  const hit = TOTALS.get(env.DB);
+  if (hit && now - hit.at < BADGE_CACHE_SECONDS * 1000) return hit.p;
+  // the promise is kept, so GETs that come in while the query runs share it
+  const p = readTotals(env);
+  TOTALS.set(env.DB, { at: now, p });
+  p.catch(() => TOTALS.get(env.DB)?.p === p && TOTALS.delete(env.DB)); // a failed query is not kept
+  return p;
+}
+
+async function readTotals(env) {
   const row = await env.DB.prepare(STATS).first();
   return {
     installs: row.installs,
