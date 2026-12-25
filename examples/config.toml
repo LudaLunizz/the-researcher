@@ -1,9 +1,12 @@
 # Copy to ~/.config/researcher/config.toml and edit.
 # Layout of the example library:
-#   ~/research/rust/linux-notes.html
-#   ~/research/rust/memory-leaks.pdf
+#   ~/research/rust/linux-notes.md
 #   ~/research/rust/memory-usage.md
-#   ~/research/web/seo.md
+#   ~/research/rust/performance.md
+#   ~/research/rust/security.md
+#   ~/research/web/seo.html
+#   ~/research/web/microdata.md
+#   ~/research/myapp/notes.md
 #   ~/research/myapp/roadmap/index.html      (a folder with index.html = one document)
 
 library = "~/research"

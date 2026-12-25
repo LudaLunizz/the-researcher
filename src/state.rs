@@ -29,20 +29,20 @@ pub(crate) fn rename(path: &Path, key: &str, changes: &BTreeMap<String, String>)
     if changes.is_empty() {
         return Ok(());
     }
-    let mut all = library::load_choices(path);
-    let entry = all.entry(key.to_string()).or_insert_with(|| json!({}));
-    if !entry.is_object() {
-        *entry = json!({});
-    }
-    let m = entry.as_object_mut().expect("just made an object");
-    for (id, name) in changes {
-        if name.is_empty() {
-            m.remove(id);
-        } else {
-            m.insert(id.clone(), Value::String(name.clone()));
+    library::update_choices(path, |all| {
+        let entry = all.entry(key.to_string()).or_insert_with(|| json!({}));
+        if !entry.is_object() {
+            *entry = json!({});
         }
-    }
-    library::save_choices(path, &all)
+        let m = entry.as_object_mut().expect("just made an object");
+        for (id, name) in changes {
+            if name.is_empty() {
+                m.remove(id);
+            } else {
+                m.insert(id.clone(), Value::String(name.clone()));
+            }
+        }
+    })
 }
 
 /// The record of a tab's window look: each tab has its own (the code tab once read research's).
@@ -76,12 +76,12 @@ pub(crate) fn ui(path: &Path, kind: TabKind) -> (Chip, Grouping) {
 /// # Errors
 /// The I/O error when the file can not be written.
 pub(crate) fn save_ui(path: &Path, kind: TabKind, chip: Chip, group: Grouping) -> std::io::Result<()> {
-    let mut all = library::load_choices(path);
-    all.insert(
-        ui_key(kind).to_string(),
-        json!({"chip": chip.key(), "group": if group.is_time() { "time" } else { "folder" }}),
-    );
-    library::save_choices(path, &all)
+    library::update_choices(path, |all| {
+        all.insert(
+            ui_key(kind).to_string(),
+            json!({"chip": chip.key(), "group": if group.is_time() { "time" } else { "folder" }}),
+        );
+    })
 }
 
 /// The presets of a project profile in profiles.json, in saved order: name → {"code" |
@@ -119,18 +119,36 @@ pub(crate) fn save_profile_preset(
     preset: &str,
     lists: &BTreeMap<String, Vec<String>>,
 ) -> std::io::Result<()> {
-    let mut all = library::load_choices(path);
-    let entry = all.entry(profile.to_string()).or_insert_with(|| json!({"presets": {}}));
-    if !entry.get("presets").is_some_and(Value::is_object) {
-        *entry = json!({"presets": {}});
-    }
-    entry["presets"][preset] = json!(lists);
-    library::save_choices(path, &all)
+    library::update_choices(path, |all| {
+        let entry = all.entry(profile.to_string()).or_insert_with(|| json!({"presets": {}}));
+        if !entry.get("presets").is_some_and(Value::is_object) {
+            *entry = json!({"presets": {}});
+        }
+        entry["presets"][preset] = json!(lists);
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn renames_from_many_threads_all_land() {
+        let dir = tempfile::tempdir().unwrap();
+        let n = dir.path().join("names.json");
+        let hs: Vec<_> = (0..16)
+            .map(|i| {
+                let n = n.clone();
+                std::thread::spawn(move || {
+                    rename(&n, "docs", &BTreeMap::from([(format!("doc-{i}"), "x".to_string())])).unwrap();
+                })
+            })
+            .collect();
+        for h in hs {
+            h.join().unwrap();
+        }
+        assert_eq!(names(&n, "docs").len(), 16);
+    }
 
     #[test]
     fn names_and_ui_round_trip() {

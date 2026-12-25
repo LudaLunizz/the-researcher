@@ -95,20 +95,30 @@ pub(super) fn run(title: &str, size: [f32; 2], app: Box<dyn eframe::App>) -> Res
     };
     // A last guard: if the window never answers (a stuck compositor), stop well inside the
     // skill's 600 s limit instead of being killed without a word.
-    std::thread::spawn(move || {
-        std::thread::sleep(left + Duration::from_secs(20));
-        println!("TIMEOUT: popup closed after {POPUP_TIMEOUT} s without a choice, nothing loaded");
-        std::process::exit(4);
-    });
-    eframe::run_native(
+    let closed = Arc::new(AtomicBool::new(false));
+    let flag = Arc::clone(&closed);
+    std::thread::spawn(move || watchdog(left + Duration::from_secs(20), &flag));
+    let shown = eframe::run_native(
         "researcher",
         options,
         Box::new(|cc| {
             cc.egui_ctx.set_theme(egui::Theme::Dark);
             Ok(app)
         }),
-    )?;
+    );
+    closed.store(true, Ordering::SeqCst); // answered: the load (or a restarted run) may take its time
+    shown?;
     Ok(())
+}
+
+/// Wait `wait`, then end the program with TIMEOUT unless the window has closed by then.
+fn watchdog(wait: Duration, closed: &AtomicBool) {
+    std::thread::sleep(wait);
+    if closed.load(Ordering::SeqCst) {
+        return;
+    }
+    println!("TIMEOUT: popup closed after {POPUP_TIMEOUT} s without a choice, nothing loaded");
+    std::process::exit(4);
 }
 
 /// `RESEARCHER_SCREENSHOT=FILE.png`: save the window as a PNG after it has settled, then close
@@ -154,4 +164,15 @@ pub(super) fn save_png(path: &Path, img: &egui::ColorImage) -> Result<(), Screen
     let data: Vec<u8> = img.pixels.iter().flat_map(eframe::egui::Color32::to_array).collect();
     enc.write_header().and_then(|mut wr| wr.write_image_data(&data))?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A window that has closed is never timed out afterwards (this would exit the test run).
+    #[test]
+    fn the_watchdog_stays_quiet_once_the_window_closed() {
+        watchdog(Duration::ZERO, &AtomicBool::new(true));
+    }
 }

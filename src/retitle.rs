@@ -345,7 +345,11 @@ fn when(path: &Path, title: &str, meta_time: Option<SystemTime>) -> (i16, i8) {
         .duration_since(SystemTime::UNIX_EPOCH)
         .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(0));
     let z = crate::bands::local(secs);
-    (z.year(), z.month())
+    // a bare year (`Research-2024`, which `clean_title` takes out of the title) still dates it
+    let year = [stem.as_str(), folder.as_str(), title]
+        .iter()
+        .find_map(|t| DATE_RE.captures(t).and_then(|c| c[1].parse::<i16>().ok()));
+    (year.unwrap_or(z.year()), z.month())
 }
 
 /// A found title without the parts the name gets anyway: `strip` matches, dates, "round N".
@@ -399,7 +403,7 @@ fn shorten_by_rules(title: &str, max: usize) -> String {
     }
 }
 
-/// Ask the endpoint for a short title. None = no usable answer (the rules take over).
+/// Ask the endpoint for a short title. Err = no usable answer (the rules take over).
 fn shorten_by_llm(llm: &Llm, title: &str, opening: &str, max: usize) -> Result<String, String> {
     let opening = util::take_chars(opening, llm.send_text);
     let user = if opening.is_empty() {
@@ -439,13 +443,26 @@ fn shorten_by_llm(llm: &Llm, title: &str, opening: &str, max: usize) -> Result<S
     }
     // lint-allow(flattened-error): the error type is a message shown to the user as one line
     let v: Value = serde_json::from_str(&text).map_err(|e| format!("answer is not JSON: {e}"))?;
+    title_of_answer(&v, max)
+}
+
+/// The title in an endpoint's answer, or why there is none.
+fn title_of_answer(v: &Value, max: usize) -> Result<String, String> {
+    // a cut-off answer is half a thought, not a title, and would be remembered for good
+    if v.pointer("/choices/0/finish_reason").and_then(Value::as_str) == Some("length") {
+        return Err("answer was cut off (finish_reason length)".into());
+    }
     let said = v
         .pointer("/choices/0/message/content")
         .and_then(Value::as_str)
         .ok_or_else(|| "answer has no choices[0].message.content".to_string())?;
-    // thinking models may wrap their answer: the last non-empty line is the title
+    // thinking models may wrap their answer: the title comes after the last `</think>`
+    let said = match said.rfind("</think>") {
+        Some(i) => &said[i + "</think>".len()..],
+        None if said.contains("<think>") => return Err("answer is all thinking, no title".into()),
+        None => said,
+    };
     let line = said
-        .replace("</think>", "\n")
         .lines()
         .map(str::trim)
         .rfind(|l| !l.is_empty())
@@ -455,7 +472,8 @@ fn shorten_by_llm(llm: &Llm, title: &str, opening: &str, max: usize) -> Result<S
     let line = line.strip_prefix("Title:").map_or(line.as_str(), str::trim).to_string();
     let line = clean_space(&DATE_RE.replace_all(&line, " "));
     let n = line.split_whitespace().count();
-    if n == 0 || n > max + 2 || line.chars().count() > LONGEST {
+    // `???` passes the word count but leaves no file name
+    if n == 0 || n > max + 2 || line.chars().count() > LONGEST || safe_name(&line).is_empty() {
         return Err(format!("answer does not look like a title: {:?}", util::take_chars(&line, 80)));
     }
     Ok(line)
@@ -463,7 +481,9 @@ fn shorten_by_llm(llm: &Llm, title: &str, opening: &str, max: usize) -> Result<S
 
 /// A title as a file name: no path or reserved characters, not too long, no dots at the ends.
 fn safe_name(s: &str) -> String {
-    let s = clean_space(&BAD_CHARS_RE.replace_all(s, " "));
+    let s = BAD_CHARS_RE.replace_all(s, " ");
+    // cmd.exe expands %VAR% (and !VAR!) even inside the quotes round a render path
+    let s = clean_space(&if cfg!(windows) { s.replace(['%', '!'], " ") } else { s.into_owned() });
     let s = cap(&s, LONGEST, LONGEST_BYTES);
     s.trim_matches(|c: char| c == '.' || c.is_whitespace()).to_string()
 }
@@ -536,19 +556,19 @@ fn ledger_key(p: &Path) -> String {
 
 impl Ledger {
     fn open() -> Result<Ledger, String> {
-        let path = util::join(&usage::data_home(), "retitle.json");
+        Ledger::open_at(util::join(&usage::data_home(), "retitle.json"))
+    }
+
+    fn open_at(path: PathBuf) -> Result<Ledger, String> {
+        // unreadable or not a JSON object (permissions, a folder, a cut-off write): going on with
+        // an empty ledger would forget every inbox file done, and bring them all in again
         let data = match fs::read(&path) {
-            Ok(b) => {
-                if let Ok(Value::Object(m)) = serde_json::from_slice::<Value>(&b) {
-                    m
-                } else {
-                    util::set_aside(&path);
-                    serde_json::Map::new()
-                }
-            }
+            Ok(b) => match serde_json::from_slice::<Value>(&b) {
+                Ok(Value::Object(m)) => m,
+                Ok(_) => return Err(format!("{}: not a JSON object; fix or remove it", path.display())),
+                Err(e) => return Err(format!("{}: {e}; fix or remove it", path.display())),
+            },
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => serde_json::Map::new(),
-            // unreadable (permissions, a folder, a disk error): saving an empty ledger over it
-            // would forget every inbox file done, and the next run would bring them all in again
             Err(e) => return Err(format!("{}: {e}", path.display())),
         };
         Ok(Ledger { path, data })
@@ -607,14 +627,14 @@ impl Ledger {
 }
 
 /// One line of `retitle.jsonl` (what was done, to undo by hand).
-fn log_line(rec: &Value) {
+fn log_line(rec: &Value) -> std::io::Result<()> {
     let path = util::join(&usage::data_home(), "retitle.jsonl");
     let mut line = rec.to_string();
     line.push('\n');
-    let _ = util::make_parent(&path).and_then(|()| {
+    util::make_parent(&path).and_then(|()| {
         use std::io::Write;
         fs::OpenOptions::new().create(true).append(true).open(&path)?.write_all(line.as_bytes())
-    });
+    })
 }
 
 /// Only one `--retitle` at a time (a timer and a hand run): a lock file in the data folder.
@@ -671,24 +691,12 @@ impl Drop for Lock {
 
 // ---------------------------------------------------------------- finding files
 
-/// The fixed folder a glob starts from (its path parts before the first one with a wildcard).
-fn glob_base(pattern: &str) -> PathBuf {
-    let mut base = PathBuf::new();
-    for comp in util::user_path(pattern).components() {
-        if library::is_glob(&comp.as_os_str().to_string_lossy()) {
-            break;
-        }
-        base.push(comp.as_os_str());
-    }
-    base
-}
-
-/// Files matching a glob whose `*`, `?` and `[...]` stay inside one path part.
-fn fs_glob(pattern: &str) -> Vec<PathBuf> {
-    let full = util::user_path(pattern);
+/// The fixed folder a glob starts from (its path parts before the first one with a wildcard),
+/// and the parts after it. A path with no wildcard starts from its folder, not from the file.
+fn glob_split(pattern: &str) -> (PathBuf, Vec<String>) {
     let mut base = PathBuf::new();
     let mut rest: Vec<String> = Vec::new();
-    for comp in full.components() {
+    for comp in util::user_path(pattern).components() {
         let part = comp.as_os_str().to_string_lossy().into_owned();
         if rest.is_empty() && !library::is_glob(&part) {
             base.push(comp.as_os_str());
@@ -696,6 +704,20 @@ fn fs_glob(pattern: &str) -> Vec<PathBuf> {
             rest.push(part);
         }
     }
+    if rest.is_empty()
+        && let Some(name) = base.file_name()
+    {
+        rest.push(name.to_string_lossy().into_owned());
+        base.pop();
+    }
+    (base, rest)
+}
+
+/// Files matching a glob whose `*`, `?` and `[...]` stay inside one path part. Linked folders
+/// below the fixed one are not followed (as the library scan does not); a linked file is kept,
+/// to be reported.
+fn fs_glob(pattern: &str) -> Vec<PathBuf> {
+    let (base, rest) = glob_split(pattern);
     let mut hits = vec![base];
     for (i, part) in rest.iter().enumerate() {
         let last = i + 1 == rest.len();
@@ -704,7 +726,7 @@ fn fs_glob(pattern: &str) -> Vec<PathBuf> {
         for dir in &hits {
             if !library::is_glob(part) {
                 let p = dir.join(part);
-                if p.exists() {
+                if fs::symlink_metadata(&p).is_ok_and(|m| last || m.is_dir()) {
                     next.push(p);
                 }
                 continue;
@@ -716,7 +738,8 @@ fn fs_glob(pattern: &str) -> Vec<PathBuf> {
                 if name.starts_with('.') || !g.matches(&name) {
                     continue;
                 }
-                let is_dir = e.path().is_dir();
+                // the entry itself, not where a link points
+                let is_dir = e.file_type().is_ok_and(|t| t.is_dir());
                 if last != is_dir {
                     next.push(e.path());
                 }
@@ -724,9 +747,8 @@ fn fs_glob(pattern: &str) -> Vec<PathBuf> {
         }
         hits = next;
     }
-    if rest.is_empty() {
-        hits.retain(|p| p.is_file());
-    }
+    // a named pipe called report.html would hang the read
+    hits.retain(|p| fs::symlink_metadata(p).is_ok_and(|m| m.is_file() || m.is_symlink()));
     hits.sort();
     hits
 }
@@ -767,6 +789,7 @@ fn free_stem(dir: &Path, stem: &str, exts: &[String], reserved: &[PathBuf]) -> S
             return cand;
         }
     }
+    // unchecked, but every writer refuses a name that is taken (create_new, rename_new, move_path)
     format!("{stem} ({})", std::process::id())
 }
 
@@ -784,6 +807,7 @@ struct Report {
     config_renamed: usize,
 }
 
+#[expect(clippy::struct_excessive_bools, reason = "independent once-per-run flags, not one state")]
 struct Run<'a> {
     s: &'a Settings,
     lib: PathBuf,
@@ -797,21 +821,36 @@ struct Run<'a> {
     cfg_path: &'a Path,
     /// The run's lock (None in a dry run), kept fresh while the run works.
     lock: Option<&'a Lock>,
-    /// The ledger could not be saved once this run: said once.
-    ledger_note: bool,
+    /// The ledger could not be saved once this run: said once, and no more inbox files come in.
+    ledger_failed: bool,
+    /// `retitle.jsonl` could not be written once this run: said once.
+    log_failed: bool,
 }
 
 impl Run<'_> {
-    /// The new title of a document (cached per clean source title).
-    /// (new title, round, how it was made: `endpoint|rules|memory, from "<clean title>"`).
     /// Saved after every change, so a run killed halfway does not bring the same files in again.
     fn save_ledger(&mut self) {
         if let Err(e) = self.ledger.save()
-            && !self.ledger_note
+            && !self.ledger_failed
         {
-            self.ledger_note = true;
-            self.rep.lines.push(format!("NOTE: {}: {e}", self.ledger.path.display()));
+            self.ledger_failed = true;
+            self.rep.failed += 1;
+            self.rep
+                .lines
+                .push(format!("FAILED: {}: {e}; no more inbox files brought in this run", self.ledger.path.display()));
         }
+    }
+
+    /// A change done: into `retitle.jsonl` (the undo log) and the report.
+    fn record(&mut self, rec: Value) {
+        if let Err(e) = log_line(&rec)
+            && !self.log_failed
+        {
+            self.log_failed = true;
+            self.rep.failed += 1;
+            self.rep.lines.push(format!("FAILED: retitle.jsonl not written, changes not logged for undo: {e}"));
+        }
+        self.rep.changes.push(rec);
     }
 
     /// Put renamed ids in the sets and state files straight away, so a run killed halfway leaves
@@ -828,10 +867,13 @@ impl Run<'_> {
                 self.rep.lines.push(format!("FAILED: sets in {} still name the old ids: {e}", self.cfg_path.display()));
             }
         }
-        let notes = rename_in_state(&util::dirname(self.cfg_path), &ids);
-        self.rep.lines.extend(notes);
+        let fails = rename_in_state(&util::dirname(self.cfg_path), &ids);
+        self.rep.failed += fails.len();
+        self.rep.lines.extend(fails);
     }
 
+    /// The new title of a document (cached per clean source title).
+    /// (new title, round, how it was made: `endpoint|rules|memory, from "<clean title>"`).
     fn new_title(&mut self, found: &Found) -> (String, Option<u32>, String) {
         let (title, round, how, clean) = self.make_title(found);
         (title, round, format!("{how}, from {:?}", util::take_chars(&clean, 100)))
@@ -847,7 +889,7 @@ impl Run<'_> {
         if let Some(t) = self.ledger.title_for(&clean) {
             return (t, round, "memory", clean);
         }
-        // a name of up to three words with capitals ("Julius Caesar") is taken as it is
+        // a name of up to three words with capitals ("Julius Caesar") is not sent to the endpoint
         let short_enough = clean.split_whitespace().count() <= 3 && clean.chars().any(char::is_uppercase);
         let (title, how) = match &self.s.llm {
             Some(llm) if !self.llm_down && !short_enough => {
@@ -863,7 +905,7 @@ impl Run<'_> {
             _ => (shorten_by_rules(&clean, self.s.max_words), "rules"),
         };
         let title = safe_name(&title);
-        if !self.dry {
+        if !self.dry && !title.is_empty() {
             self.ledger.remember_title(&clean, &title);
         }
         (title, round, how, clean)
@@ -874,8 +916,11 @@ impl Run<'_> {
         // (folder → (all files done, id of the last copy)); a folder with a file still waiting,
         // failed or unclear stays where it is
         let mut units: BTreeMap<PathBuf, (bool, String)> = BTreeMap::new();
-        let base = glob_base(&ib.files);
+        let (base, _) = glob_split(&ib.files);
         for src in fs_glob(&ib.files) {
+            if self.ledger_failed {
+                break; // what comes in now would come in again next run
+            }
             if let Some(l) = self.lock {
                 l.touch();
             }
@@ -1009,6 +1054,9 @@ impl Run<'_> {
             self.rep.lines.push(line);
             return Ok(Some(id));
         }
+        if linked(&self.lib, &ib.to) {
+            return Err(format!("{} is a link; nothing is written through it", util::tilde(&dest_dir)));
+        }
         // lint-allow(flattened-error): the error type is a message shown to the user as one line
         fs::create_dir_all(&dest_dir).map_err(|e| format!("{}: {e}", dest_dir.display()))?;
         let data = if is_html {
@@ -1031,39 +1079,24 @@ impl Run<'_> {
             // lint-allow(flattened-error): the error type is a message shown to the user as one line
             fs::read(src).map_err(|e| e.to_string())?
         };
-        // create_new: never over a file that appeared meanwhile
-        {
-            use std::io::Write;
-            let mut f = fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(&dest)
-                // lint-allow(flattened-error): the error type is a message shown to the user as one line
-                .map_err(|e| format!("{}: {e}", dest.display()))?;
-            // lint-allow(flattened-error): the error type is a message shown to the user as one line
-            f.write_all(&data).map_err(|e| e.to_string())?;
+        // made under a hidden name (the library skips dot files) and put in place only when whole:
+        // a failed write or a run stopped during the render leaves no half copy under the new
+        // name, so the next run brings the file in under that name, not as ` (2)`
+        let part = dest_dir.join(format!(".{stem}.{}.part", std::process::id()));
+        let mut out = vec![(util::with_suffix(&part, &ext), dest.clone())];
+        if is_html && ib.render.is_some() {
+            out.push((util::with_suffix(&part, ".pdf"), dest_dir.join(format!("{stem}.pdf"))));
         }
-        let mut files = vec![util::tilde(&dest)];
-        if is_html && let Some(cmd) = &ib.render {
-            let pdf = dest_dir.join(format!("{stem}.pdf"));
-            let err = match run_render(cmd, &dest, &pdf) {
-                Ok(()) if pdf.is_file() => None,
-                Ok(()) => Some(format!("render made no {}", util::tilde(&pdf))),
-                Err(e) => Some(format!("render of {}: {e}", util::tilde(&dest))),
-            };
-            if let Some(e) = err {
-                // take the copy back out, so the file stays new in the inbox and the next run
-                // tries again (before, it counted as brought in and the PDF never came)
-                util::remove_noted(&dest);
-                util::remove_noted(&pdf);
-                return Err(format!("{e} (not brought in; tried again next run)"));
-            }
-            files.push(util::tilde(&pdf));
+        let res = put_in_place(&data, ib.render.as_deref().filter(|_| is_html), &out);
+        for (t, _) in &out {
+            util::remove_noted(t);
+        }
+        if let Err(e) = res {
+            return Err(format!("{e} (not brought in; tried again next run)"));
         }
         self.rep.lines.push(line);
-        let rec = json!({"when": jiff::Timestamp::now().to_string(), "kind": "import", "from": src.to_string_lossy(), "to": files, "id": id});
-        log_line(&rec);
-        self.rep.changes.push(rec);
+        let files: Vec<String> = out.iter().map(|(_, d)| util::tilde(d)).collect();
+        self.record(json!({"when": jiff::Timestamp::now().to_string(), "kind": "import", "from": src.to_string_lossy(), "to": files, "id": id}));
         Ok(Some(id))
     }
 
@@ -1072,6 +1105,12 @@ impl Run<'_> {
         let (stem, ext) = if unit.is_dir() { (name.as_str(), "") } else { util::split_ext(&name) };
         let stem = free_stem(arch, stem, &[ext.to_string()], &[]);
         let dest = arch.join(format!("{stem}{ext}"));
+        // a folder that holds the library or the archive is never moved (a glob reaching too high)
+        if util::inside(&self.lib, unit) || util::inside(arch, unit) {
+            self.rep.failed += 1;
+            self.rep.lines.push(format!("FAILED: {} holds the library or the archive; not moved", util::tilde(unit)));
+            return;
+        }
         self.rep.lines.push(format!("ARCHIVED: {} -> {}", util::tilde(unit), util::tilde(&dest)));
         if self.dry {
             return;
@@ -1081,9 +1120,7 @@ impl Run<'_> {
             Ok(()) => {
                 self.ledger.forget_under(unit);
                 self.save_ledger();
-                let rec = json!({"when": jiff::Timestamp::now().to_string(), "kind": "archive", "from": unit.to_string_lossy(), "to": dest.to_string_lossy(), "id": id});
-                log_line(&rec);
-                self.rep.changes.push(rec);
+                self.record(json!({"when": jiff::Timestamp::now().to_string(), "kind": "archive", "from": unit.to_string_lossy(), "to": dest.to_string_lossy(), "id": id}));
             }
             Err(e) => {
                 self.rep.failed += 1;
@@ -1098,6 +1135,12 @@ impl Run<'_> {
     /// Rename the documents in `folder` whose names do not fit.
     fn folder(&mut self, folder: &str, exclude: &[Glob]) {
         let dir = if folder.is_empty() { self.lib.clone() } else { util::join(&self.lib, folder) };
+        if linked(&self.lib, folder) {
+            self.rep
+                .lines
+                .push(format!("SKIPPED: folder {} is a link, which the library does not follow", util::tilde(&dir)));
+            return;
+        }
         let Ok(rd) = fs::read_dir(&dir) else {
             self.rep.lines.push(format!("NOTE: folder {} not found", util::tilde(&dir)));
             return;
@@ -1105,7 +1148,13 @@ impl Run<'_> {
         // stem → its document files (x.html, x.pdf)
         let mut docs: BTreeMap<String, Vec<String>> = BTreeMap::new();
         for e in rd.flatten() {
-            let name = e.file_name().to_string_lossy().into_owned();
+            let Some(name) = e.file_name().to_str().map(str::to_string) else {
+                // a lossy name is no path: it would wait for ever as a file that is not there
+                self.rep
+                    .lines
+                    .push(format!("SKIPPED: {} (name is not UTF-8; rename it by hand)", util::tilde(&e.path())));
+                continue;
+            };
             let is_file = e.file_type().is_ok_and(|t| t.is_file());
             let (stem, ext) = util::split_ext(&name);
             if !is_file || name.starts_with('.') || !library::DOC_EXTS.contains(&ext.to_lowercase().as_str()) {
@@ -1115,12 +1164,7 @@ impl Run<'_> {
         }
         // a folder with an index file is one document (as the library reads it): its other
         // files are parts the index links to, and renaming them would break the links
-        if !folder.is_empty()
-            && docs.iter().any(|(stem, e)| {
-                stem.eq_ignore_ascii_case("index")
-                    && e.iter().any(|x| library::DOC_EXTS.contains(&x.to_lowercase().as_str()))
-            })
-        {
+        if !folder.is_empty() && docs.keys().any(|stem| stem.eq_ignore_ascii_case("index")) {
             return;
         }
         for (stem, mut exts) in docs {
@@ -1170,37 +1214,87 @@ impl Run<'_> {
             }
             let new_stem = free_stem(&dir, &new_stem, &exts, &self.reserved);
             let new_id = id_of(folder, &new_stem);
-            self.rep.lines.push(format!("RENAMED: {id} -> {new_id} ({}; title by {how})", exts.join(" ")));
+            let line = format!("RENAMED: {id} -> {new_id} ({}; title by {how})", exts.join(" "));
             if self.dry {
+                self.rep.lines.push(line);
                 for e in &exts {
                     self.reserved.push(dir.join(format!("{new_stem}{e}")));
                 }
                 continue;
             }
-            let mut moved = Vec::new();
-            for e in &exts {
-                let (from, to) = (dir.join(format!("{stem}{e}")), dir.join(format!("{new_stem}{e}")));
-                match fs::rename(&from, &to) {
-                    Ok(()) => moved.push(json!([from, to])),
-                    Err(err) => {
-                        self.rep.failed += 1;
-                        self.rep.lines.push(format!("FAILED: {} ({err})", util::tilde(&from)));
-                    }
-                }
+            let pairs: Vec<(PathBuf, PathBuf)> =
+                exts.iter().map(|e| (dir.join(format!("{stem}{e}")), dir.join(format!("{new_stem}{e}")))).collect();
+            if let Err((from, err)) = rename_all(&pairs) {
+                self.rep.failed += 1;
+                self.rep.lines.push(format!("FAILED: {} ({err}); {id} left as it was", util::tilde(&from)));
+                continue;
             }
-            if !moved.is_empty() {
-                self.rep.renamed_ids.insert(id.clone(), new_id.clone());
-                let rec = json!({"when": jiff::Timestamp::now().to_string(), "kind": "rename", "from": id, "to": new_id, "files": moved});
-                log_line(&rec);
-                self.rep.changes.push(rec);
-                self.flush_ids();
-            }
+            self.rep.lines.push(line);
+            self.rep.renamed_ids.insert(id.clone(), new_id.clone());
+            let files: Vec<Value> = pairs.iter().map(|(f, t)| json!([f, t])).collect();
+            self.record(json!({"when": jiff::Timestamp::now().to_string(), "kind": "rename", "from": id, "to": new_id, "files": files}));
+            self.flush_ids();
         }
     }
 }
 
 fn id_of(folder: &str, stem: &str) -> String {
     if folder.is_empty() { stem.to_string() } else { format!("{folder}/{stem}") }
+}
+
+/// A library folder (relative, `/`) reached through a link: the library scan does not follow
+/// it, so a file renamed or written there is outside the library.
+fn linked(lib: &Path, rel: &str) -> bool {
+    let mut p = lib.to_path_buf();
+    rel.split('/').filter(|s| !s.is_empty()).any(|part| {
+        p.push(part);
+        fs::symlink_metadata(&p).is_ok_and(|m| m.file_type().is_symlink())
+    })
+}
+
+/// Write `data` to the first temp file of `out` (pairs of temp file, final name), run `render`
+/// on it (making the second temp file, the PDF), then give every temp file its final name. The
+/// caller removes the temp files; a final name already given is taken back on a failure.
+fn put_in_place(data: &[u8], render: Option<&str>, out: &[(PathBuf, PathBuf)]) -> Result<(), String> {
+    let (tmp, dest) = &out[0];
+    // lint-allow(flattened-error): the error type is a message shown to the user as one line
+    fs::write(tmp, data).map_err(|e| format!("{}: {e}", tmp.display()))?;
+    if let (Some(cmd), Some((pdf, pdf_dest))) = (render, out.get(1)) {
+        // lint-allow(flattened-error): the error type is a message shown to the user as one line
+        run_render(cmd, tmp, pdf).map_err(|e| format!("render of {}: {e}", util::tilde(dest)))?;
+        if !pdf.is_file() {
+            return Err(format!("render made no {}", util::tilde(pdf_dest)));
+        }
+    }
+    rename_all(out).map_err(|(from, e)| format!("{}: {e}", util::tilde(&from)))
+}
+
+/// Rename every pair, never over a file that is there; on a failure the ones done are put back,
+/// so a document is never left half renamed. Err = (the file that failed, why).
+fn rename_all(pairs: &[(PathBuf, PathBuf)]) -> Result<(), (PathBuf, std::io::Error)> {
+    for (i, (from, to)) in pairs.iter().enumerate() {
+        if let Err(e) = rename_new(from, to) {
+            for (f, t) in &pairs[..i] {
+                if let Err(back) = rename_new(t, f) {
+                    eprintln!("NOTE: {} could not be named back to {}: {back}", t.display(), f.display());
+                }
+            }
+            return Err((from.clone(), e));
+        }
+    }
+    Ok(())
+}
+
+/// Rename a file, never over one that is there (`fs::rename` replaces it): a hard link fails on
+/// an existing name. Where no link can be made (FAT, another drive) a checked rename.
+fn rename_new(from: &Path, to: &Path) -> std::io::Result<()> {
+    match fs::hard_link(from, to) {
+        Ok(()) => fs::remove_file(from).inspect_err(|_| util::remove_noted(to)),
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Err(e),
+        // shortcut: a file made at `to` between this look and the rename is replaced; renameat2(RENAME_NOREPLACE) would close that, at the cost of libc code per OS
+        Err(_) if fs::symlink_metadata(to).is_ok() => Err(std::io::ErrorKind::AlreadyExists.into()),
+        Err(_) => fs::rename(from, to),
+    }
 }
 
 fn set_html_title(raw: &str, title: &str) -> String {
@@ -1221,7 +1315,8 @@ fn set_md_title(raw: &str, title: &str) -> String {
     if let Some(i) = md_h1(lines.iter().map(String::as_str)) {
         // a byte order mark in front of the heading stays where it was
         let bom = if lines[i].starts_with('\u{FEFF}') { "\u{FEFF}" } else { "" };
-        lines[i] = format!("{bom}# {title}");
+        let cr = if lines[i].ends_with('\r') { "\r" } else { "" };
+        lines[i] = format!("{bom}# {title}{cr}");
     }
     lines.join("\n")
 }
@@ -1255,7 +1350,16 @@ fn md_h1<'a>(lines: impl Iterator<Item = &'a str>) -> Option<usize> {
 /// Move a file or folder; across drives (where a rename can not) copy it, then remove the
 /// source once the whole copy is there.
 fn move_path(from: &Path, to: &Path) -> std::io::Result<()> {
-    match fs::rename(from, to) {
+    // never over or into what is there: a rename replaces a file or an empty folder, and the
+    // cleanup of a failed copy below would remove it
+    if fs::symlink_metadata(to).is_ok() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::AlreadyExists,
+            format!("{} is there already", to.display()),
+        ));
+    }
+    let moved = if is_real_dir(from) { fs::rename(from, to) } else { rename_new(from, to) };
+    match moved {
         Err(e) if e.kind() == std::io::ErrorKind::CrossesDevices || e.raw_os_error() == Some(18) => {
             if let Err(e) = copy_all(from, to) {
                 let _ = if is_real_dir(to) { fs::remove_dir_all(to) } else { fs::remove_file(to) };
@@ -1308,7 +1412,8 @@ fn run_render(cmd: &str, html: &Path, pdf: &Path) -> Result<(), String> {
     // lint-allow(flattened-error): the error type is a message shown to the user as one line
     let mut child = cmd.spawn().map_err(|e| e.to_string())?;
     let mut stderr = child.stderr.take();
-    let err = std::thread::spawn(move || {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
         use std::io::Read;
         let mut buf = Vec::new();
         if let Some(e) = stderr.as_mut() {
@@ -1316,7 +1421,7 @@ fn run_render(cmd: &str, html: &Path, pdf: &Path) -> Result<(), String> {
             // lint-allow(drop-call-result): the rest of stderr is read only to keep the pipe from filling; its content is not wanted
             let _ = std::io::copy(e, &mut std::io::sink());
         }
-        buf
+        let _ = tx.send(buf); // a receiver that stopped waiting no longer wants it
     });
     let start = std::time::Instant::now();
     let status = loop {
@@ -1333,7 +1438,10 @@ fn run_render(cmd: &str, html: &Path, pdf: &Path) -> Result<(), String> {
             Err(e) => return Err(e.to_string()),
         }
     };
-    let msg = String::from_utf8_lossy(&err.join().unwrap_or_default()).into_owned();
+    // a helper the render left running (`tool &`, a browser zygote) can keep stderr open after
+    // the render is done: its message is waited for a moment, not until that helper ends
+    // lint-allow(result-to-default): a message still held by a lingering helper is left out, the exit code still counts
+    let msg = String::from_utf8_lossy(&rx.recv_timeout(Duration::from_secs(5)).unwrap_or_default()).into_owned();
     if status.success() {
         Ok(())
     } else {
@@ -1367,23 +1475,35 @@ fn shell(line: &str) -> Command {
 }
 
 /// Put the renames into the state files next to the config (choices, names, profiles).
+/// Returns a FAILED line for each file that still names the old ids.
 fn rename_in_state(cfg_dir: &Path, ids: &BTreeMap<String, String>) -> Vec<String> {
-    let mut notes = Vec::new();
+    let mut fails = Vec::new();
     for file in ["choices.json", "names.json", "profiles.json"] {
         let path = util::join(cfg_dir, file);
-        // lint-allow(swallowed-error): a state file that is missing or unreadable has no ids to rename
-        let Ok(bytes) = fs::read(&path) else { continue };
-        let Ok(mut v) = serde_json::from_slice::<Value>(&bytes) else {
-            notes.push(format!("NOTE: {} not read, renames not put in it", path.display()));
-            continue;
-        };
-        if replace_ids(file, &mut v, ids) > 0
-            && let Err(e) = util::write_atomic(&path, util::json_indent1(&v).as_bytes())
-        {
-            notes.push(format!("NOTE: {}: {e}", path.display()));
+        // under the file's lock: the window saving a rename or preset meanwhile keeps its change
+        if let Some(fail) = crate::marks::locked(&path, || rename_in_file(file, &path, ids)) {
+            fails.push(fail);
         }
     }
-    notes
+    fails
+}
+
+/// Rename the ids in one state file; Some(why) when it could not be read or written.
+fn rename_in_file(file: &str, path: &Path, ids: &BTreeMap<String, String>) -> Option<String> {
+    let bytes = match fs::read(path) {
+        Ok(b) => b,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return None, // no ids to rename
+        Err(e) => return Some(format!("FAILED: {} not read, renames not put in it: {e}", path.display())),
+    };
+    let Ok(mut v) = serde_json::from_slice::<Value>(&bytes) else {
+        return Some(format!("FAILED: {} not read, renames not put in it", path.display()));
+    };
+    if replace_ids(file, &mut v, ids) > 0
+        && let Err(e) = util::write_atomic(path, util::json_indent1(&v).as_bytes())
+    {
+        return Some(format!("FAILED: {}: {e}", path.display()));
+    }
+    None
 }
 
 /// Rename document ids where `file` keeps them, and nowhere else: a set called like an old id,
@@ -1507,7 +1627,8 @@ pub(crate) fn main(cfg: &Config, cfg_path: &Path, library: &Path, dry: bool) -> 
         reserved: Vec::new(),
         cfg_path,
         lock: lock.as_ref(),
-        ledger_note: false,
+        ledger_failed: false,
+        log_failed: false,
     };
     for ib in &s.inbox {
         run.inbox(ib);
@@ -1661,6 +1782,7 @@ mod tests {
             "intro\n```bash\n# install deps\n```\n# New"
         );
         assert_eq!(set_md_title("```\n# only code\n```", "New"), "```\n# only code\n```");
+        assert_eq!(set_md_title("# Old\r\nx\r\n", "New"), "# New\r\nx\r\n");
     }
 
     #[test]
@@ -1687,5 +1809,79 @@ mod tests {
         assert!(inside_library("../out", "x").is_err());
         assert!(inside_library("a\\..\\..", "x").is_err());
         assert!(inside_library("C:\\data", "x").is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_import_is_put_in_place_only_when_whole() {
+        let tmp = tempfile::tempdir().unwrap();
+        let d = tmp.path();
+        let out = vec![(d.join(".T.part.html"), d.join("T.html")), (d.join(".T.part.pdf"), d.join("T.pdf"))];
+        // a render that fails leaves nothing under the new name
+        assert!(put_in_place(b"<h1>x</h1>", Some("exit 3"), &out).is_err());
+        assert!(!d.join("T.html").exists() && !d.join("T.pdf").exists());
+        // a name taken meanwhile is not written over, and the half done rename is taken back
+        fs::write(d.join("T.pdf"), "theirs").unwrap();
+        assert!(put_in_place(b"<h1>x</h1>", Some("cp {html} {pdf}"), &out).is_err());
+        assert!(!d.join("T.html").exists());
+        assert_eq!(fs::read_to_string(d.join("T.pdf")).unwrap(), "theirs");
+        fs::remove_file(d.join("T.pdf")).unwrap();
+        put_in_place(b"<h1>x</h1>", Some("cp {html} {pdf}"), &out).unwrap();
+        assert_eq!(fs::read_to_string(d.join("T.pdf")).unwrap(), "<h1>x</h1>");
+        assert!(!d.join(".T.part.html").exists() && !d.join(".T.part.pdf").exists());
+    }
+
+    #[test]
+    fn a_literal_inbox_path_starts_from_its_folder() {
+        let tmp = tempfile::tempdir().unwrap();
+        let f = tmp.path().join("out/report.html");
+        fs::create_dir_all(f.parent().unwrap()).unwrap();
+        fs::write(&f, "x").unwrap();
+        let pat = f.to_string_lossy().into_owned();
+        assert_eq!(glob_split(&pat), (tmp.path().join("out"), vec!["report.html".to_string()]));
+        assert_eq!(fs_glob(&pat), vec![f]);
+    }
+
+    #[test]
+    fn a_bare_year_in_the_name_dates_the_document() {
+        let t = SystemTime::UNIX_EPOCH + Duration::from_secs(1_790_000_000); // in 2026
+        assert_eq!(when(Path::new("/x/GNOME-Stability-Research-2024.pdf"), "", Some(t)).0, 2024);
+        assert_eq!(when(Path::new("/x/GNOME-Stability-Research.pdf"), "", Some(t)).0, 2026);
+    }
+
+    #[test]
+    fn a_failed_rename_puts_the_document_back() {
+        let tmp = tempfile::tempdir().unwrap();
+        let d = tmp.path();
+        for f in ["x.html", "x.pdf", "T.pdf"] {
+            fs::write(d.join(f), f).unwrap();
+        }
+        let pairs = vec![(d.join("x.html"), d.join("T.html")), (d.join("x.pdf"), d.join("T.pdf"))];
+        let (failed, _) = rename_all(&pairs).unwrap_err();
+        assert_eq!(failed, d.join("x.pdf"));
+        assert_eq!(fs::read_to_string(d.join("x.html")).unwrap(), "x.html");
+        assert_eq!(fs::read_to_string(d.join("T.pdf")).unwrap(), "T.pdf", "not written over");
+        assert!(!d.join("T.html").exists());
+    }
+
+    #[test]
+    fn a_cut_off_or_thinking_answer_is_no_title() {
+        let answer = |content: &str, finish: &str| json!({"choices": [{"message": {"content": content}, "finish_reason": finish}]});
+        let cut = answer("<think>\nThe user wants a short title for this. Let me", "length");
+        assert!(title_of_answer(&cut, 8).is_err());
+        assert!(title_of_answer(&answer("<think>\nThe user wants a short title. Let me", "stop"), 8).is_err());
+        assert!(title_of_answer(&answer("???", "stop"), 8).is_err());
+        let ok = answer("<think>\nhm\n</think>\n\nWireGuard Setup Notes", "stop");
+        assert_eq!(title_of_answer(&ok, 8).unwrap(), "WireGuard Setup Notes");
+    }
+
+    #[test]
+    fn a_ledger_that_does_not_parse_stops_the_run() {
+        let tmp = tempfile::tempdir().unwrap();
+        let p = tmp.path().join("retitle.json");
+        fs::write(&p, "{").unwrap();
+        assert!(Ledger::open_at(p.clone()).is_err());
+        assert_eq!(fs::read_to_string(&p).unwrap(), "{", "left as it is, not set aside");
+        assert!(Ledger::open_at(tmp.path().join("none.json")).is_ok());
     }
 }

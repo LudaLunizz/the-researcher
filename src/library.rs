@@ -118,11 +118,6 @@ impl Glob {
                         class.push('^');
                         stuff = &stuff[1..];
                     }
-                    if stuff.is_empty() {
-                        // `[!]` with nothing else: any character (an empty `[]` cannot occur)
-                        out.push_str(if class == "[^" { "." } else { "[^\\s\\S]" });
-                        continue;
-                    }
                     for (k, &ch) in stuff.iter().enumerate() {
                         let range = ch == '-' && k > 0 && k + 1 < stuff.len();
                         if !range && "\\[]^&~-".contains(ch) {
@@ -421,6 +416,8 @@ pub(crate) struct Section {
     pub new: BTreeSet<String>,
     /// Pre-ticked documents (only readable ones).
     pub ticked: BTreeSet<String>,
+    /// Something was pre-ticked before the unreadable documents were dropped from `ticked`.
+    pub asked: bool,
     pub remember: bool,
     /// No preset saved yet.
     pub first: bool,
@@ -465,8 +462,10 @@ pub(crate) fn sections_for(
         };
         let in_main: HashSet<&String> = main.iter().collect();
         let other = catalog.iter().filter(|d| !in_main.contains(d)).cloned().collect();
+        let asked = !ticked.is_empty();
         let ticked = ticked.into_iter().filter(|d| texts.has(d)).collect();
-        out.push(Section { name: n.clone(), kind, docs, main, other, new, ticked, remember, first: rec.is_none() });
+        let first = rec.is_none();
+        out.push(Section { name: n.clone(), kind, docs, main, other, new, ticked, asked, remember, first });
     }
     out
 }
@@ -496,6 +495,19 @@ pub(crate) fn load_choices(path: &Path) -> Choices {
 pub(crate) fn save_choices(path: &Path, conf: &Choices) -> std::io::Result<()> {
     util::make_parent(path)?;
     util::write_atomic(path, util::json_indent1(&Value::Object(conf.clone())).as_bytes())
+}
+
+/// Read, change and save a state file while holding its lock, so a `--retitle` run and the
+/// window saving at the same time both keep their change.
+///
+/// # Errors
+/// The I/O error when the file or its folder can not be written.
+pub(crate) fn update_choices(path: &Path, change: impl FnOnce(&mut Choices)) -> std::io::Result<()> {
+    crate::marks::locked(path, || {
+        let mut all = load_choices(path);
+        change(&mut all);
+        save_choices(path, &all)
+    })
 }
 
 #[cfg(test)]

@@ -207,6 +207,14 @@ fn first_use(cfg_path: &Path) -> i32 {
 
 /// `--usage-send`: send the records not sent yet. Exit 9 when sharing is not on.
 fn usage_send(cfg: &toml::Table, dry_run: bool) -> i32 {
+    // one sender at a time: two at once (a load of both tabs, quick loads in a row) send the same
+    // queue, and the one that ends last could move the sent marker back
+    // lint-allow(drop-call-result): the folder is best effort; without it the lock is skipped and the send runs anyway
+    let _ = util::private_dir(&usage::data_home());
+    crate::marks::locked(&usage::sent_file(), || usage_send_now(cfg, dry_run))
+}
+
+fn usage_send_now(cfg: &toml::Table, dry_run: bool) -> i32 {
     let share = usage::share(cfg);
     let url = usage::url(cfg);
     let recs = usage::pending();
@@ -388,16 +396,7 @@ fn run(args: &Args) -> i32 {
     if let Some(lib) = &args.init {
         let lib =
             if lib.is_empty() { util::expanduser("~/research").to_string_lossy().into_owned() } else { lib.clone() };
-        // a relative folder is made full now: kept as it is, it would be looked for under
-        // whatever folder a later run starts in (`~/...` stays: it means the same everywhere; so does
-        // `/x` on Windows, a folder on the current drive)
-        let drive = lib.as_bytes().get(1) == Some(&b':');
-        let lib = if !lib.starts_with('~') && !drive && !Path::new(&lib).has_root() {
-            util::abspath(Path::new(&lib)).to_str().map_or(lib, str::to_string)
-        } else {
-            lib
-        };
-        return config_edit::init_config(&cfg_path, &lib);
+        return config_edit::init_config(&cfg_path, &init_folder(lib));
     }
 
     let session_action = if let Some(r) = &args.rename {
@@ -457,22 +456,12 @@ fn retitle(args: &Args, cfg_path: &Path) -> i32 {
             return 6;
         }
     };
-    let env_lib = match env_library() {
+    let lib = match library_setting(args, &cfg) {
         Ok(l) => l,
         Err(e) => {
             println!("CONFIG ERROR: {e}");
             return 6;
         }
-    };
-    let lib = match args.library.clone().filter(|s| !s.is_empty()).or(env_lib) {
-        Some(l) => Some(l),
-        None => match library::cfg_str(&cfg, "library") {
-            Ok(l) => l.filter(|s| !s.is_empty()).map(str::to_string),
-            Err(e) => {
-                println!("CONFIG ERROR: {e}");
-                return 6;
-            }
-        },
     };
     let Some(lib) = lib.map(|l| util::user_path(&l)).filter(|l| l.is_dir()) else {
         println!("NO LIBRARY: set `library` in {} to a folder; nothing renamed", cfg_path.display());
@@ -513,13 +502,8 @@ fn research_prep(args: &Args, cfg_path: &Path, state_path: &Path, role: Role) ->
         util::Exit(6)
     };
     let cfg = library::load_config(cfg_path).map_err(cfg_err)?;
-    let env_lib = env_library().map_err(cfg_err)?;
-    let lib_setting = args.library.clone().filter(|s| !s.is_empty()).or(env_lib);
-    let lib_setting = match lib_setting {
-        Some(l) => Some(l),
-        None => library::cfg_str(&cfg, "library").map_err(cfg_err)?.filter(|s| !s.is_empty()).map(str::to_string),
-    };
-    let no_popup = args.no_popup || std::env::var_os("RESEARCHER_NO_POPUP").is_some_and(|v| !v.is_empty());
+    let lib_setting = library_setting(args, &cfg).map_err(cfg_err)?;
+    let no_popup = no_popup(args);
     let Some(lib) = lib_setting.map(|l| util::user_path(&l)) else {
         let asked = std::env::var_os("RESEARCHER_FIRST_USE_DONE").is_some();
         if !(secondary || args.list || args.sync || args.catalog || no_popup || asked) {
@@ -614,11 +598,13 @@ fn research_prep(args: &Args, cfg_path: &Path, state_path: &Path, role: Role) ->
             text.push_str(&parts.join("/"));
             text.push('\n');
         }
-        let file = store.join("catalog.md");
-        if let Err(e) = std::fs::create_dir_all(&store).and_then(|()| std::fs::write(&file, text)) {
-            say(format!("UNWRITABLE {}: {e}", file.display()));
-            return Err(util::Exit(1));
-        }
+        let file = match write_catalog(&store, &text) {
+            Ok(f) => f,
+            Err(e) => {
+                say(format!("UNWRITABLE {}: {e}", store.join("catalog.md").display()));
+                return Err(util::Exit(1));
+            }
+        };
         println!("CATALOG {} ({} documents)", file.display(), paths.len());
         return Err(util::Exit(0));
     }
@@ -755,6 +741,7 @@ fn research_finish(
         println!("NO POPUP: {} has no saved choice yet; nothing loaded", unsaved.join(", "));
         return 5;
     }
+    let from_window = picks.is_some();
     let picks = match picks {
         Some(t) => {
             if let Err(e) = state::save_ui(ui_path, TabKind::Research, t.chip, t.group) {
@@ -778,26 +765,28 @@ fn research_finish(
 
     let order: BTreeMap<&str, Vec<&String>> =
         secs.iter().map(|s| (s.name.as_str(), s.main.iter().chain(&s.other).collect())).collect();
-    if picks.iter().any(|(_, _, keep)| *keep || setup) {
-        conf = library::load_choices(state_path); // a save another run made while the window was open stays
-    }
-    let mut saved_any = false;
-    for (n, ticked, keep) in &picks {
-        if *keep || setup {
-            let selected: Vec<&String> = order[n.as_str()].iter().filter(|d| ticked.contains(**d)).copied().collect();
-            let mut rec = json!({"selected": selected, "known": sets.docs[n]});
-            if sets.kinds[n] == SetKind::Custom {
-                rec["custom"] = Value::Bool(true);
-            }
-            conf.insert(n.clone(), rec);
-            println!("SAVED default for {n}: {} of {} docs", ticked.len(), sets.docs[n].len());
-            saved_any = true;
-        }
-    }
     let mut save_failed = false;
-    if saved_any && let Err(e) = library::save_choices(state_path, &conf) {
-        println!("could not save the defaults to {}: {e}", state_path.display());
-        save_failed = true;
+    if picks.iter().any(|(_, _, keep)| *keep || setup) {
+        // re-read under the lock: a save another run made while the window was open stays
+        crate::marks::locked(state_path, || {
+            conf = library::load_choices(state_path);
+            for (n, ticked, keep) in &picks {
+                if *keep || setup {
+                    let selected: Vec<&String> =
+                        order[n.as_str()].iter().filter(|d| ticked.contains(**d)).copied().collect();
+                    let mut rec = json!({"selected": selected, "known": sets.docs[n]});
+                    if sets.kinds[n] == SetKind::Custom {
+                        rec["custom"] = Value::Bool(true);
+                    }
+                    conf.insert(n.clone(), rec);
+                    println!("SAVED default for {n}: {} of {} docs", ticked.len(), sets.docs[n].len());
+                }
+            }
+            if let Err(e) = library::save_choices(state_path, &conf) {
+                println!("could not save the defaults to {}: {e}", state_path.display());
+                save_failed = true;
+            }
+        });
     }
     if setup {
         println!("setup only: nothing loaded");
@@ -840,8 +829,10 @@ fn research_finish(
     for line in &missing {
         println!("{line}");
     }
-    if docs.is_empty() && !missing.is_empty() {
-        // every document asked for was missing or unreadable: 0 would tell a caller it loaded
+    // without the window the saved ticks come with unreadable documents dropped: `asked` says
+    // whether anything was ticked before that
+    let ticked_nothing = if from_window { chosen.is_empty() } else { !secs.iter().any(|s| s.asked) };
+    if load_failed(&docs, ticked_nothing, &missing) {
         println!("NOT LOADED: nothing was loaded and some documents could not be read");
         return 6;
     }
@@ -871,7 +862,7 @@ fn load_both(args: &Args, cfg_path: &Path, state_path: &Path) -> i32 {
     let ui_path = util::join(&cfg_dir, "ui.json");
     let reg_path = util::join(&cfg_dir, "sessions.json");
     let presets_path = util::join(&cfg_dir, "contexts.json");
-    let no_popup = args.no_popup || std::env::var_os("RESEARCHER_NO_POPUP").is_some_and(|v| !v.is_empty());
+    let no_popup = no_popup(args);
     let chats_first = args.start.as_deref().map_or(args.context, |s| s == "chats");
     // --setup, --list and --sync work on one side; without a window there is no tab to click
     let other_side = !(args.setup || args.list || args.sync || args.catalog || no_popup);
@@ -1061,6 +1052,7 @@ fn code_tab(files: &BTreeMap<String, code::File>, ui_path: &Path) -> popup::Tab 
         other: Vec::new(),
         new: BTreeSet::new(),
         ticked: BTreeSet::new(),
+        asked: false,
         remember: false,
         first: false,
     };
@@ -1098,7 +1090,7 @@ fn load_profile(args: &Args, name: &str, cfg_path: &Path, state_path: &Path) -> 
     let (names_path, ui_path) = (util::join(&cfg_dir, "names.json"), util::join(&cfg_dir, "ui.json"));
     let (reg_path, presets_path) = (util::join(&cfg_dir, "sessions.json"), util::join(&cfg_dir, "contexts.json"));
     let profiles_path = util::join(&cfg_dir, "profiles.json");
-    let no_popup = args.no_popup || std::env::var_os("RESEARCHER_NO_POPUP").is_some_and(|v| !v.is_empty());
+    let no_popup = no_popup(args);
     let name = name.trim().to_lowercase();
     if !popup::valid_preset(&name) {
         println!("bad profile name: {name} (use lowercase letters, digits, . _ -)");
@@ -1422,6 +1414,53 @@ fn load_profile(args: &Args, name: &str, cfg_path: &Path, state_path: &Path) -> 
     code
 }
 
+/// The `--init` folder as it is saved: a relative folder is made full now. Kept as it is, it
+/// would be looked for under whatever folder a later run starts in (`~` and `~/...` stay: they
+/// mean the same everywhere; so do `/x` and `C:x` on Windows, a folder on a drive).
+fn init_folder(lib: String) -> String {
+    let home = lib == "~" || lib.starts_with("~/") || lib.starts_with("~\\");
+    let drive = cfg!(windows) && lib.as_bytes().get(1) == Some(&b':');
+    if home || drive || Path::new(&lib).has_root() {
+        return lib;
+    }
+    util::abspath(Path::new(&lib)).to_str().map_or(lib, str::to_string)
+}
+
+/// Every document asked for was missing or unreadable: 0 would tell a caller it loaded. Nothing
+/// ticked (in the window or in the saved choice) asked for nothing, so unreadable documents in
+/// its sets do not count.
+fn load_failed(docs: &[String], ticked_nothing: bool, missing: &[String]) -> bool {
+    docs.is_empty() && !ticked_nothing && !missing.is_empty()
+}
+
+/// Whether this run opens no window: `--no-popup` or `RESEARCHER_NO_POPUP`.
+fn no_popup(args: &Args) -> bool {
+    args.no_popup || std::env::var_os("RESEARCHER_NO_POPUP").is_some_and(|v| !v.is_empty())
+}
+
+/// The library folder setting: `--library`, else `RESEARCHER_LIBRARY`, else the config's `library`.
+fn library_setting(args: &Args, cfg: &library::Config) -> Result<Option<String>, ConfigError> {
+    match args.library.clone().filter(|s| !s.is_empty()) {
+        Some(l) => Ok(Some(l)),
+        None => match env_library()? {
+            Some(l) => Ok(Some(l)),
+            None => Ok(library::cfg_str(cfg, "library")?.filter(|s| !s.is_empty()).map(str::to_string)),
+        },
+    }
+}
+
+/// `--catalog`'s file in the text folder. That folder may be the user's own (`--out`,
+/// `text_dir`): a `catalog.md` there that the researcher did not write is never written over.
+fn write_catalog(store: &Path, text: &str) -> std::io::Result<PathBuf> {
+    let file = store.join("catalog.md");
+    if text::foreign_file(&file, b"# Library catalog") {
+        return Err(std::io::Error::other("not a catalog the researcher made; not written over"));
+    }
+    util::private_dir(store)?;
+    util::write_atomic(&file, text.as_bytes())?;
+    Ok(file)
+}
+
 /// `RESEARCHER_LIBRARY`, when set. A value that is not UTF-8 is an error, not "not set": read as
 /// unset, the config's library would load instead without a word.
 fn env_library() -> Result<Option<String>, ConfigError> {
@@ -1437,8 +1476,45 @@ fn env_library() -> Result<Option<String>, ConfigError> {
 
 #[cfg(test)]
 mod tests {
-    use super::exit_code;
+    use super::{exit_code, init_folder, load_failed};
+    use std::path::Path;
     use std::process::ExitCode;
+
+    #[test]
+    fn nothing_ticked_is_not_a_failed_load() {
+        let (broken, d) = (vec!["UNREADABLE  x.pdf".to_string()], "d".to_string());
+        assert!(!load_failed(&[], true, &broken));
+        assert!(load_failed(&[], false, &broken));
+        assert!(!load_failed(&[d], false, &broken));
+        assert!(!load_failed(&[], false, &[]));
+    }
+
+    #[test]
+    fn init_makes_relative_folders_full() {
+        for kept in ["~", "~/research", "/abs/lib"] {
+            assert_eq!(init_folder(kept.to_string()), kept);
+        }
+        for rel in ["a:b", "~notes", "lib"] {
+            let full = init_folder(rel.to_string());
+            assert!(Path::new(&full).is_absolute() && full.ends_with(rel), "{full}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_catalog_never_overwrites_a_users_file_and_makes_a_private_folder() {
+        use super::write_catalog;
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let store = tmp.path().join("new");
+        let file = write_catalog(&store, "# Library catalog\n\nv1\n").unwrap();
+        assert_eq!(std::fs::metadata(&store).unwrap().permissions().mode() & 0o777, 0o700);
+        write_catalog(&store, "# Library catalog\n\nv2\n").unwrap(); // its own file: replaced
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "# Library catalog\n\nv2\n");
+        std::fs::write(&file, "my own notes").unwrap();
+        assert!(write_catalog(&store, "# Library catalog\n").is_err());
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "my own notes");
+    }
 
     #[test]
     fn codes_out_of_range_are_failures() {

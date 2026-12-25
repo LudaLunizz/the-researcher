@@ -159,8 +159,9 @@ fn load_logs_counts_only() {
     assert_eq!(fc.values().map(|v| v.as_u64().unwrap()).sum::<u64>(), r["chars"].as_u64().unwrap());
     assert_eq!(fc["chat"], 0);
     assert!(fc["html"].as_u64() > Some(0) && fc["md"].as_u64() > Some(0) && fc["pdf"] == 0);
-    assert_eq!(r["lib_docs"], 5);
-    assert!(r["lib_chars"].as_u64() > r["chars"].as_u64());
+    // only documents with a text copy are counted: the load converted the rust set, nothing more
+    assert_eq!(r["lib_docs"], 3);
+    assert_eq!(r["lib_chars"], r["chars"]);
     assert!(r["raw"].as_u64() >= r["chars"].as_u64());
     let id = r["id"].as_str().unwrap();
     assert!(id.len() == 16 && id.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()));
@@ -734,11 +735,8 @@ fn no_popup_first_use_loads_everything_in_set() {
     let (code, out) = e.run(&["--no-popup", "rust"]);
     assert_eq!(code, 0, "{out}");
     assert!(out.contains("total: 3 docs"), "{out}");
-    // the usage log sizes the whole library, so every document gets its text copy
-    assert_eq!(
-        e.out_txts(),
-        ["app - roadmap.txt", "rust - linux.txt", "rust - memory-a.txt", "rust - memory-b.txt", "web - seo.txt"]
-    );
+    // only the set is converted: the usage log never converts the rest of the library to size it
+    assert_eq!(e.out_txts(), ["rust - linux.txt", "rust - memory-a.txt", "rust - memory-b.txt"]);
     let body = read(&e.out.join("rust - linux.txt"));
     assert!(body.contains("Linux"));
     assert!(!body.contains("x()"));
@@ -1105,7 +1103,8 @@ fn init() {
 
 #[test]
 fn init_writes_a_config_that_reads_back_for_any_folder_name() {
-    for lib in ["/tmp/a\nb", "/tmp/tab\there", "C:\\Users\\me\\\"research\"", "/tmp/it's"] {
+    // full folders: a relative one is made full (on Unix `C:\...` is a relative name too)
+    for lib in ["/tmp/a\nb", "/tmp/tab\there", "/tmp/C:\\Users\\me\\\"research\"", "/tmp/it's"] {
         let e = Env::new();
         fs::remove_file(&e.cfg).unwrap();
         let o = e.cmd().arg("--config").arg(&e.cfg).args(["--init", lib]).output().unwrap();
@@ -2677,6 +2676,17 @@ fn a_load_where_every_document_is_unreadable_is_not_a_success() {
     let (code, out) = e.run_with(&["--no-popup", "only-broken"], &[("RESEARCHER_PDF_READER", "builtin")]);
     assert_eq!(code, 6, "{out}");
     assert!(out.contains("UNREADABLE") && out.contains("NOT LOADED"), "{out}");
+}
+
+#[test]
+fn an_empty_saved_choice_next_to_an_unreadable_document_is_not_a_failed_load() {
+    let e = Env::new();
+    write(&e.lib.join("rust/broken.pdf"), "%PDF-1.4 not really");
+    e.append_cfg("[sets.only-broken]\ndocs = [\"rust/broken\"]\n");
+    write(&e.conf_dir.join("choices.json"), r#"{"only-broken": {"selected": [], "known": ["rust/broken"]}}"#);
+    let (code, out) = e.run_with(&["--no-popup", "only-broken"], &[("RESEARCHER_PDF_READER", "builtin")]);
+    assert_eq!(code, 0, "{out}");
+    assert!(!out.contains("NOT LOADED"), "{out}");
 }
 
 #[test]

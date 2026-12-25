@@ -14,7 +14,7 @@ use serde_json::{Map, Value, json};
 use crate::util::{self, chars, py_rstrip, py_splitlines, py_strip};
 
 /// Bump when `html_text`, `drop_comments`, `free_store_name`, `convert` or `squeeze` changes: every stored copy is made again.
-pub(crate) const TEXT_VERSION: i64 = 9;
+pub(crate) const TEXT_VERSION: i64 = 10;
 
 fn re(p: &str) -> Regex {
     util::regex(p)
@@ -41,7 +41,7 @@ static BREAKS: LazyLock<Regex> = LazyLock::new(|| {
 // opening tags whose end tag may be left out: a soft break, merged with a break next to it
 static OPENERS: LazyLock<Regex> = LazyLock::new(|| re(&format!(r"(?i)<(p|tr|dd|dt|h[1-6]|pre|blockquote)\b{ATTRS}>")));
 static SOFT_AFTER_BREAK: LazyLock<Regex> = LazyLock::new(|| re(r"\n[ \t]*\x{e003}|\x{e003}[ \t]*\n"));
-static PRE: LazyLock<Regex> = LazyLock::new(|| re(r"(?is)(<pre\b[^>]*>)(.*?)(</pre>|\z)"));
+static PRE: LazyLock<Regex> = LazyLock::new(|| re(r"(?is)(<pre\b[^>]*>)(.*?)(</pre\s*>|\z)"));
 static CELL: LazyLock<Regex> = LazyLock::new(|| re(&format!(r"(?i)<(td|th)\b{ATTRS}>")));
 static ITEM_SOFT: LazyLock<Regex> = LazyLock::new(|| re(r"(\x{e003}- | \| )[ \t]*\x{e003}"));
 static ITEM: LazyLock<Regex> = LazyLock::new(|| re(&format!(r"(?i)<li\b{ATTRS}>")));
@@ -59,7 +59,8 @@ static WIDE_GAP: LazyLock<Regex> = LazyLock::new(|| re(r" {3,}"));
 static SPACE_RUN: LazyLock<Regex> = LazyLock::new(|| re(r"[ \t]{2,}"));
 
 /// A fence line of Markdown (up to three spaces, then three or more `` ` `` or `~`): the fence
-/// character and its length.
+/// character and its length. A backtick fence has no backtick after its run (`` ```x``` `` is a
+/// code span, by `CommonMark`).
 fn fence(line: &str) -> Option<(char, usize)> {
     let t = line.trim_start_matches(' ');
     if line.len() - t.len() > 3 {
@@ -67,7 +68,7 @@ fn fence(line: &str) -> Option<(char, usize)> {
     }
     let c = t.chars().next().filter(|c| *c == '`' || *c == '~')?;
     let n = t.chars().take_while(|x| *x == c).count();
-    (n >= 3).then_some((c, n))
+    (n >= 3 && !(c == '`' && t[n..].contains('`'))).then_some((c, n))
 }
 
 /// Remove `<!-- ... -->` comments of a Markdown file as a unit, so nothing hidden in one reaches
@@ -180,10 +181,16 @@ fn prose_comments(prose: &str) -> String {
         }
     }
     done.push_str(&masked[last..]);
-    for (k, s) in spans.iter().enumerate() {
-        done = done.replacen(&format!("{SPAN_OPEN}{k}{SPAN_SHUT}"), s, 1);
+    // the spans back in one pass: a `replacen` per span made a file of many spans quadratic
+    let mut parts = done.split(SPAN_OPEN);
+    let mut out = String::with_capacity(prose.len());
+    out.push_str(parts.next().unwrap_or_default());
+    for part in parts {
+        let (k, rest) = part.split_once(SPAN_SHUT).unwrap_or(("", part));
+        out.push_str(k.parse::<usize>().ok().and_then(|k| spans.get(k)).copied().unwrap_or_default());
+        out.push_str(rest);
     }
-    done
+    out
 }
 
 /// `prose` with each code span replaced by a numbered mark; the spans, and whether the prose
@@ -708,12 +715,13 @@ fn hashed_store_name(d: &str) -> String {
     format!("{} ({:08x}).txt", &stem[..cut], id_hash(d))
 }
 
-/// A file there that the researcher did not write (its copies start with `SOURCE: `): with
-/// `--out` or `text_dir` pointing at a folder of the user's own, it must never be written over.
-fn foreign_file(path: &Path) -> bool {
+/// A file there that the researcher did not write (its files start with `ours`, copies with
+/// `SOURCE: `): with `--out` or `text_dir` pointing at a folder of the user's own, it must never
+/// be written over.
+pub(crate) fn foreign_file(path: &Path, ours: &[u8]) -> bool {
     use std::io::Read;
     let Ok(mut f) = fs::File::open(path) else { return false };
-    let mut head = [0u8; 8];
+    let mut head = vec![0u8; ours.len()];
     let mut got = 0;
     while got < head.len() {
         match f.read(&mut head[got..]) {
@@ -721,7 +729,7 @@ fn foreign_file(path: &Path) -> bool {
             Ok(n) => got += n,
         }
     }
-    &head[..got] != b"SOURCE: "
+    &head[..got] != ours
 }
 
 /// Longest copy name in bytes.
@@ -809,9 +817,9 @@ impl Texts {
         util::private_dir(&self.store)?;
         let src = self.paths[d].clone();
         let mut file = free_store_name(d, &self.index);
-        if foreign_file(&util::join(&self.store, &file)) {
+        if foreign_file(&util::join(&self.store, &file), b"SOURCE: ") {
             file = hashed_store_name(d);
-            if foreign_file(&util::join(&self.store, &file)) {
+            if foreign_file(&util::join(&self.store, &file), b"SOURCE: ") {
                 return Err(std::io::Error::other(format!(
                     "{} is not a copy the researcher made; not written over",
                     util::join(&self.store, &file).display()
@@ -908,6 +916,15 @@ impl Texts {
         self.raw.insert(d.to_string(), raw.map_or_else(|| chars(&text), |n| n as usize));
         self.cache.insert(d.to_string(), text);
         true
+    }
+
+    /// Characters of `d` when its text is at hand without converting (read already, or a fresh
+    /// stored copy), else None: a count must not convert documents nobody asked for.
+    pub(crate) fn len_if_stored(&self, d: &str) -> Option<usize> {
+        if let Some(t) = self.cache.get(d) {
+            return Some(chars(t));
+        }
+        self.paths.contains_key(d).then(|| self.stored(d)).flatten().map(|t| chars(&t))
     }
 
     /// The text of a readable document ("" otherwise).
@@ -1284,6 +1301,50 @@ mod tests {
     fn closing_tags_with_a_space_and_breaks_in_pre_keep_their_line_breaks() {
         assert_eq!(html_text("<div>a</div >b<div>c</div\n>d"), "a\nb c\nd");
         assert_eq!(html_text("<pre>a<br />b</pre>"), "a\nb");
+    }
+
+    #[test]
+    fn a_pre_closed_with_a_space_ends_there() {
+        assert_eq!(html_text("<pre>a</pre ><p>x    y</p>"), "a\nx y");
+    }
+
+    #[test]
+    fn many_code_spans_are_put_back_in_one_pass() {
+        let md = "word `code` ".repeat(50_000) + "<!-- gone -->`last`";
+        let out = drop_comments(&md);
+        assert_eq!(out, "word `code` ".repeat(50_000) + " `last`");
+    }
+
+    #[test]
+    fn inline_code_at_a_line_start_is_not_a_fence() {
+        assert_eq!(fence("```npm i``` is all you need"), None);
+        assert_eq!(fence("```rust"), Some(('`', 3)));
+        assert_eq!(fence("~~~ a`b"), Some(('~', 3)));
+        // the comment after it is still dropped, and the real fence after that still holds
+        let md = "```npm i``` works\n<!-- hidden -->\n```\n<!-- shown -->\n```\n";
+        assert_eq!(drop_comments(md), "```npm i``` works\n \n```\n<!-- shown -->\n```\n");
+    }
+
+    #[test]
+    fn a_count_never_converts() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (lib, store) = (tmp.path().join("lib"), tmp.path().join("store"));
+        fs::create_dir_all(&lib).unwrap();
+        fs::write(lib.join("a.md"), "alpha").unwrap();
+        fs::write(lib.join("b.md"), "beta").unwrap();
+        let paths: BTreeMap<String, PathBuf> =
+            [("a".to_string(), lib.join("a.md")), ("b".to_string(), lib.join("b.md"))].into();
+        let mut t = Texts::new(&paths, &store);
+        assert!(t.has("a"));
+        assert_eq!(t.len_if_stored("a"), Some(5));
+        assert_eq!(t.len_if_stored("b"), None);
+        assert_eq!(t.len_if_stored("gone"), None);
+        drop(t);
+        // a fresh copy from an earlier run counts; b was never made
+        let t = Texts::new(&paths, &store);
+        assert_eq!(t.len_if_stored("a"), Some(5));
+        assert_eq!(t.len_if_stored("b"), None);
+        assert_eq!(fs::read_dir(&store).unwrap().count(), 2); // a's copy and the index
     }
 
     #[test]

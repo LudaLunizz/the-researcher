@@ -145,7 +145,7 @@ powershell -ExecutionPolicy Bypass -File .\install.ps1
 
 It checks the `.exe` against `SHA256SUMS.txt`, puts it in `%LOCALAPPDATA%\Programs\researcher\`, adds that folder to your user PATH (no admin rights) and copies the `researcher`, `load-context`, `mark` and `topic` skills of the same version into `%USERPROFILE%\.claude\skills` (`-NoSkills` skips that; `-Version v0.8.0` installs a given release). Open a new terminal, start Claude Code, type `/researcher`.
 
-- The `.exe` is not code-signed yet, so SmartScreen may warn the first time ("More info", "Run anyway"). The checksum is how you know it is the released file.
+- The `.exe` is not code-signed yet, so SmartScreen may warn the first time ("More info", "Run anyway"). The checksum shows the download is intact; to know it is the released file, check the minisign signature (see above).
 - Nothing else needed: no Visual C++ Redistributable, no poppler, no Python.
 - By hand: check the file with `Get-FileHash` against `SHA256SUMS.txt`, rename it to `researcher.exe`, put it on your PATH, and copy `skills\researcher`, `skills\load-context`, `skills\mark` and `skills\topic` into `%USERPROFILE%\.claude\skills`. Build it yourself with `cargo build --locked --release` (MSVC toolchain).
 

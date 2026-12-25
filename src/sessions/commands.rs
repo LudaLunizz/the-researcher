@@ -3,17 +3,17 @@
 
 use super::{
     chat_catalog, chat_label, chat_label_short, chat_to_mark, chats_up_to, find_session, is_opencode, label, last_of,
-    load_registry, read_transcript, rec_name, save_registry, save_registry_noted, scan_sessions, session_text,
-    sessions, set_name, settings, usage_of_chats, when,
+    load_registry, now_secs, read_transcript, rec_name, save_registry, save_registry_noted, scan_sessions,
+    session_text, sessions, set_name, settings, usage_of_chats, when,
 };
+use crate::kinds::Role;
 use crate::library::{Config, ConfigError};
 use crate::marks;
 use crate::usage::CHARS_PER_K;
 use crate::util::{self, chars};
 use serde_json::Value;
 use std::fs;
-use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::path::{Component, Path, PathBuf};
 
 /// How long a chat file of an earlier load is left for a session that may still be reading it.
 const KEEP_FRESH: std::time::Duration = std::time::Duration::from_secs(3600);
@@ -32,8 +32,10 @@ pub(super) fn write_outputs(out_dir: &Path, docs: &[(String, String, String)]) -
     // (a big chat is read in parts over minutes): it stays, and the next load looks again.
     let mut listed = written.clone();
     for f in old {
-        if f.contains(['/', '\\']) || f.is_empty() || f == "." || f == ".." || written.contains(&f) {
-            continue; // never follow a path out of the folder
+        let mut parts = Path::new(&f).components();
+        // never follow a path out of the folder (`..`, `a/b`, and on Windows `C:x` or `\\x`)
+        if !matches!((parts.next(), parts.next()), (Some(Component::Normal(_)), None)) || written.contains(&f) {
+            continue;
         }
         let path = out_dir.join(&f);
         let fresh = fs::metadata(&path)
@@ -90,14 +92,19 @@ pub(crate) fn main(action: &Action, cfg: &Config, cfg_path: &Path, reg_path: &Pa
         return 7;
     };
     let mut reg = load_registry(reg_path);
-    let in_oc = std::env::var_os("OPENCODE").is_some();
-    let added = scan_sessions(&mut reg, &st, st.idle_minutes * 60.0, "", reg_path, in_oc, &mut None);
+    let added = scan_sessions(&mut reg, &st, st.idle_minutes * 60.0, "", reg_path, Role::Primary, &mut None);
     let result = (|| -> Result<Option<i32>, ConfigError> {
         let io = |e: std::io::Error| ConfigError(e.to_string());
         match action {
             Action::Rename { id, name } => {
                 let sid = find_session(&reg, id, st.opencode)?;
-                set_name(&mut reg, &sid, name); // an empty name gives it its automatic name back
+                // an empty name gives it its automatic name back
+                if !set_name(&mut reg, &sid, name) {
+                    let what = label(&sid, &sessions(&reg)[&sid]);
+                    return Err(ConfigError(format!(
+                        "no automatic name for {what}: no title or prompt found; name kept"
+                    )));
+                }
                 save_registry(reg_path, &reg).map_err(io)?;
                 println!("RENAMED {}", label(&sid, &sessions(&reg)[&sid]));
                 return Ok(Some(0));
@@ -111,11 +118,8 @@ pub(crate) fn main(action: &Action, cfg: &Config, cfg_path: &Path, reg_path: &Pa
                     return Err(ConfigError(format!("the transcript of {} is gone", label(&sid, rec))));
                 }
                 println!("SESSION {}", label(&sid, rec));
-                let cmd = if rec.get("source").and_then(Value::as_str) == Some("opencode") {
-                    format!("opencode -s {sid}")
-                } else {
-                    format!("claude --resume {sid}")
-                };
+                let cmd =
+                    if is_opencode(rec) { format!("opencode -s {sid}") } else { format!("claude --resume {sid}") };
                 match rec.get("cwd").and_then(Value::as_str).filter(|c| !c.is_empty()) {
                     Some(cwd) => println!("{}", util::cd_then(Path::new(cwd), &cmd)),
                     None => println!("{cmd}"),
@@ -130,7 +134,10 @@ pub(crate) fn main(action: &Action, cfg: &Config, cfg_path: &Path, reg_path: &Pa
                 if !fs::metadata(&file).is_ok_and(|m| m.is_file()) {
                     return Err(ConfigError(format!("the transcript of {} is gone", label(&sid, &rec))));
                 }
-                let text = session_text(&sid, &rec, &read_transcript(&file));
+                let entries = read_transcript(&file)
+                    // lint-allow(flattened-error): printed as SESSION ERROR and the command ends; no one reads a source chain
+                    .map_err(|e| ConfigError(format!("could not read the transcript of {}: {e}", label(&sid, &rec))))?;
+                let text = session_text(&sid, &rec, &entries);
                 let written = write_outputs(
                     out_dir,
                     &[(format!("sessions/{sid}"), file.to_string_lossy().into_owned(), text.clone())],
@@ -234,21 +241,13 @@ pub(crate) fn main(action: &Action, cfg: &Config, cfg_path: &Path, reg_path: &Pa
     }
     let Action::List { limit } = *action else { return 0 };
     // --context also registers sessions that were open a moment ago; the list shows closed ones
-    let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64());
+    let now = now_secs();
     let closed = |r: &Value| r.get("mtime").and_then(Value::as_f64).is_none_or(|m| now - m >= st.idle_minutes * 60.0);
     let mut items: Vec<(&String, &Value)> = sessions(&reg)
         .iter()
         .filter(|(_, r)| closed(r) && (st.opencode || !is_opencode(r)) && !transcript_gone(r))
         .collect();
-    let key = |rec: &Value| -> String {
-        ["last", "started"]
-            .iter()
-            .filter_map(|k| rec.get(*k).and_then(Value::as_str))
-            .find(|t| !t.is_empty())
-            .unwrap_or("")
-            .to_string()
-    };
-    items.sort_by_key(|(_, r)| std::cmp::Reverse(key(r)));
+    items.sort_by_key(|(_, r)| std::cmp::Reverse(last_of(r)));
     println!("{} closed sessions tracked ({added} new); newest first", items.len());
     for (sid, rec) in items.iter().take(limit) {
         println!("{sid}  {:16}  {}", when(rec), rec_name(rec));
@@ -279,7 +278,7 @@ mod tests {
         let a = write_outputs(&d, &[doc("sessions - a")]).unwrap();
         let b = write_outputs(&d, &[doc("sessions - b")]).unwrap();
         assert!(a[0].is_file() && b[0].is_file(), "a is fresh: another session may be reading it");
-        let old = SystemTime::now() - KEEP_FRESH - std::time::Duration::from_secs(60);
+        let old = std::time::SystemTime::now() - KEEP_FRESH - std::time::Duration::from_secs(60);
         fs::File::options().write(true).open(&a[0]).and_then(|f| f.set_modified(old)).unwrap();
         write_outputs(&d, &[doc("sessions - c")]).unwrap();
         assert!(!a[0].exists(), "an old file of an earlier load is removed");

@@ -93,6 +93,7 @@ mod tab_tests {
             other: Vec::new(),
             new: BTreeSet::new(),
             ticked: ["a".to_string(), "b".to_string()].into(),
+            asked: true,
             remember: true,
             first: false,
         };
@@ -210,6 +211,7 @@ mod tab_tests {
             other: Vec::new(),
             new: BTreeSet::new(),
             ticked: ticked.iter().map(std::string::ToString::to_string).collect(),
+            asked: !ticked.is_empty(),
             remember: false,
             first: false,
         }
@@ -428,6 +430,29 @@ mod tab_tests {
             }
             _ => panic!("the window did not load"),
         }
+    }
+
+    /// Esc in the Filter box only leaves the box; a second Esc cancels the window.
+    #[test]
+    fn esc_in_the_filter_leaves_the_field_then_cancels() {
+        use egui_kittest::kittest::Queryable;
+        let chats = Tab {
+            sections: vec![section("default", &["chat-1"], &["chat-1"])],
+            sizes: [("chat-1".to_string(), 2400)].into(),
+            look: Look { kind: TabKind::Chats, ..Look::default() },
+        };
+        let result = Arc::new(Mutex::new(None));
+        let app = new_app(vec![TabSlot::Ready(Box::new(chats))], 0, Mode::Load, "x", None, Arc::clone(&result));
+        let mut h = egui_kittest::Harness::builder().with_size([760.0, 800.0]).build_eframe(|_| app);
+        h.run_steps(3);
+        h.get_by_role(eframe::egui::accesskit::Role::TextInput).focus();
+        h.run_steps(2);
+        h.key_press(eframe::egui::Key::Escape);
+        h.run_steps(2);
+        assert!(result.lock().unwrap().is_none(), "Esc in the filter closed the window");
+        h.key_press(eframe::egui::Key::Escape);
+        h.run_steps(2);
+        assert!(matches!(result.lock().unwrap().take(), Some(Outcome::Cancelled)));
     }
 
     #[test]

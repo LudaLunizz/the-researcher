@@ -31,6 +31,9 @@ pub(super) struct App {
     pub(super) shot: Option<Shot>,
     pub(super) result: Arc<Mutex<Option<Outcome>>>,
     pub(super) closing: bool,
+    /// A text field had the focus at the end of the last frame (egui drops it on Esc before
+    /// this frame is drawn).
+    pub(super) typing: bool,
 }
 
 impl App {
@@ -149,8 +152,9 @@ impl eframe::App for App {
         if self.closing {
             return;
         }
-        // Esc undoes a rename in progress; otherwise it is Cancel
-        if ctx.input(|i| i.key_pressed(egui::Key::Escape)) && self.edit.take().is_none() {
+        // Esc undoes a rename in progress, or only leaves the field being typed in; otherwise it
+        // is Cancel
+        if ctx.input(|i| i.key_pressed(egui::Key::Escape)) && self.edit.take().is_none() && !self.typing {
             self.finish(&ctx, Outcome::Cancelled);
             return;
         }
@@ -488,6 +492,9 @@ impl eframe::App for App {
             }
             self.edit = None;
         }
+        self.typing = ctx
+            .memory(egui::Memory::focused)
+            .is_some_and(|id| egui::text_edit::TextEditState::load(&ctx, id).is_some());
         if cancel_clicked {
             self.finish(&ctx, Outcome::Cancelled);
         } else if ok_clicked {
@@ -521,6 +528,7 @@ pub(super) fn new_app(
         shot: Shot::from_env(),
         result,
         closing: false,
+        typing: false,
     };
     if let Some(slot) = app.tabs.get_mut(active) {
         slot.open(); // --start on the other side: that tab is wanted, load it now
