@@ -1491,10 +1491,16 @@ mod tests {
 
     #[test]
     fn init_makes_relative_folders_full() {
-        for kept in ["~", "~/research", "/abs/lib"] {
+        // `a:b` is a drive path on Windows only
+        let (kept, rel): (&[&str], &[&str]) = if cfg!(windows) {
+            (&["~", "~/research", "/abs/lib", "a:b"], &["~notes", "lib"])
+        } else {
+            (&["~", "~/research", "/abs/lib"], &["a:b", "~notes", "lib"])
+        };
+        for &kept in kept {
             assert_eq!(init_folder(kept.to_string()), kept);
         }
-        for rel in ["a:b", "~notes", "lib"] {
+        for &rel in rel {
             let full = init_folder(rel.to_string());
             assert!(Path::new(&full).is_absolute() && full.ends_with(rel), "{full}");
         }
