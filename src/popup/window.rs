@@ -27,7 +27,7 @@ pub(crate) enum PopupError {
 
 /// Why a screenshot was not saved.
 #[derive(Debug, thiserror::Error)]
-pub(super) enum ScreenshotError {
+enum ScreenshotError {
     #[error("{0}")]
     Io(#[from] std::io::Error),
     #[error("{0}")]
@@ -54,7 +54,7 @@ pub(super) fn have_display() -> Result<(), PopupError> {
 /// Seconds since the epoch at which every popup of this load gives up. A restarted run
 /// (after the first-use window) is handed the value in `RESEARCHER_DEADLINE`, see
 /// [`deadline_secs`]; the process environment itself is never changed.
-pub(super) static DEADLINE: LazyLock<u64> = LazyLock::new(|| {
+static DEADLINE: LazyLock<u64> = LazyLock::new(|| {
     let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
 
     std::env::var("RESEARCHER_DEADLINE")
@@ -155,7 +155,7 @@ pub(super) fn shot_taken(shot: &mut Option<Shot>, ctx: &egui::Context) -> bool {
     s.done.load(Ordering::SeqCst)
 }
 
-pub(super) fn save_png(path: &Path, img: &egui::ColorImage) -> Result<(), ScreenshotError> {
+fn save_png(path: &Path, img: &egui::ColorImage) -> Result<(), ScreenshotError> {
     let [w, h] = img.size;
     let file = std::fs::File::create(path)?;
     let mut enc = png::Encoder::new(std::io::BufWriter::new(file), w as u32, h as u32);
