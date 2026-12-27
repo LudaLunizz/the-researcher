@@ -29,8 +29,8 @@ pub(crate) struct TabPick {
     pub group: Grouping,
 }
 
-/// What the user did: one `TabPick` per tab, in the order the tabs were given (None: a tab
-/// that was never opened, so never loaded).
+/// What the user did: one `TabPick` per tab, in the order the tabs were given (None: a tab with
+/// nothing loaded: never opened, or its loader found nothing or failed).
 pub(crate) enum Outcome {
     /// The picks, and the name of the profile preset to save them as (if asked).
     Picked(Vec<Option<TabPick>>, Option<String>),
@@ -121,6 +121,9 @@ pub(crate) enum TabSlot {
     Ready(Box<Tab>),
     Later { kind: TabKind, load: Loader },
 }
+
+/// What `valid_preset` takes, for messages.
+pub(crate) const PRESET_RULE: &str = "lowercase letters, digits, . _ -";
 
 /// A preset name: lowercase letters, digits, `.`, `_`, `-`.
 pub(crate) fn valid_preset(n: &str) -> bool {

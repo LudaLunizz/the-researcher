@@ -647,8 +647,9 @@ fn research_prep(args: &Args, cfg_path: &Path, state_path: &Path, role: Role) ->
     if !bad.is_empty() {
         let bad: Vec<&str> = bad.iter().map(|s| s.as_str()).collect();
         say(format!(
-            "unknown set(s): {} (names use lowercase letters, digits, . _ -); known: {}",
+            "unknown set(s): {} (names use {}); known: {}",
             bad.join(", "),
+            popup::PRESET_RULE,
             sets.order.join(", ")
         ));
         return Err(util::Exit(EXIT_NAME));
@@ -1093,7 +1094,7 @@ fn load_profile(args: &Args, name: &str, cfg_path: &Path, state_path: &Path) -> 
     let no_popup = no_popup(args);
     let name = name.trim().to_lowercase();
     if !popup::valid_preset(&name) {
-        println!("bad profile name: {name} (use lowercase letters, digits, . _ -)");
+        println!("bad profile name: {name} (use {})", popup::PRESET_RULE);
         return EXIT_NAME;
     }
     let cfg = match library::load_config(cfg_path) {

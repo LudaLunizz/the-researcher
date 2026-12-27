@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 //! One tab: its loader slot (a tab can load on its first click) and its state.
 
-use super::{Loader, SectionState, Sizes, Tab, TabSlot, rows, subtitle, valid_preset};
-use crate::bands::{self, Chip};
+use super::{Loader, PRESET_RULE, SectionState, Sizes, Tab, TabSlot, rows, subtitle, valid_preset};
+use crate::bands::Chip;
 use crate::kinds::{Grouping, TabKind};
 use jiff::ZonedDateTime;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
@@ -69,12 +69,10 @@ impl Slot {
     }
 
     pub(super) fn name(&self) -> &'static str {
-        if self.kind.is_code() {
-            "Code"
-        } else if self.kind.is_chats() {
-            "Chats"
-        } else {
-            "Research"
+        match self.kind {
+            TabKind::Code => "Code",
+            TabKind::Chats => "Chats",
+            TabKind::Research => "Research",
         }
     }
 
@@ -135,7 +133,7 @@ impl TabState {
     pub(super) fn chip_count(&self, chip: Chip, now: &ZonedDateTime) -> usize {
         let docs: BTreeMap<&String, Option<i64>> =
             self.sections.iter().flat_map(SectionState::rows).map(|r| (&r.doc, r.when)).collect();
-        docs.values().filter(|w| chip == Chip::All || w.is_some_and(|w| chip.holds(now, &bands::local(w)))).count()
+        docs.values().filter(|w| chip.holds(now, **w)).count()
     }
 
     /// Rows inside a topic, or in the whole tab for None (each id once).
@@ -186,7 +184,7 @@ impl TabState {
         for s in self.sections.iter().filter(|s| s.remember) {
             let n = s.save_as.trim();
             if !valid_preset(n) {
-                return Some(format!("\"{n}\" cannot be a preset name: use lowercase letters, digits, . _ -"));
+                return Some(format!("\"{n}\" cannot be a preset name: use {PRESET_RULE}"));
             }
             if (n != s.name && self.taken.contains(n)) || !seen.insert(n.to_string()) {
                 return Some(format!("a preset named \"{n}\" exists already: pick another name"));
@@ -196,12 +194,10 @@ impl TabState {
     }
 
     pub(super) fn noun(&self) -> &'static str {
-        if self.kind.is_code() {
-            "files"
-        } else if self.kind.is_chats() {
-            "chats"
-        } else {
-            "documents"
+        match self.kind {
+            TabKind::Code => "files",
+            TabKind::Chats => "chats",
+            TabKind::Research => "documents",
         }
     }
 }
@@ -220,12 +216,10 @@ pub(super) fn tab_state(t: &Tab) -> TabState {
                 save_as: sec.name.clone(),
                 sub: if look.no_remember {
                     // a profile tab: no saved preset of its own
-                    let noun = if look.kind.is_code() {
-                        "files under the profile root"
-                    } else if look.kind.is_chats() {
-                        "chats"
-                    } else {
-                        "documents in your library"
+                    let noun = match look.kind {
+                        TabKind::Code => "files under the profile root",
+                        TabKind::Chats => "chats",
+                        TabKind::Research => "documents in your library",
                     };
                     format!("{} {noun}; a profile preset above ticks them", sec.docs.len())
                 } else {

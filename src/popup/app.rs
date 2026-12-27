@@ -2,11 +2,11 @@
 //! The chooser window itself and its entry point.
 
 use super::{
-    Edit, Outcome, Pick, PopupError, ProfileUi, Row, Shot, Slot, TabPick, TabSlot, TabState, View, chip_shows,
-    draw_rows, hand_back, have_display, host_name, host_short, remaining, run, shot_taken, topic_shows, valid_preset,
+    Edit, Outcome, PRESET_RULE, Pick, PopupError, ProfileUi, Shot, Slot, TabPick, TabSlot, TabState, View, draw_rows,
+    hand_back, have_display, host_name, host_short, remaining, run, shot_taken, valid_preset,
 };
 use crate::bands::Chip;
-use crate::kinds::{Grouping, Mode};
+use crate::kinds::{Grouping, Mode, TabKind};
 use crate::usage::CHARS_PER_K;
 use crate::util;
 use eframe::egui::{self, Color32, RichText};
@@ -87,7 +87,7 @@ impl App {
     pub(super) fn bad_save(&self) -> Option<String> {
         let n = self.save_name.trim();
         (self.profile.is_some() && self.save && !valid_preset(n))
-            .then(|| format!("\"{n}\" cannot be a preset name: use lowercase letters, digits, . _ -"))
+            .then(|| format!("\"{n}\" cannot be a preset name: use {PRESET_RULE}"))
     }
 
     /// The Load button's text and the summary line.
@@ -104,12 +104,10 @@ impl App {
                 short.push(format!(
                     "{} {}",
                     c.len(),
-                    if t.kind.is_code() {
-                        "files"
-                    } else if t.kind.is_chats() {
-                        "chats"
-                    } else {
-                        "docs"
+                    match t.kind {
+                        TabKind::Code => "files",
+                        TabKind::Chats => "chats",
+                        TabKind::Research => "docs",
                     }
                 ));
             }
@@ -217,11 +215,11 @@ impl eframe::App for App {
             let Some(tab) = self.tabs[self.active].state.as_mut() else { return };
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing.x = 0.0;
-                let title = match (self.mode.is_setup(), tab.kind.is_chats(), tab.kind.is_code()) {
-                    (true, ..) => "Change the saved presets".to_string(),
-                    (false, _, true) => format!("{host} wants to load source files"),
-                    (false, true, _) => format!("{host} wants to load earlier chats"),
-                    (false, false, _) => format!("{host} wants to load research"),
+                let title = match (self.mode.is_setup(), tab.kind) {
+                    (true, _) => "Change the saved presets".to_string(),
+                    (false, TabKind::Code) => format!("{host} wants to load source files"),
+                    (false, TabKind::Chats) => format!("{host} wants to load earlier chats"),
+                    (false, TabKind::Research) => format!("{host} wants to load research"),
                 };
                 let names = tab.sections.iter().map(|s| s.name.as_str()).collect::<Vec<_>>().join(", ");
                 ui.label(RichText::new(&title).heading().strong());
@@ -283,12 +281,10 @@ impl eframe::App for App {
                 ui.label("Filter:");
                 ui.add(
                     egui::TextEdit::singleline(&mut tab.filter)
-                        .hint_text(if tab.kind.is_code() {
-                            "words from the path"
-                        } else if tab.kind.is_chats() {
-                            "words from the name, the first prompt or the folder"
-                        } else {
-                            "words from the name or the id"
+                        .hint_text(match tab.kind {
+                            TabKind::Code => "words from the path",
+                            TabKind::Chats => "words from the name, the first prompt or the folder",
+                            TabKind::Research => "words from the name or the id",
                         })
                         .desired_width(ui.available_width() - 70.0),
                 );
@@ -393,30 +389,6 @@ impl eframe::App for App {
                         }
                     });
                     ui.label(RichText::new(&sec.sub).small());
-                    let in_view = |r: &Row| {
-                        chip_shows(chip, &now, r)
-                            && topic_shows(topic.as_ref(), r)
-                            && (filter.is_empty() || super::listing::words_match(&r.filter_text(&tab.renames), &filter))
-                    };
-                    // a folded "other" list shows nothing (a filter always unfolds it)
-                    let other_rows = if narrowed && !sec.other_open && filter.is_empty() { 0 } else { sec.other.len() };
-                    ui.horizontal(|ui| {
-                        // with a filter or a chip on, the buttons act on the rows that show
-                        if ui.button(if narrowed { "Select shown" } else { "Select all" }).clicked() {
-                            let rows = sec.main.iter_mut().chain(sec.other.iter_mut().take(other_rows));
-                            rows.filter(|r| in_view(r)).for_each(|r| r.on = r.readable);
-                        }
-                        if ui.button(if narrowed { "Unselect shown" } else { "Select none" }).clicked() {
-                            let rows = sec.main.iter_mut().chain(sec.other.iter_mut().take(other_rows));
-                            rows.filter(|r| in_view(r)).for_each(|r| r.on = false);
-                        }
-                        if !no_remember
-                            && ui.add_enabled(!sec.first, egui::Button::new("Back to saved preset")).clicked()
-                        {
-                            let saved = sec.saved.clone();
-                            sec.rows_mut().for_each(|r| r.on = r.readable && saved.contains(&r.doc));
-                        }
-                    });
                     let mut view = View {
                         filter: &filter,
                         chip,
@@ -428,6 +400,25 @@ impl eframe::App for App {
                         sizes: &tab.sizes,
                         editing: editing.filter(|e| !e.doc.is_empty()),
                     };
+                    // a folded "other" list shows nothing (a filter always unfolds it)
+                    let other_rows = if narrowed && !sec.other_open && filter.is_empty() { 0 } else { sec.other.len() };
+                    ui.horizontal(|ui| {
+                        // with a filter or a chip on, the buttons act on the rows that show
+                        if ui.button(if narrowed { "Select shown" } else { "Select all" }).clicked() {
+                            let rows = sec.main.iter_mut().chain(sec.other.iter_mut().take(other_rows));
+                            rows.filter(|r| view.visible(r)).for_each(|r| r.on = r.readable);
+                        }
+                        if ui.button(if narrowed { "Unselect shown" } else { "Select none" }).clicked() {
+                            let rows = sec.main.iter_mut().chain(sec.other.iter_mut().take(other_rows));
+                            rows.filter(|r| view.visible(r)).for_each(|r| r.on = false);
+                        }
+                        if !no_remember
+                            && ui.add_enabled(!sec.first, egui::Button::new("Back to saved preset")).clicked()
+                        {
+                            let saved = sec.saved.clone();
+                            sec.rows_mut().for_each(|r| r.on = r.readable && saved.contains(&r.doc));
+                        }
+                    });
                     let mut asks = vec![draw_rows(ui, &mut sec.main, &mut view, 12.0)];
                     if !sec.other.is_empty() {
                         ui.add_space(6.0);
@@ -539,6 +530,23 @@ pub(super) fn new_app(
     app
 }
 
+/// The window title for these tabs: "choose code, chats and research to load".
+pub(super) fn choose_what(kinds: &[TabKind]) -> String {
+    let words: Vec<&str> = kinds
+        .iter()
+        .map(|k| match k {
+            TabKind::Code => "code",
+            TabKind::Chats => "chats",
+            TabKind::Research => "research",
+        })
+        .collect();
+    let list = match words.split_last() {
+        Some((last, rest)) if !rest.is_empty() => format!("{} and {last}", rest.join(", ")),
+        _ => words.concat(),
+    };
+    format!("choose {list} to load")
+}
+
 /// Show the chooser on tab `start` and wait for the user. Err when no window can be shown.
 ///
 /// # Errors
@@ -552,14 +560,16 @@ pub(crate) fn popup(
 ) -> Result<Outcome, PopupError> {
     have_display()?;
     let result = Arc::new(Mutex::new(None));
-    let what = match (tabs.len(), &tabs.first()) {
-        (1, Some(TabSlot::Ready(t))) if t.look.kind.is_chats() => "choose chats to load",
-        (1, _) => "choose research to load",
-        _ => "choose chats and research to load",
-    };
-    let what = if profile.is_some() { "choose code, chats and research to load" } else { what };
+    let kinds: Vec<TabKind> = tabs
+        .iter()
+        .map(|t| match t {
+            TabSlot::Ready(t) => t.look.kind,
+            TabSlot::Later { kind, .. } => *kind,
+        })
+        .collect();
+    let what = choose_what(&kinds);
     let app = new_app(tabs, start, mode, command, profile, Arc::clone(&result));
-    let title = format!("The Researcher - {}", if mode.is_setup() { "change saved presets" } else { what });
+    let title = format!("The Researcher - {}", if mode.is_setup() { "change saved presets" } else { &what });
     let size = if app.shot.is_some() { [720.0, 560.0] } else { [760.0, 800.0] };
     run(&title, size, Box::new(app))?;
     let out = result.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take();
