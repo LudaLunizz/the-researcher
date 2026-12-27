@@ -211,7 +211,7 @@ fn usage_send(cfg: &toml::Table, dry_run: bool) -> i32 {
     // queue, and the one that ends last could move the sent marker back
     // lint-allow(drop-call-result): the folder is best effort; without it the lock is skipped and the send runs anyway
     let _ = util::private_dir(&usage::data_home());
-    crate::marks::locked(&usage::sent_file(), || usage_send_now(cfg, dry_run))
+    util::locked(&usage::sent_file(), || usage_send_now(cfg, dry_run))
 }
 
 fn usage_send_now(cfg: &toml::Table, dry_run: bool) -> i32 {
@@ -768,7 +768,7 @@ fn research_finish(
     let mut save_failed = false;
     if picks.iter().any(|(_, _, keep)| *keep || setup) {
         // re-read under the lock: a save another run made while the window was open stays
-        crate::marks::locked(state_path, || {
+        util::locked(state_path, || {
             conf = library::load_choices(state_path);
             for (n, ticked, keep) in &picks {
                 if *keep || setup {

@@ -433,7 +433,7 @@ pub(crate) fn finish(c: Chats, cfg: &Config, a: &ContextArgs, picks: Option<popu
     };
     if picks.iter().any(|p| p.remember || a.mode.is_setup()) {
         // re-read under the lock: a preset another run saved meanwhile stays
-        crate::marks::locked(a.presets_path, || {
+        util::locked(a.presets_path, || {
             presets = library::load_choices(a.presets_path);
             if save_presets(&mut presets, &picks, &catalog, a.mode.is_setup(), &away)
                 && let Err(e) = library::save_choices(a.presets_path, &presets)

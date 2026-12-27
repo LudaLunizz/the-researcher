@@ -1481,7 +1481,7 @@ fn rename_in_state(cfg_dir: &Path, ids: &BTreeMap<String, String>) -> Vec<String
     for file in ["choices.json", "names.json", "profiles.json"] {
         let path = util::join(cfg_dir, file);
         // under the file's lock: the window saving a rename or preset meanwhile keeps its change
-        if let Some(fail) = crate::marks::locked(&path, || rename_in_file(file, &path, ids)) {
+        if let Some(fail) = util::locked(&path, || rename_in_file(file, &path, ids)) {
             fails.push(fail);
         }
     }

@@ -503,7 +503,7 @@ pub(crate) fn save_choices(path: &Path, conf: &Choices) -> std::io::Result<()> {
 /// # Errors
 /// The I/O error when the file or its folder can not be written.
 pub(crate) fn update_choices(path: &Path, change: impl FnOnce(&mut Choices)) -> std::io::Result<()> {
-    crate::marks::locked(path, || {
+    util::locked(path, || {
         let mut all = load_choices(path);
         change(&mut all);
         save_choices(path, &all)
