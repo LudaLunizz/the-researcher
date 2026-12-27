@@ -242,6 +242,23 @@ pub(crate) fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
     PathBuf::from(os)
 }
 
+/// Run `f` (read, change, write a state file) while holding `PATH.lock`, so two processes (a
+/// `/mark` in one chat and the window's Load in another) can not both read the old file and the
+/// last write win. Best effort: when the lock file can not be made, `f` runs unlocked (one write
+/// still lands whole). Not re-entrant: a nested call on the same path in one thread blocks.
+pub(crate) fn locked<T>(path: &Path, f: impl FnOnce() -> T) -> T {
+    let lock_path = with_suffix(path, ".lock");
+    // lint-allow(drop-call-result): the lock is best effort; without the folder the open below fails and `f` runs unlocked
+    let _ = make_parent(&lock_path);
+    let file = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(&lock_path);
+    let held = file.as_ref().is_ok_and(|f| f.lock().is_ok());
+    let out = f();
+    if held && let Ok(f) = &file {
+        let _ = f.unlock();
+    }
+    out
+}
+
 /// A state file that exists but does not parse is kept as `PATH.bad` before the next save
 /// overwrites it with an empty state.
 pub(crate) fn set_aside(path: &Path) {

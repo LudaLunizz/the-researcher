@@ -42,7 +42,7 @@ pub(super) fn save_registry(path: &Path, reg: &Map<String, Value>) -> std::io::R
     util::make_parent(path)?;
     let mut reg = reg.clone();
     // the lock keeps another run from writing between this re-read and the write
-    crate::marks::locked(path, || {
+    util::locked(path, || {
         keep_newer_names(&mut reg, &library::load_choices(path));
         util::write_atomic(path, util::json_indent1(&Value::Object(reg)).as_bytes())
     })
