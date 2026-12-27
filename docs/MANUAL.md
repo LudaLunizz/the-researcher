@@ -203,7 +203,7 @@ enabled = true
 
 ```
 researcher --sessions                   list closed sessions: full id + name, newest first
-researcher --rename ID "new name"       rename a session ("" = back to the first prompt)
+researcher --rename ID "new name"       rename a session ("" = back to its automatic name: its title, else the first prompt)
 researcher --resume ID                  print the command that resumes it (cd <folder> && claude --resume <id>)
 researcher --session-load ID            write one session as a .txt, no window
 researcher --context --setup NAME       change a preset, load nothing
