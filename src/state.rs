@@ -11,6 +11,14 @@ use crate::bands::Chip;
 use crate::kinds::{Grouping, TabKind};
 use crate::library::{self, Choices};
 
+/// The state files that hold document ids. `retitle::rename_in_state` must list every one of them,
+/// or a rename leaves stale ids behind.
+pub(crate) const CHOICES_FILE: &str = "choices.json";
+/// Display names: `{"docs": {id: name}, "sets": {set: name}}`.
+pub(crate) const NAMES_FILE: &str = "names.json";
+/// Profiles with their presets of document ids.
+pub(crate) const PROFILES_FILE: &str = "profiles.json";
+
 /// {id: name} under `key` ("docs" or "sets") of names.json.
 pub(crate) fn names(path: &Path, key: &str) -> BTreeMap<String, String> {
     library::load_choices(path)
