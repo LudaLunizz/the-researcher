@@ -15,7 +15,7 @@ pub(crate) enum FirstUse {
     Timeout,
 }
 
-pub(super) struct FolderApp {
+struct FolderApp {
     pub(super) path: String,
     pub(super) config: String,
     pub(super) error: Option<String>,
