@@ -396,7 +396,8 @@ The paths are the only thing to read; every status line begins with a capitalise
 | `USAGE SHARING: not decided` | Sharing was never answered; the skill asks once. |
 | `MISSING` / `UNREADABLE` | A source or a chat transcript is gone or cannot be read; the rest loaded. |
 | `RENAMED: OLD -> NEW (...)` / `IMPORTED: SOURCE -> NEW (...)` / `ARCHIVED: SOURCE -> FOLDER` | `--retitle`: a document was renamed, an inbox file was copied in, a source was moved away. |
-| `WAITING` / `UNCLEAR` / `RETITLE OFF` | `--retitle`: a file changed less than `min_age` ago, a file has nothing to name it by, or the config has no `[retitle]` section (exit 6). |
+| `WAITING` / `UNCLEAR` | `--retitle` left a file alone: it changed less than `min_age` ago, or it has nothing to name it by. The run still exits 0. |
+| `RETITLE OFF` | `--retitle`: the config has no `[retitle]` section (exit 6). |
 | `RETITLE DONE: N change(s)` / `DRY RUN: ...` | The end of a `--retitle` run. |
 
 Exit codes:
@@ -413,7 +414,7 @@ Exit codes:
 | 7 | sessions are switched off |
 | 8 | session id not found, or a prefix matches more than one |
 | 9 | usage sharing is not switched on (`--usage-send`) |
-| 10 | a set, preset or profile name that is not valid (lowercase letters, digits, `. _ -`) or not known |
+| 10 | a set, preset or profile name that is not valid (lowercase letters, digits, `. _ -`) or not known, or no set was named and there is no `default_set` (`NO SET`) |
 | 11 | another `--retitle` is running |
 | 101 | an internal error (a bug: please report it with the message on stderr) |
 | 141 | the output was closed early (`researcher ... \| head`): stopped quietly |

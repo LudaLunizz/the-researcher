@@ -35,8 +35,9 @@ pub(crate) const APP: &str = "researcher";
 /// usage errors (a mistyped flag) exit 2, and an agent must be able to tell the two apart.
 pub(crate) const EXIT_NAME: i32 = 10;
 
-/// Run the `researcher` command line: parse `std::env::args`, do the load and return the exit code.
-/// Installs a process-wide panic hook first: a closed stdout ends the process with exit code 141.
+/// Run the `researcher` command line from the process arguments and return its exit code (the
+/// manual's "Exit codes" table). Some paths end the process from inside: a bad flag or `--help`,
+/// a window timeout, and a closed stdout (exit 141, through the panic hook this installs).
 #[allow(
     clippy::must_use_candidate,
     reason = "ExitCode is already must_use; newer clippy calls an extra attribute redundant"
