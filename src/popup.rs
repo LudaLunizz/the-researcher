@@ -436,6 +436,8 @@ mod tab_tests {
         match result.lock().unwrap().take() {
             Some(Outcome::Picked(tabs, save)) => {
                 assert_eq!(save.as_deref(), Some("gui"));
+                let kinds: Vec<_> = tabs.iter().map(|t| t.as_ref().map(|t| t.kind)).collect();
+                assert_eq!(kinds, [Some(TabKind::Code), Some(TabKind::Chats)], "a pick lost its tab");
                 let ticked: Vec<BTreeSet<String>> =
                     tabs.into_iter().map(|t| t.unwrap().picks.into_iter().flat_map(|p| p.ticked).collect()).collect();
                 assert_eq!(ticked, [set(&["src/gui.rs"]), set(&["chat-1"])]);
