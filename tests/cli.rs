@@ -2241,6 +2241,18 @@ fn retitle_is_off_without_its_section() {
 }
 
 #[test]
+fn retitle_while_another_runs_is_busy() {
+    let e = Env::new();
+    write(&e.lib.join("notes/mem-leaks-2025-03-01.html"), "<h1>Memory Leaks in Rust</h1>");
+    e.append_cfg("[retitle]\nfolders = [\"notes\"]\nmin_age = 0\n");
+    write(&e.data.join("researcher/retitle.lock"), ""); // a fresh lock: another run holds it
+    let (code, out) = e.run(&["--retitle"]);
+    assert_eq!(code, 11, "{out}");
+    assert!(out.contains("BUSY"), "{out}");
+    assert!(e.lib.join("notes/mem-leaks-2025-03-01.html").exists(), "nothing is renamed");
+}
+
+#[test]
 fn retitle_renames_and_the_ids_follow() {
     let e = Env::new();
     write(&e.lib.join("notes/mem-leaks-2025-03-01.html"), "<title>x</title><h1>Memory Leaks in Rust</h1><p>a</p>");
