@@ -692,9 +692,6 @@ fn id_hash(d: &str) -> u32 {
     d.bytes().fold(0x811c_9dc5u32, |h, b| (h ^ u32::from(b)).wrapping_mul(0x0100_0193))
 }
 
-/// `store_name`, unless another document already uses that file (`a/b` and `a - b`) or the name
-/// is too long for the file system (255 bytes, with room for the `.PID.tmp` while writing): then
-/// the id's hash goes into the name, so two documents never share one copy.
 /// True when a document other than `d` has its copy in `file`, ignoring case: macOS and Windows
 /// file systems see Report.txt and report.txt as one file.
 fn used_by_other(index: &Map<String, Value>, d: &str, file: &str) -> bool {
@@ -704,6 +701,9 @@ fn used_by_other(index: &Map<String, Value>, d: &str, file: &str) -> bool {
         .any(|(id, r)| id != d && r.get("file").and_then(Value::as_str).is_some_and(|f| f.to_lowercase() == lower))
 }
 
+/// `store_name`, unless another document already uses that file (`a/b` and `a - b`) or the name
+/// is too long for the file system (255 bytes, with room for the `.PID.tmp` while writing): then
+/// the id's hash goes into the name, so two documents never share one copy.
 fn free_store_name(d: &str, index: &Map<String, Value>) -> String {
     let file = store_name(d);
     if !used_by_other(index, d, &file) && file.len() <= LONGEST_NAME {

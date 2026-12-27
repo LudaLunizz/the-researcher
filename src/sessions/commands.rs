@@ -27,6 +27,7 @@ pub(super) fn write_outputs(out_dir: &Path, docs: &[(String, String, String)]) -
         .and_then(|t| serde_json::from_str::<Vec<String>>(&t).ok())
         // lint-allow(result-to-default): a missing or broken manifest means no earlier files to clean up
         .unwrap_or_default();
+    // chat ids pass SESSION_ID_RE or OC_ID_RE (no `/`, no " - "), so these names never collide
     let written: Vec<String> = docs.iter().map(|(d, _, _)| crate::text::store_name(d)).collect();
     // A file of an earlier load that is still fresh may be read right now by another session
     // (a big chat is read in parts over minutes): it stays, and the next load looks again.
