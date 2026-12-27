@@ -104,6 +104,15 @@ pub(crate) fn xdg_override(_var: &str) -> Option<String> {
     None
 }
 
+/// The app's data folder: text copies, the usage log and the retitle ledger.
+pub(crate) fn data_home() -> PathBuf {
+    let base = xdg_override("XDG_DATA_HOME")
+        .map(PathBuf::from)
+        .or_else(dirs::data_dir)
+        .unwrap_or_else(|| expanduser("~/.local/share"));
+    join(&base, crate::APP)
+}
+
 /// `os.path.expanduser` for `~` and `~/...` (not `~user`).
 pub(crate) fn expanduser(p: &str) -> PathBuf {
     if p == "~" {

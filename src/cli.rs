@@ -151,7 +151,7 @@ fn cache_home() -> PathBuf {
 
 /// The researcher's own folder: a plain-text copy of every library document.
 fn text_home() -> PathBuf {
-    util::join(&usage::data_home(), "text")
+    util::join(&util::data_home(), "text")
 }
 
 /// First use (no library in the config): ask for the research folder, save it, then start
@@ -210,7 +210,7 @@ fn usage_send(cfg: &toml::Table, dry_run: bool) -> i32 {
     // one sender at a time: two at once (a load of both tabs, quick loads in a row) send the same
     // queue, and the one that ends last could move the sent marker back
     // lint-allow(drop-call-result): the folder is best effort; without it the lock is skipped and the send runs anyway
-    let _ = util::private_dir(&usage::data_home());
+    let _ = util::private_dir(&util::data_home());
     util::locked(&usage::sent_file(), || usage_send_now(cfg, dry_run))
 }
 
@@ -281,7 +281,7 @@ fn run(args: &Args) -> i32 {
     }
     // text copies of private research and chats: the researcher's own folders are for this user only
     for own in
-        [cache_home(), usage::data_home(), text_home(), config_home(), util::join(&config_home(), "sessions-opencode")]
+        [cache_home(), util::data_home(), text_home(), config_home(), util::join(&config_home(), "sessions-opencode")]
     {
         util::close_own_dir(&own);
     }

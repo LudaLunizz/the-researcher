@@ -30,7 +30,7 @@ use serde_json::{Value, json};
 
 use crate::library::{self, Config, Glob};
 use crate::state::{CHOICES_FILE, NAMES_FILE, PROFILES_FILE};
-use crate::{config_edit, text, usage, util};
+use crate::{config_edit, text, util};
 
 /// The pattern when the config gives none.
 const DEFAULT_PATTERN: &str = "{title} {year}";
@@ -557,7 +557,7 @@ fn ledger_key(p: &Path) -> String {
 
 impl Ledger {
     fn open() -> Result<Ledger, String> {
-        Ledger::open_at(util::join(&usage::data_home(), "retitle.json"))
+        Ledger::open_at(util::join(&util::data_home(), "retitle.json"))
     }
 
     fn open_at(path: PathBuf) -> Result<Ledger, String> {
@@ -629,7 +629,7 @@ impl Ledger {
 
 /// One line of `retitle.jsonl` (what was done, to undo by hand).
 fn log_line(rec: &Value) -> std::io::Result<()> {
-    let path = util::join(&usage::data_home(), "retitle.jsonl");
+    let path = util::join(&util::data_home(), "retitle.jsonl");
     let mut line = rec.to_string();
     line.push('\n');
     util::make_parent(&path).and_then(|()| {
@@ -644,7 +644,7 @@ struct Lock(PathBuf);
 impl Lock {
     /// `Ok(None)` = another run holds it; `Err` = the lock file could not be made at all.
     fn take() -> std::io::Result<Option<Lock>> {
-        let path = util::join(&usage::data_home(), "retitle.lock");
+        let path = util::join(&util::data_home(), "retitle.lock");
         util::make_parent(&path)?;
         let stale = |p: &Path| {
             fs::metadata(p)
@@ -1658,7 +1658,7 @@ pub(crate) fn main(cfg: &Config, cfg_path: &Path, library: &Path, dry: bool) -> 
         && changed > 0
         && let Some(cmd) = &s.after
     {
-        let list = util::join(&usage::data_home(), "retitle-last.json");
+        let list = util::join(&util::data_home(), "retitle-last.json");
         // no list, no `after`: it would read the list of an earlier run
         if let Err(e) = util::write_atomic(&list, util::json_indent1(&Value::Array(rep.changes.clone())).as_bytes()) {
             rep.failed += 1;
