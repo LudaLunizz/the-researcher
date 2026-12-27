@@ -404,9 +404,8 @@ Exit codes:
 | Code | Meaning |
 |---:|---|
 | 0 | ok |
-| 1 | a usage send failed (the records stay queued), `--usage-export` could not write its file, or a `--retitle` step failed or its lock file could not be made (the `FAILED` lines say which) |
+| 1 | a usage send failed (the records stay queued), `--usage-export` could not write its file, or a `--retitle` step failed or its lock file could not be made (the `FAILED` lines say which), or the chooser started after the first-run window crashed or was killed (run the same command again) |
 | 2 | a mistyped flag, a missing argument, or extra words after `--mark`/`--rename` (the command-line parser's own error; its text goes to stderr) |
-| 10 | a set, preset or profile name that is not valid (lowercase letters, digits, `. _ -`) or not known |
 | 3 | cancelled |
 | 4 | the window timed out |
 | 5 | custom set with no saved choice and no window |
@@ -414,7 +413,9 @@ Exit codes:
 | 7 | sessions are switched off |
 | 8 | session id not found, or a prefix matches more than one |
 | 9 | usage sharing is not switched on (`--usage-send`) |
+| 10 | a set, preset or profile name that is not valid (lowercase letters, digits, `. _ -`) or not known |
 | 11 | another `--retitle` is running |
+| 101 | an internal error (a bug: please report it with the message on stderr) |
 | 141 | the output was closed early (`researcher ... \| head`): stopped quietly |
 
 ## 12. Troubleshooting

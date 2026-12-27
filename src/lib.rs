@@ -36,6 +36,7 @@ pub(crate) const APP: &str = "researcher";
 pub(crate) const EXIT_NAME: i32 = 10;
 
 /// Run the `researcher` command line: parse `std::env::args`, do the load and return the exit code.
+/// Installs a process-wide panic hook first: a closed stdout ends the process with exit code 141.
 #[allow(
     clippy::must_use_candidate,
     reason = "ExitCode is already must_use; newer clippy calls an extra attribute redundant"
