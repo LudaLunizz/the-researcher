@@ -13,7 +13,9 @@ use serde_json::{Map, Value, json};
 
 use crate::util::{self, chars, py_rstrip, py_splitlines, py_strip};
 
-/// Bump when `html_text`, `drop_comments`, `free_store_name`, `convert` or `squeeze` changes: every stored copy is made again.
+/// Bump when the text a document gets changes: anything `convert` calls (`decode`, the PDF
+/// readers, `html_marked`, `drop_comments`, `squeeze`), `free_store_name`, or the `SOURCE:` copy
+/// format `save` and `stored` share. Every stored copy is made again.
 pub(crate) const TEXT_VERSION: i64 = 10;
 
 fn re(p: &str) -> Regex {
@@ -471,7 +473,7 @@ pub(crate) fn squeeze(text: &str, kind: Kind) -> String {
 /// a failed record keeps.
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum ConvertError {
-    /// The file could not be read, or its text copy could not be written.
+    /// The file could not be read. Not remembered as a failure: it may work next time.
     #[error("{0}")]
     Io(#[from] std::io::Error),
     /// `pdftotext` ran and failed (or hit the time or size limit).
@@ -488,7 +490,8 @@ pub(crate) enum ConvertError {
 /// (text before squeezing, squeezed text) of one document.
 ///
 /// # Errors
-/// [`ConvertError`] when the file can't be read or the PDF reader fails.
+/// [`ConvertError`] when the file can't be read, the PDF reader fails, or a PDF or web page has
+/// no text.
 pub(crate) fn convert(path: &Path) -> Result<(String, String), ConvertError> {
     let ext = util::ext_lower(path);
     if ext == ".pdf" {
@@ -692,14 +695,18 @@ fn id_hash(d: &str) -> u32 {
 /// `store_name`, unless another document already uses that file (`a/b` and `a - b`) or the name
 /// is too long for the file system (255 bytes, with room for the `.PID.tmp` while writing): then
 /// the id's hash goes into the name, so two documents never share one copy.
+/// True when a document other than `d` has its copy in `file`, ignoring case: macOS and Windows
+/// file systems see Report.txt and report.txt as one file.
+fn used_by_other(index: &Map<String, Value>, d: &str, file: &str) -> bool {
+    let lower = file.to_lowercase();
+    index
+        .iter()
+        .any(|(id, r)| id != d && r.get("file").and_then(Value::as_str).is_some_and(|f| f.to_lowercase() == lower))
+}
+
 fn free_store_name(d: &str, index: &Map<String, Value>) -> String {
     let file = store_name(d);
-    // macOS and Windows file systems see Report.txt and report.txt as one file
-    let lower = file.to_lowercase();
-    let taken = index
-        .iter()
-        .any(|(id, r)| id != d && r.get("file").and_then(Value::as_str).is_some_and(|f| f.to_lowercase() == lower));
-    if !taken && file.len() <= LONGEST_NAME {
+    if !used_by_other(index, d, &file) && file.len() <= LONGEST_NAME {
         return file;
     }
     hashed_store_name(d)
@@ -758,6 +765,17 @@ fn safe_file(file: &str) -> bool {
     !file.is_empty() && !file.starts_with('.') && !file.contains(['/', '\\'])
 }
 
+/// What makes a record fresh: the source, its size and modified time, and the converter
+/// version. Both writers start from it and `fresh_record` compares it, so they cannot drift.
+fn stamp(src: &Path, st: &fs::Metadata) -> Map<String, Value> {
+    Map::from_iter([
+        ("src".into(), json!(src.to_string_lossy())),
+        ("size".into(), json!(st.len())),
+        ("mtime_ns".into(), json!(util::mtime_ns(st))),
+        ("v".into(), json!(TEXT_VERSION)),
+    ])
+}
+
 impl Texts {
     pub(crate) fn new(paths: &BTreeMap<String, PathBuf>, store: &Path) -> Self {
         let index = fs::read_to_string(store.join(".index.json"))
@@ -787,10 +805,7 @@ impl Texts {
         let src = &self.paths[d];
         // lint-allow(swallowed-error): a source that cannot be stat'ed has no fresh record, so it is converted again
         let st = fs::metadata(src).ok()?;
-        let fresh = rec.get("v").and_then(Value::as_i64) == Some(TEXT_VERSION)
-            && rec.get("src").and_then(Value::as_str) == Some(&*src.to_string_lossy())
-            && rec.get("size").and_then(Value::as_u64) == Some(st.len())
-            && rec.get("mtime_ns").and_then(Value::as_i64) == Some(util::mtime_ns(&st));
+        let fresh = stamp(src, &st).iter().all(|(k, v)| rec.get(k) == Some(v));
         fresh.then_some(rec)
     }
 
@@ -833,20 +848,13 @@ impl Texts {
         // a copy that got a new name (the name it clashed with is free again, or the other way
         // round): the old file goes, unless another document uses it
         let old = self.index.get(d).and_then(|r| r.get("file")).and_then(Value::as_str).map(str::to_string);
-        if let Some(old) = old.filter(|o| *o != file && safe_file(o)) {
-            let lower = old.to_lowercase();
-            let shared = self.index.iter().any(|(id, r)| {
-                id != d && r.get("file").and_then(Value::as_str).is_some_and(|f| f.to_lowercase() == lower)
-            });
-            if !shared {
-                util::remove_noted(util::join(&self.store, &old));
-            }
+        if let Some(old) = old.filter(|o| *o != file && safe_file(o) && !used_by_other(&self.index, d, o)) {
+            util::remove_noted(util::join(&self.store, &old));
         }
-        self.index.insert(
-            d.to_string(),
-            json!({"file": file, "src": src.to_string_lossy(), "size": st.len(), "mtime_ns": util::mtime_ns(st),
-                   "raw": raw, "v": TEXT_VERSION}),
-        );
+        let mut rec = stamp(&src, st);
+        rec.insert("file".into(), json!(file));
+        rec.insert("raw".into(), json!(raw));
+        self.index.insert(d.to_string(), Value::Object(rec));
         self.dirty = true;
         Ok(())
     }
@@ -855,12 +863,12 @@ impl Texts {
     /// disk for `--prune`, but is no longer handed out: it belongs to an older source.
     fn remember_failure(&mut self, d: &str, why: &str, st: &fs::Metadata) {
         let src = self.paths[d].clone();
-        let mut rec = json!({"failed": why, "src": src.to_string_lossy(), "size": st.len(), "mtime_ns": util::mtime_ns(st),
-                             "v": TEXT_VERSION});
+        let mut rec = stamp(&src, st);
+        rec.insert("failed".into(), json!(why));
         if let Some(file) = self.index.get(d).and_then(|r| r.get("file")).cloned() {
-            rec["file"] = file;
+            rec.insert("file".into(), file);
         }
-        self.index.insert(d.to_string(), rec);
+        self.index.insert(d.to_string(), Value::Object(rec));
         self.dirty = true;
     }
 
@@ -1066,6 +1074,20 @@ mod tests {
         let mut t = Texts::new(&paths, &p("store"));
         t.retry_failed = true;
         assert!(!t.has("bad"));
+    }
+
+    #[test]
+    fn a_saved_copy_is_fresh_and_read_back() {
+        let tmp = tempfile::tempdir().unwrap();
+        fs::write(tmp.path().join("a.md"), "alpha").unwrap();
+        let paths: BTreeMap<String, PathBuf> = [("a".to_string(), tmp.path().join("a.md"))].into();
+        let store = tmp.path().join("store");
+        let mut t = Texts::new(&paths, &store);
+        assert!(t.has("a"));
+        t.flush();
+        let t = Texts::new(&paths, &store);
+        assert!(t.fresh_record("a").is_some());
+        assert_eq!(t.stored("a").as_deref(), Some("alpha"));
     }
 
     #[test]
