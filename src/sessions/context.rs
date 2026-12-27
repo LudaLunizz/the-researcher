@@ -239,7 +239,7 @@ pub(crate) fn prep(cfg: &Config, a: &ContextArgs, role: Role) -> Result<Chats, u
     };
     let bad: Vec<&str> = names.iter().filter(|n| !popup::valid_preset(n)).map(String::as_str).collect();
     if !bad.is_empty() {
-        say(format!("bad preset name(s): {} (use lowercase letters, digits, . _ -)", bad.join(", ")));
+        say(format!("bad preset name(s): {} (use {})", bad.join(", "), crate::popup::PRESET_RULE));
         return Err(util::Exit(crate::EXIT_NAME));
     }
 

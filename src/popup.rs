@@ -15,14 +15,17 @@ pub(crate) use self::app::popup;
 pub(crate) use self::first_use::{FirstUse, first_use};
 pub(crate) use self::host::host_name;
 use self::host::host_short;
-use self::listing::{Edit, Row, SectionState, View, chip_shows, draw_rows, rows, subtitle, topic_shows};
+use self::listing::{Edit, SectionState, View, draw_rows, rows, subtitle};
 use self::tabs::{Slot, TabState};
-pub(crate) use self::types::{Loader, Look, Outcome, Pick, ProfileUi, Sizes, Tab, TabPick, TabSlot, valid_preset};
+pub(crate) use self::types::{
+    Loader, Look, Outcome, PRESET_RULE, Pick, ProfileUi, Sizes, Tab, TabPick, TabSlot, valid_preset,
+};
 pub(crate) use self::window::{POPUP_TIMEOUT, PopupError, deadline_secs, remaining};
 use self::window::{Shot, hand_back, have_display, run, shot_taken};
 
 #[cfg(test)]
 mod tab_tests {
+    use super::listing::{Row, chip_shows, topic_shows};
     use super::*;
     use std::collections::{BTreeMap, BTreeSet};
     use std::sync::atomic::{AtomicBool, Ordering};
@@ -268,6 +271,15 @@ mod tab_tests {
         assert!(h.query_by_label("Chats (1 ticked)").is_some());
         assert!(h.query_by_label("Load 1 chats + 1 docs").is_some());
         assert!(result.lock().unwrap().is_none()); // nothing loaded or cancelled by the test
+    }
+
+    #[test]
+    fn the_title_names_the_tabs_there_are() {
+        use self::app::choose_what;
+        assert_eq!(choose_what(&[TabKind::Code, TabKind::Research]), "choose code and research to load");
+        assert_eq!(choose_what(&[TabKind::Chats]), "choose chats to load");
+        let all = [TabKind::Code, TabKind::Chats, TabKind::Research];
+        assert_eq!(choose_what(&all), "choose code, chats and research to load");
     }
 
     /// "Select shown" with a chip on ticks only the rows that show: not the chats inside the

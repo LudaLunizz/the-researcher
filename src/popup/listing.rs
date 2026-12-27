@@ -200,10 +200,7 @@ impl View<'_> {
 /// A row shows under the time chip when its time falls in it, or when it is kept (ticked in
 /// this window): a ticked row the chip hid would still load, with no way to untick it.
 pub(super) fn chip_shows(chip: Chip, now: &ZonedDateTime, r: &Row) -> bool {
-    chip == Chip::All
-        || r.kept
-        || (chip == Chip::Marked && r.marked)
-        || r.when.is_some_and(|w| chip.holds(now, &bands::local(w)))
+    r.kept || (chip == Chip::Marked && r.marked) || chip.holds(now, r.when)
 }
 
 /// A row shows under a topic chip when it belongs to the topic, or when it is kept (ticked).
