@@ -49,13 +49,17 @@ impl Chip {
         let age = now.timestamp().duration_since(t.timestamp());
         match self {
             Chip::Day => age < SignedDuration::from_hours(24),
-            Chip::Week => age < SignedDuration::from_hours(7 * 24),
-            Chip::Month => age < SignedDuration::from_hours(30 * 24),
+            Chip::Week => age < WEEK,
+            Chip::Month => age < MONTH,
             Chip::All => true,
             Chip::Marked => false, // decided by the row's mark, not its time
         }
     }
 }
+
+/// The Week and Month limits, shared by the chips and the headings so they cannot drift apart.
+const WEEK: SignedDuration = SignedDuration::from_hours(7 * 24);
+const MONTH: SignedDuration = SignedDuration::from_hours(30 * 24);
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 pub(crate) enum Band {
@@ -96,9 +100,9 @@ pub(crate) fn band(now: &ZonedDateTime, t: &ZonedDateTime) -> Band {
         return Band::Yesterday;
     }
     let age = now.timestamp().duration_since(t.timestamp());
-    if age < SignedDuration::from_hours(7 * 24) {
+    if age < WEEK {
         Band::Week
-    } else if age < SignedDuration::from_hours(30 * 24) {
+    } else if age < MONTH {
         Band::Month
     } else {
         Band::Older
