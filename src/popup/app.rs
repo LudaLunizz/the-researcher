@@ -45,9 +45,9 @@ impl App {
         let tabs = self
             .tabs
             .iter()
-            .map(|slot| slot.state.as_ref())
-            .map(|t| {
-                t.map(|t| TabPick {
+            .map(|slot| {
+                slot.state.as_ref().map(|t| TabPick {
+                    kind: slot.kind,
                     picks: t
                         .sections
                         .iter()

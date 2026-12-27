@@ -20,6 +20,8 @@ pub(crate) struct Pick {
 
 /// What the user did in one tab.
 pub(crate) struct TabPick {
+    /// The tab this came from, so callers never rebuild it from the tab order.
+    pub kind: TabKind,
     pub picks: Vec<Pick>,
     /// Row id → new name ("" = back to the automatic name).
     pub renames: BTreeMap<String, String>,

@@ -525,6 +525,7 @@ mod tests {
                 title: None,
             };
             let t = popup::TabPick {
+                kind: crate::kinds::TabKind::Chats,
                 picks: vec![pick],
                 renames: BTreeMap::new(),
                 marks: [("aaaa".to_string(), true)].into(),

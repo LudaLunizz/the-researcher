@@ -958,7 +958,6 @@ fn load_both(args: &Args, cfg_path: &Path, state_path: &Path) -> i32 {
         } else {
             format!("researcher {}", research.as_ref().map_or(String::new(), |r| r.names.join(" ")))
         };
-        let both = tabs.len() > 1;
         match popup::popup(tabs, start, Mode::of(args.setup), command.trim_end(), None) {
             Err(e) if args.context => println!("NO POPUP ({e}): using the saved presets"),
             Err(e) => println!("NO POPUP ({e}): using the saved defaults"),
@@ -971,11 +970,13 @@ fn load_both(args: &Args, cfg_path: &Path, state_path: &Path) -> i32 {
                 return 4;
             }
             Ok(Outcome::Picked(picked, _)) => {
-                // tabs went in as [chats, research]
-                let mut it = picked.into_iter();
-                let first = it.next().flatten();
-                let second = if both { it.next().flatten() } else { None };
-                let (c, r) = if both || chats.is_some() { (first, second) } else { (None, first) };
+                let (mut c, mut r) = (None, None);
+                for t in picked.into_iter().flatten() {
+                    match t.kind {
+                        TabKind::Chats => c = Some(t),
+                        TabKind::Research | TabKind::Code => r = Some(t),
+                    }
+                }
                 if args.context {
                     (c_pick, other_pick) = (c, r);
                 } else {
@@ -1065,7 +1066,7 @@ fn profile_pick(name: &str, ticked: BTreeSet<String>, ui_path: &Path, kind: TabK
     let pick = popup::Pick { name: name.into(), ticked, remember: false, save_as: name.into(), title: None };
     // the window settings as saved: finishing the load saves them back unchanged
     let (chip, group) = state::ui(ui_path, kind);
-    TabPick { picks: vec![pick], renames: BTreeMap::new(), marks: BTreeMap::new(), chip, group }
+    TabPick { kind, picks: vec![pick], renames: BTreeMap::new(), marks: BTreeMap::new(), chip, group }
 }
 
 /// Research of a profile: the whole library in one section, nothing saved as a set default.
@@ -1301,18 +1302,16 @@ fn load_profile(args: &Args, name: &str, cfg_path: &Path, state_path: &Path) -> 
             }
             Ok(Outcome::Picked(picked, save)) => {
                 save_as = save;
-                for (k, p) in kinds.iter().zip(picked) {
-                    match *k {
-                        "code" => {
-                            if let Some(t) = &p
-                                && let Err(e) = state::save_ui(&ui_path, TabKind::Code, t.chip, t.group)
-                            {
+                for t in picked.into_iter().flatten() {
+                    match t.kind {
+                        TabKind::Code => {
+                            if let Err(e) = state::save_ui(&ui_path, TabKind::Code, t.chip, t.group) {
                                 println!("could not save the window settings to {}: {e}", ui_path.display());
                             }
-                            code_pick = p.map(|t| t.picks.into_iter().flat_map(|p| p.ticked).collect());
+                            code_pick = Some(t.picks.into_iter().flat_map(|p| p.ticked).collect());
                         }
-                        "chats" => chat_pick = p,
-                        _ => research_pick = p,
+                        TabKind::Chats => chat_pick = Some(t),
+                        TabKind::Research => research_pick = Some(t),
                     }
                 }
             }
