@@ -29,6 +29,7 @@ use regex::Regex;
 use serde_json::{Value, json};
 
 use crate::library::{self, Config, Glob};
+use crate::state::{CHOICES_FILE, NAMES_FILE, PROFILES_FILE};
 use crate::{config_edit, text, usage, util};
 
 /// The pattern when the config gives none.
@@ -1474,11 +1475,12 @@ fn shell(line: &str) -> Command {
     }
 }
 
-/// Put the renames into the state files next to the config (choices, names, profiles).
-/// Returns a FAILED line for each file that still names the old ids.
+/// Put the renames into the state files next to the config (choices, names, profiles). Every
+/// state file holding document ids must be listed here. Returns a FAILED line for each file that
+/// still names the old ids.
 fn rename_in_state(cfg_dir: &Path, ids: &BTreeMap<String, String>) -> Vec<String> {
     let mut fails = Vec::new();
-    for file in ["choices.json", "names.json", "profiles.json"] {
+    for file in [CHOICES_FILE, NAMES_FILE, PROFILES_FILE] {
         let path = util::join(cfg_dir, file);
         // under the file's lock: the window saving a rename or preset meanwhile keeps its change
         if let Some(fail) = util::locked(&path, || rename_in_file(file, &path, ids)) {
@@ -1526,13 +1528,13 @@ fn replace_ids(file: &str, v: &mut Value, ids: &BTreeMap<String, String>) -> usi
     let mut n = 0;
     match file {
         // {SET: {"selected": [ids], "known": [ids]}}
-        "choices.json" => {
+        CHOICES_FILE => {
             for rec in v.as_object_mut().into_iter().flat_map(|m| m.values_mut()) {
                 n += list(rec.get_mut("selected"), ids) + list(rec.get_mut("known"), ids);
             }
         }
         // {"docs": {id: name}, "sets": {set: name}}
-        "names.json" => {
+        NAMES_FILE => {
             if let Some(Value::Object(docs)) = v.get_mut("docs") {
                 let keys: Vec<String> = docs.keys().filter(|k| ids.contains_key(k.as_str())).cloned().collect();
                 for k in keys {
@@ -1544,7 +1546,7 @@ fn replace_ids(file: &str, v: &mut Value, ids: &BTreeMap<String, String>) -> usi
             }
         }
         // {PROFILE: {"presets": {PRESET: {"research": [ids], ...}}}}
-        "profiles.json" => {
+        PROFILES_FILE => {
             for profile in v.as_object_mut().into_iter().flat_map(|m| m.values_mut()) {
                 if let Some(Value::Object(presets)) = profile.get_mut("presets") {
                     for preset in presets.values_mut() {

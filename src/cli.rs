@@ -288,7 +288,7 @@ fn run(args: &Args) -> i32 {
     let cfg_path = args.config.clone().unwrap_or_else(|| util::join(&config_home(), "config.toml"));
     let shown_cfg = cfg_path.display();
     let cfg_dir = util::dirname(&cfg_path);
-    let state_path = util::join(&cfg_dir, "choices.json");
+    let state_path = util::join(&cfg_dir, state::CHOICES_FILE);
 
     if args.usage || args.usage_send || args.usage_share.is_some() || args.usage_before.is_some() {
         let cfg = match library::load_config(&cfg_path) {
@@ -858,7 +858,7 @@ fn research_finish(
 /// loads. The tab the window opens on prints first.
 fn load_both(args: &Args, cfg_path: &Path, state_path: &Path) -> i32 {
     let cfg_dir = util::dirname(cfg_path);
-    let names_path = util::join(&cfg_dir, "names.json");
+    let names_path = util::join(&cfg_dir, state::NAMES_FILE);
     let ui_path = util::join(&cfg_dir, "ui.json");
     let reg_path = util::join(&cfg_dir, "sessions.json");
     let presets_path = util::join(&cfg_dir, "contexts.json");
@@ -1087,9 +1087,9 @@ fn profile_research(args: &Args, cfg_path: &Path, state_path: &Path) -> Option<R
 /// is clicked or a preset needs them. Without a window a named preset loads as saved.
 fn load_profile(args: &Args, name: &str, cfg_path: &Path, state_path: &Path) -> i32 {
     let cfg_dir = util::dirname(cfg_path);
-    let (names_path, ui_path) = (util::join(&cfg_dir, "names.json"), util::join(&cfg_dir, "ui.json"));
+    let (names_path, ui_path) = (util::join(&cfg_dir, state::NAMES_FILE), util::join(&cfg_dir, "ui.json"));
     let (reg_path, presets_path) = (util::join(&cfg_dir, "sessions.json"), util::join(&cfg_dir, "contexts.json"));
-    let profiles_path = util::join(&cfg_dir, "profiles.json");
+    let profiles_path = util::join(&cfg_dir, state::PROFILES_FILE);
     let no_popup = no_popup(args);
     let name = name.trim().to_lowercase();
     if !popup::valid_preset(&name) {
