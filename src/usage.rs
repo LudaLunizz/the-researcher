@@ -48,25 +48,17 @@ const FORMS: [&str; 5] = ["pdf", "html", "md", "txt", "chat"];
 /// dropped).
 pub(crate) const CHARS_PER_K: usize = 2400;
 
-pub(crate) fn data_home() -> PathBuf {
-    let base = util::xdg_override("XDG_DATA_HOME")
-        .map(PathBuf::from)
-        .or_else(dirs::data_dir)
-        .unwrap_or_else(|| util::expanduser("~/.local/share"));
-    util::join(&base, crate::APP)
-}
-
 pub(crate) fn usage_file() -> PathBuf {
-    util::join(&data_home(), "usage.jsonl")
+    util::join(&util::data_home(), "usage.jsonl")
 }
 
 pub(crate) fn sent_file() -> PathBuf {
-    util::join(&data_home(), "usage-sent")
+    util::join(&util::data_home(), "usage-sent")
 }
 
 /// When the last send went through (unix seconds): the once-a-day clock.
 fn last_send_file() -> PathBuf {
-    util::join(&data_home(), "usage-last-send")
+    util::join(&util::data_home(), "usage-last-send")
 }
 
 /// How often a load sends in the background (`--usage-send` always sends at once).
@@ -83,7 +75,7 @@ fn old_log_file() -> PathBuf {
 /// How many lines were rotated away so far. A record's `seq` is this plus its line number in the
 /// log, so it stays the same when the file is rotated (and a record sent twice is stored once).
 fn base_file() -> PathBuf {
-    util::join(&data_home(), "usage-base")
+    util::join(&util::data_home(), "usage-base")
 }
 
 fn base() -> usize {
@@ -205,7 +197,7 @@ fn send_due(cfg: &toml::Table) -> bool {
 /// Start the once-a-day clock again: called after a send that went through.
 pub(crate) fn mark_sent_now() {
     // best effort: if the clock can't be written, the next load just sends once more
-    let _ = util::private_dir(&data_home())
+    let _ = util::private_dir(&util::data_home())
         .and_then(|()| util::write_atomic(&last_send_file(), format!("{}\n", now_secs()).as_bytes()));
 }
 
@@ -256,7 +248,7 @@ fn valid_id(v: &str) -> bool {
 
 /// A random id for this install, made on first use; delete the file to start a new one.
 fn install_id() -> std::io::Result<String> {
-    let path = util::join(&data_home(), "usage-id");
+    let path = util::join(&util::data_home(), "usage-id");
     if let Ok(s) = fs::read_to_string(&path) {
         let v = util::py_strip(&s);
         if valid_id(v) {
@@ -270,7 +262,7 @@ fn install_id() -> std::io::Result<String> {
         let _ = write!(acc, "{b:02x}");
         acc
     });
-    util::private_dir(&data_home())?;
+    util::private_dir(&util::data_home())?;
     // made only if no other load made it first (two loads at once on first use): then use theirs
     let tmp = util::with_suffix(&path, &format!(".{}.tmp", std::process::id()));
     fs::write(&tmp, format!("{val}\n"))?;
@@ -425,7 +417,7 @@ fn continue_after_sent() {
 /// Append one record. A failure here must never break a load.
 fn log(rec: &Value) {
     let _ = (|| -> std::io::Result<()> {
-        util::private_dir(&data_home())?;
+        util::private_dir(&util::data_home())?;
         if fs::symlink_metadata(usage_file()).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound) {
             continue_after_sent();
         }
@@ -676,7 +668,7 @@ pub(crate) fn send(url: &str, recs: &[Value]) -> Result<Sent, SendError> {
         if let Some(last) = batch.last().and_then(|r| r.get("seq")).and_then(Value::as_u64) {
             // best effort by design: if the marker can't be written the batch is sent again next
             // time, and the receiver stores a record once
-            let _ = util::private_dir(&data_home())
+            let _ = util::private_dir(&util::data_home())
                 .and_then(|()| util::write_atomic(&sent_file(), format!("{last}\n").as_bytes()));
         }
     }
