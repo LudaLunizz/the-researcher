@@ -298,7 +298,8 @@ pub(super) fn rec_name(rec: &Value) -> &str {
     rec.get("name").and_then(Value::as_str).unwrap_or("")
 }
 
-/// Name and full id, always together.
+/// Name and full id, always together. The stored name, as `--sessions` lists it; the picker and
+/// the marks show `context::shown_name` instead (the first prompt unless the user named the chat).
 pub(super) fn label(sid: &str, rec: &Value) -> String {
     format!("\"{}\" ({sid})", rec_name(rec))
 }
