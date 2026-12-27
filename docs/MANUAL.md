@@ -295,7 +295,7 @@ All JSON files are written through a temporary file and a rename, so a crash nev
 | `ui.json` | `{"research" or "chats": {"chip": "day"\|"week"\|"month"\|"all", "group": "time"\|"folder"}}`: the grouping of the chats tab is kept; both tabs always open on All (research by folder). |
 | `marks.json` | `{chat id: {"at": day and time, "note": text}}`: the chats set apart with `--mark` or the window's mark button. |
 | `sessions.json` | `{"version": 1, "sessions": {chat id: {"name", "name_source", "registered", "file", "mtime", "project", "cwd", "started", "last", "first", "chars"}}, "empty": {chat id: {"file", "mtime"}}}`: the registry of earlier chats; `empty` notes chats without a prompt yet, so they are not read again until they change. `name_source` says whether `name` is the automatic one or one you set. |
-| `text/.index.json` | `{doc id: {"file", "src", "size", "mtime_ns", "raw", "v"}}`: which source each text copy came from, the source's size and modified time, the characters before squeezing, and the converter version `v` (a copy is made again when any of them changes). |
+| `text/.index.json` | `{doc id: {"file", "src", "size", "mtime_ns", "raw", "v"}}`: which source each text copy came from, the source's size and modified time, the characters before squeezing, and the converter version `v` (a copy is made again when any of them changes). A document that could not be converted has `failed` (the reason) in place of `raw`, and is tried again only when its source changes or on `--sync`. |
 | `usage.jsonl` | One JSON object per line, one line per load: `v` (record version, now 3), `day`, `id` (install id), `docs`, `fmt` and `fmt_chars` (documents and characters per format `pdf`, `html`, `md`, `txt`, `chat`), `vs_chars` (the same characters counted against the format you read before), `src_bytes`, `raw`, `chars`, `lib_docs` and `lib_chars` (the library documents that already have a text copy, and their characters: a load converts nothing just to count them), `tk` (characters per 1000 tokens, 2400). Lines that are not this schema are skipped. |
 | `usage-id` | The install id: 16 lowercase hex characters. Delete the file to start a new one. |
 | `usage-sent` | The `seq` of the last record sent (one number). |
@@ -431,7 +431,7 @@ Exit codes:
 | `OPENCODE SKIPPED` | Set `opencode_cmd` under `[sessions]` to the full path of the `opencode` program. |
 | A PDF shows no text | A scanned PDF has no text to extract (there is no OCR); it is listed as `UNREADABLE` with "no text found in it". The same goes for a web page with only pictures. `pdftotext` (`poppler-utils`) is used when installed and keeps the page layout better; without it the built-in reader is used (`RESEARCHER_PDF_READER=builtin` forces the built-in one). |
 | A document stays `UNREADABLE` after you fixed it (or installed `pdftotext`) | Run `researcher --sync`: it tries the failed ones again. |
-| A document looks out of date | The text copy refreshes when the source changes. Force it by deleting that file in `~/.local/share/researcher/text/`, or run `--sync`. |
+| A document looks out of date | The text copy refreshes when the source changes. Force it by deleting that file in `~/.local/share/researcher/text/` (`--sync` only retries documents that failed). |
 | A new paper is missing from a set | Add its id to that set's `docs` in the config (it shows as NEW until then). |
 | A chat is missing from the list | It is the chat you are in (never listed), or sessions are off, or opencode chats are not switched on. |
 
