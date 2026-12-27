@@ -302,7 +302,7 @@ Documents are loaded into Claude's context as text. Treat them like any untruste
 
 ## Requirements
 
-- Linux x86_64 with a desktop (Wayland or X11) for the window, or Windows 10/11 x86_64. Without a display it uses your saved choices. macOS builds are checked in CI but not supported yet.
+- Linux x86_64 with a desktop (Wayland or X11) for the window, or Windows 10/11 x86_64. Without a display it uses your saved choices. macOS builds are checked once a week but not supported yet.
 - For PDFs: nothing extra. `pdftotext` (`poppler-utils`) is used when installed, because it keeps the page layout; otherwise the built-in reader does the job. Either runs as its own process with a time and size limit, so a broken PDF cannot crash or hang the loader.
 
 ## Tests

@@ -42,18 +42,6 @@ jobs:
       - run: cargo clippy --locked --all-targets --all-features -- -D warnings
       - run: cargo test --locked --all-features
 
-  # macOS is not supported yet; this only keeps the code building there.
-  rust-builds:
-    strategy:
-      matrix:
-        os: [macos-latest]
-    runs-on: ${{ matrix.os }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - run: rustup toolchain install stable --profile minimal --component clippy && rustup default stable
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - run: cargo clippy --locked --all-targets --all-features -- -D warnings
-
   # licenses, advisories, banned crates and sources (deny.toml)
   deny:
     runs-on: ubuntu-latest
@@ -75,7 +63,7 @@ jobs:
   # the one job to mark as required in the "Protect main" ruleset
   required:
     if: always()
-    needs: [rust, worker, rust-windows, rust-builds, deny, msrv]
+    needs: [rust, worker, rust-windows, deny, msrv]
     runs-on: ubuntu-latest
     steps:
       - run: |
