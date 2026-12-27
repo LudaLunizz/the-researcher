@@ -26,7 +26,7 @@ pub(crate) const EXPORT_SCHEMA: i64 = 1;
 /// characters per format the user would otherwise have read (see `before`). All are read and sent.
 const RECORD_VERSION: i64 = 3;
 fn known_version(r: &Value) -> bool {
-    r.is_object() && matches!(r.get("v").and_then(Value::as_i64), Some(1..=3))
+    r.is_object() && matches!(r.get("v").and_then(Value::as_i64), Some(1..=RECORD_VERSION))
 }
 /// Reading the converted text instead of the original costs fewer tokens: measured with
 /// `count_tokens` on 85 reports (README, "What it saves"), raw HTML = 1.73x its text and a PDF
@@ -36,14 +36,16 @@ const SAVED_PER_CHAR: [(&str, f64); 2] = [("html", 0.73), ("pdf", 1.2)];
 /// The request shape `--usage-send` posts: the records plus `seq`, their line number in the log.
 pub(crate) const SEND_SCHEMA: i64 = 2;
 /// The project's receiver (worker/ in the repo); `[usage] url` points elsewhere.
-pub(crate) const DEFAULT_URL: &str = "https://the-researcher-usage.ludalunizz.workers.dev/v1/usage";
+const DEFAULT_URL: &str = "https://the-researcher-usage.ludalunizz.workers.dev/v1/usage";
 /// Records per request (the receiver takes up to 200).
 const SEND_BATCH: usize = 200;
 const SEND_TIMEOUT: Duration = Duration::from_secs(15);
 const USAGE_KINDS: [&str; 4] = ["pdf", "html", "md", "txt"];
 /// What a record counts per format: the four file formats and chats loaded as context.
 const FORMS: [&str; 5] = ["pdf", "html", "md", "txt", "chat"];
-/// ~2.4 characters per token, measured with `count_tokens` (see README).
+/// ~2.4 characters per token, measured with `count_tokens` (see README). Sent as `tk`: keep equal
+/// to `TK` in worker/src/validate.js, which refuses any other value (and the refused records are
+/// dropped).
 pub(crate) const CHARS_PER_K: usize = 2400;
 
 pub(crate) fn data_home() -> PathBuf {
@@ -68,7 +70,7 @@ fn last_send_file() -> PathBuf {
 }
 
 /// How often a load sends in the background (`--usage-send` always sends at once).
-pub(crate) const SEND_EVERY_SECS: u64 = 24 * 3600;
+const SEND_EVERY_SECS: u64 = 24 * 3600;
 
 /// The log is rotated once it is bigger than this (about 4,000 loads): the file becomes
 /// `usage.jsonl.1`, the one generation before it is dropped.
@@ -101,7 +103,7 @@ fn read_count(path: &Path) -> usize {
 
 /// Start a new log when this one is big. With sharing on, only when every record in it was sent
 /// (the sender then starts from the next one); otherwise nothing leaves the log unsent.
-pub(crate) fn rotate_if_big(sharing_on: bool) {
+fn rotate_if_big(sharing_on: bool) {
     // best effort: a log that can't be rotated now is tried again on the next load
     let _ = (|| -> std::io::Result<()> {
         if fs::metadata(usage_file())?.len() <= LOG_MAX_BYTES {
@@ -185,7 +187,7 @@ fn now_secs() -> u64 {
 
 /// Is a background send due? Always with `every = "change"`; once a day otherwise (a missing or
 /// unreadable clock, or one in the future, counts as due).
-pub(crate) fn send_due(cfg: &toml::Table) -> bool {
+fn send_due(cfg: &toml::Table) -> bool {
     if every(cfg) == Every::Change {
         return true;
     }
@@ -421,7 +423,7 @@ fn continue_after_sent() {
 }
 
 /// Append one record. A failure here must never break a load.
-pub(crate) fn log(rec: &Value) {
+fn log(rec: &Value) {
     let _ = (|| -> std::io::Result<()> {
         util::private_dir(&data_home())?;
         if fs::symlink_metadata(usage_file()).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound) {
@@ -683,7 +685,7 @@ pub(crate) fn send(url: &str, recs: &[Value]) -> Result<Sent, SendError> {
 
 /// Start `researcher --usage-send` on its own and return at once: a load never waits on the
 /// network, and the sender outlives the load (its own process group on Unix).
-pub(crate) fn send_in_background(cfg_path: &Path) {
+fn send_in_background(cfg_path: &Path) {
     // lint-allow(swallowed-error): without its own path the sender cannot start; the next load tries again
     let Ok(exe) = std::env::current_exe() else { return };
     let mut cmd = std::process::Command::new(exe);
@@ -832,6 +834,18 @@ mod tests {
         assert_eq!(lib_size(&texts, &paths), (1, 5));
         texts.flush();
         assert_eq!(fs::read_dir(&store).unwrap().count(), 2); // a's copy and the index, no copy of b
+    }
+
+    #[test]
+    fn chars_per_k_matches_the_worker() {
+        let js = include_str!("../worker/src/validate.js");
+        assert!(js.contains(&format!("export const TK = {CHARS_PER_K};")));
+    }
+
+    #[test]
+    fn the_current_record_version_is_read() {
+        assert!(known_version(&json!({ "v": RECORD_VERSION })));
+        assert!(!known_version(&json!({ "v": RECORD_VERSION + 1 })));
     }
 
     #[test]
