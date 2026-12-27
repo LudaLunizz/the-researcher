@@ -66,6 +66,5 @@ jobs:
     needs: [rust, worker, rust-windows, deny, msrv]
     runs-on: ubuntu-latest
     steps:
-      - run: |
-          echo '${{ toJSON(needs) }}'
-          test "${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}" = "false"
+      # only success counts: a job that never got a runner is "abandoned", not "cancelled"
+      - run: echo '${{ toJSON(needs) }}' | jq -e '., all(.[]; .result == "success")'
