@@ -3433,7 +3433,7 @@ dependencies = [
 
 [[package]]
 name = "the-researcher"
-version = "0.7.42"
+version = "0.7.43"
 dependencies = [
  "clap",
  "dirs",
