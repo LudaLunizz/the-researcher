@@ -12,8 +12,6 @@ ignore = [
     { id = "RUSTSEC-2026-0370", reason = "zvariant: unmaintained notice only, via eframe -> accesskit -> zbus (checked 2026-11-26)" },
     { id = "RUSTSEC-2026-0371", reason = "zbus_names: unmaintained notice only, via eframe -> accesskit -> zbus (checked 2026-11-26)" },
     { id = "RUSTSEC-2026-0372", reason = "zvariant_derive: unmaintained notice only, via eframe -> accesskit -> zbus (checked 2026-11-26)" },
-    # A real vulnerability, not a notice: remove here and in .cargo/audit.toml once accesskit_unix uses zbus >= 6.9.
-    { id = "RUSTSEC-2026-0724", reason = "zbus: local denial of service, only reaches the popup's screen-reader support; accesskit_unix still needs zbus 5, fixed in 6.9.0 (checked 2026-12-27)" },
 ]
 
 [licenses]
