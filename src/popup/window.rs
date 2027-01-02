@@ -156,12 +156,12 @@ pub(super) fn shot_taken(shot: &mut Option<Shot>, ctx: &egui::Context) -> bool {
 }
 
 fn save_png(path: &Path, img: &egui::ColorImage) -> Result<(), ScreenshotError> {
-    let [w, h] = img.size;
+    let [w, h] = img.resolution();
     let file = std::fs::File::create(path)?;
     let mut enc = png::Encoder::new(std::io::BufWriter::new(file), w as u32, h as u32);
     enc.set_color(png::ColorType::Rgba);
     enc.set_depth(png::BitDepth::Eight);
-    let data: Vec<u8> = img.pixels.iter().flat_map(eframe::egui::Color32::to_array).collect();
+    let data: Vec<u8> = img.pixels().iter().flat_map(eframe::egui::Color32::to_array).collect();
     enc.write_header().and_then(|mut wr| wr.write_image_data(&data))?;
     Ok(())
 }
